@@ -1588,9 +1588,6 @@
     unhookEvents();
     bindDom(document, 'mousedown', function (e) {
       if (e.button === 2) P.rmb = true;
-      else if (e.button === 0 && G.state.running && G.input && !G.input.locked) {
-        try { var el = G.renderer && G.renderer.domElement; if (el && el.requestPointerLock) el.requestPointerLock(); } catch (er) {}
-      }
     });
     bindDom(document, 'mouseup', function (e) { if (e.button === 2) P.rmb = false; });
     bindDom(document, 'mousemove', function (e) {

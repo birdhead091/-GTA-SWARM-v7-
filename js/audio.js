@@ -1342,8 +1342,17 @@
   }
 
   // ---------- Setup ----------
+  function syncAudioActive() {
+    var shouldPause = !!(Game.state && Game.state.paused) || (typeof document !== 'undefined' && document.hidden);
+    if (!ctx) return;
+    if (shouldPause) {
+      if (ctx.state === 'running' && ctx.suspend) try { ctx.suspend(); } catch (e) {}
+    } else {
+      resumeCtx();
+    }
+  }
   function resumeCtx() {
-    if (ctx && ctx.state === 'suspended' && !(Game.state && Game.state.paused)) try { ctx.resume(); } catch (e) {}
+    if (ctx && ctx.state === 'suspended' && !(Game.state && Game.state.paused) && !(typeof document !== 'undefined' && document.hidden)) try { ctx.resume(); } catch (e) {}
   }
   function ensureCtx() {
     if (ctx) { resumeCtx(); return; }
@@ -1463,21 +1472,19 @@
       on('socialPost', safe(function () { if (Game.state && Game.state.running) sfxDing(); }));
       on('storeAlarm', safe(function (e) { sfxAlarm((e && e.pos) || robPos()); }));
       on('robberyAlarm', safe(function (e) { sfxAlarm((e && e.pos) || robPos()); }));
-      on('pause', safe(function (e) {
-        if (!ctx) return;
-        var paused = e && e.paused !== undefined ? !!e.paused : !!(Game.state && Game.state.paused);
-        if (paused) ctx.suspend(); else ctx.resume();
-      }));
+      on('pause', safe(syncAudioActive));
       if (typeof window !== 'undefined' && window.addEventListener) {
         if (audioDomBound && window.removeEventListener) {
           window.removeEventListener('keydown', onAudioKeyDown);
           window.removeEventListener('click', resumeCtx);
           window.removeEventListener('keydown', resumeCtx);
+          if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('visibilitychange', syncAudioActive);
         }
         window.addEventListener('keydown', onAudioKeyDown);
         // Resume on any gesture in case context was suspended
         window.addEventListener('click', resumeCtx);
         window.addEventListener('keydown', resumeCtx);
+        if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', syncAudioActive);
         audioDomBound = true;
       }
     },
