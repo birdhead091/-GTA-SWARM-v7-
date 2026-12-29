@@ -39,7 +39,8 @@ canvas{display:block;}
 #ui-start .ui-duo .nm.l{left:22%;color:#ff8cc6;}
 #ui-start .ui-duo .nm.j{left:56%;color:#5ff0e2;}
 
-.ui-scol{position:absolute;left:7vw;top:50%;transform:translateY(-52%);display:flex;flex-direction:column;align-items:flex-start;z-index:3;}
+.ui-scol{position:absolute;left:7vw;top:0;bottom:0;padding:12px 0;display:flex;flex-direction:column;align-items:flex-start;justify-content:safe center;z-index:3;}
+#ui-logo,#ui-sub,#ui-menu,#ui-best,#ui-load,#ui-loadtxt,#ui-enter{flex-shrink:0;}
 #ui-logo{position:relative;line-height:1;margin-bottom:6px;}
 #ui-logo .t1{font:900 clamp(12px,1.5vw,18px) Arial,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;letter-spacing:.6em;color:#fff;opacity:.92;text-shadow:0 2px 8px rgba(0,0,0,.5);}
 #ui-logo .vi{font-size:clamp(90px,15vw,200px);font-weight:900;font-style:italic;line-height:.86;margin:2px 0 0 -6px;
@@ -437,7 +438,7 @@ canvas{display:block;}
 
 /* === 8. Multiplayer & Nametags === */
 #ui-mp,#ui-mp *{pointer-events:auto;}
-#ui-mp{display:none;min-width:min(380px,86vw);width:min(430px,92vw);max-height:65vh;overflow:auto;margin:0 0 14px;padding:16px 20px 14px;border-radius:12px;color:#fff;
+#ui-mp{display:none;min-width:min(380px,86vw);width:min(430px,92vw);flex:0 1 auto;min-height:0;max-height:60vh;overflow:auto;margin:0 0 14px;padding:16px 20px 14px;border-radius:12px;color:#fff;
   background:linear-gradient(160deg,rgba(40,10,70,.92),rgba(14,4,34,.92));border:1px solid rgba(255,140,200,.45);
   box-shadow:0 0 36px rgba(255,63,154,.35),inset 0 0 20px rgba(255,255,255,.04);}
 #ui-mp .mp-title{font:900 18px Arial,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;letter-spacing:.3em;color:#ff8cc6;margin-bottom:10px;text-shadow:0 0 10px rgba(255,63,154,.7);}
@@ -553,6 +554,8 @@ canvas{display:block;}
   #ui-district{bottom:34px;}
   #ui-dtoast{bottom:110px;}
   #ui-chat{bottom:120px;}
-  #ui-logo .vi{font-size:min(15vw,22vh);}
-  #ui-title{font-size:min(5.4vw,8vh);}
+  .ui-scol{padding:8px 0;}
+  #ui-sub{margin:2px 0 8px;}
+  #ui-logo .vi{font-size:min(15vw,18vh);}
+  #ui-title{font-size:min(5.4vw,7vh);}
 }
