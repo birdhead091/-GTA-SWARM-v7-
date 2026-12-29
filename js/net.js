@@ -31,7 +31,7 @@
   var meleeCd = 0, prevSpeedX = 0, prevSpeedZ = 0, prevInit = false, locSpeed = 0;
   var ramCd = 0;
   var tracers = [], tracerGeo = null, tracerMat = null;
-  var hooked = false;
+  var eventUnsubs = [], unloadBound = false;
 
   // scratch (no per-frame allocation)
   var tO = new V3(), tD = new V3(), tR = new V3(), tU = new V3(), tP = new V3();
@@ -578,22 +578,29 @@
     if (rl) { try { rl.stop(); } catch (e) {} }
   }
 
+  function detachAndClose(s) {
+    if (!s) return;
+    try { s.onopen = s.onmessage = s.onerror = s.onclose = null; } catch (e) {}
+    try { s.close(); } catch (e) {}
+  }
+
   function cleanup(status, err) {
     if (connTimer) { clearTimeout(connTimer); connTimer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     if (joinCancel) { var jc = joinCancel; joinCancel = null; try { jc(); } catch (e) {} }
     closeRoom();
     clearAll();
-    myId = 0; envTod = null; envRain = null; scoreList = []; me.k = me.d = me.ping = 0; me.id = 0;
-    lastAtk.id = 0; lastAtk.t = -99;
-    S.id = 0; S.ping = 0; S.count = 0; S.connected = false; S.room = null;
+    myId = 0; envTod = null; envRain = null; rainT = 0; scoreList = []; me.k = me.d = me.ping = 0; me.id = 0;
+    lastAtk.id = 0; lastAtk.t = -99; lastAtk.wp = '';
+    prevInit = false; locSpeed = 0; sendT = 0; meleeCd = 0; ramCd = 0;
+    S.id = 0; S.ping = 0; S.count = 0; S.connected = false; S.room = null; S._srvErr = false;
     var hadRoom = roomRole; roomRole = ''; roomCode = '';
     setStatus(status, err);
     if (status !== 'online') rejectPending(err || (status === 'offline' ? '已取消' : (hadRoom ? Z.lost : '連線失敗')));
   }
 
   function resetConn() {
-    if (ws) { var old = ws; ws = null; wsGen++; try { old.close(); } catch (e) {} }
+    if (ws) { var old = ws; ws = null; wsGen++; detachAndClose(old); }
     wsGen++;
   }
   function cleanName(name) { return String(name || '玩家').replace(/[\x00-\x1f<>]/g, '').trim().slice(0, 16) || '玩家'; }
@@ -602,9 +609,10 @@
   function attach(sock, gen, timeoutMs, timeoutMsg) {
     ws = sock; S._srvErr = false; lastRx = Date.now();
     connTimer = setTimeout(function () {
+      connTimer = null;
       if (gen !== wsGen || S.status !== 'connecting') return;
       var s = ws; ws = null; wsGen++;
-      try { s.close(); } catch (e) {}
+      detachAndClose(s);
       cleanup('error', timeoutMsg);
     }, timeoutMs);
     function sendJoin() { sendRaw({ t: 'join', name: myName, ch: chId(), outfit: outfitSeed(), v: 1 }); }
@@ -612,6 +620,7 @@
     sock.onmessage = function (ev) { if (gen === wsGen) onMessage(ev); };
     sock.onerror = function () { /* details arrive via onclose */ };
     sock.onclose = function () {
+      try { sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null; } catch (e) {}
       if (gen !== wsGen) return;
       var was = S.status, srv = S._srvErr ? S.error : '';
       ws = null; wsGen++;
@@ -708,7 +717,7 @@
     if (!S) return;
     closeRoom();                       // guests get '房主已關閉房間' before our own loopback goes away
     var s = ws; ws = null; wsGen++;
-    if (s) { try { s.close(); } catch (e) {} }
+    detachAndClose(s);
     var was = S.status;
     cleanup('offline', '');
     return was;
@@ -740,27 +749,47 @@
   S = G.state.net;
   S.status = 'offline'; S.url = ''; S.id = 0; S.name = ''; S.ping = 0; S.count = 0; S.error = ''; S.connected = false; S.room = null;
 
+  function unhookEvents() {
+    while (eventUnsubs.length) { try { eventUnsubs.pop()(); } catch (e) {} }
+  }
+  function bindEvent(ev, fn) {
+    if (!G.on) return;
+    var unsub = G.on(ev, fn);
+    eventUnsubs.push(typeof unsub === 'function' ? unsub : function () { if (G.off) G.off(ev, fn); });
+  }
   function hookEvents() {
-    if (hooked || !G.on) return; hooked = true;
-    G.on('shoot', function (d) {
+    unhookEvents();
+    if (!G.on) return;
+    bindEvent('shoot', function (d) {
       if (!d || d.fromAI || d.fromNet || d.source || S.status !== 'online') return;
       if (d.pos && d.dir) {
         sendRaw({ t: 'shoot', p: [r2(d.pos.x), r2(d.pos.y), r2(d.pos.z)], d: [r2(d.dir.x), r2(d.dir.y), r2(d.dir.z)], wp: d.weapon || 'pistol' });
         try { resolveShot(d); } catch (e) { console.error('[net] resolveShot', e); }
       }
     });
-    G.on('playerDied', function () {
+    bindEvent('playerDied', function () {
       if (S.status !== 'online') return;
       var by = (clock - lastAtk.t < 6 && lastAtk.id) ? lastAtk.id : null;
       sendRaw({ t: 'died', by: by, wp: by ? lastAtk.wp : '' });
       lastAtk.id = 0; lastAtk.t = -99;
     });
   }
+  function onBeforeUnload() {
+    if (connTimer) { clearTimeout(connTimer); connTimer = null; }
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    closeRoom();
+    var s = ws; ws = null; wsGen++;
+    detachAndClose(s);
+  }
 
   function init(game) {
     G = game || G;
     hookEvents();
-    window.addEventListener && window.addEventListener('beforeunload', function () { closeRoom(); if (ws) { try { ws.close(); } catch (e) {} } });
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      if (unloadBound && window.removeEventListener) window.removeEventListener('beforeunload', onBeforeUnload);
+      window.addEventListener('beforeunload', onBeforeUnload);
+      unloadBound = true;
+    }
   }
 
   function update(dt, game) {

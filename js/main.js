@@ -54,6 +54,7 @@
   };
   window.addEventListener('keydown', function (e) {
     if (e.code === 'F4') G.setQuality(G.settings.quality === 'high' ? 'low' : 'high');
+    if (e.code === 'F9' && G.setDebug) { e.preventDefault(); G.setDebug(!G.debug); }
     if (e.code === 'KeyT' && G.state.running && !G.state.paused && !(G.state.net && G.state.net.status === 'online')) {
       G.state.timeOfDay = (G.state.timeOfDay + 0.08) % 1; G.emit('timeSkipped', { timeOfDay: G.state.timeOfDay });
     }
@@ -102,7 +103,10 @@
   ORDER.forEach(function (n) {
     var m = G.modules[n];
     if (!m) { console.warn('[main] module missing:', n); return; }
-    try { m.init && m.init(G); } catch (e) { console.error('[main] init ' + n + ' failed', e); }
+    try { m.init && m.init(G); } catch (e) {
+      if (G.reportError) G.reportError('init:' + n, e);
+      else console.error('[main] init ' + n + ' failed', e);
+    }
   });
 
   var last = performance.now();
@@ -115,7 +119,22 @@
     ORDER.forEach(function (n) {
       if (G.state.paused && n !== 'ui') return;
       var m = G.modules[n];
-      if (m && m.update) { try { m.update(dt, G); } catch (e) { if (!m._err) { m._err = 1; console.error('[main] update ' + n, e); } } }
+      if (m && m.update) {
+        try {
+          m.update(dt, G);
+        } catch (e) {
+          var errNow = Date.now();
+          if (!m._errLast || errNow - m._errLast >= 5000) {
+            var note = m._errSuppressed ? ('略過 ' + m._errSuppressed + ' 次重複錯誤') : '';
+            m._errLast = errNow;
+            m._errSuppressed = 0;
+            if (G.reportError) G.reportError('update:' + n, e, note);
+            else console.error('[main] update ' + n, e, note);
+          } else {
+            m._errSuppressed = (m._errSuppressed || 0) + 1;
+          }
+        }
+      }
     });
     G.input.mouseDX = 0; G.input.mouseDY = 0;
     renderer.render(scene, camera);

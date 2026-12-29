@@ -1569,8 +1569,88 @@
     updateFx(dt);
   }
 
+  var eventUnsubs = [], domUnsubs = [];
+  function unhookEvents() {
+    while (eventUnsubs.length) { try { eventUnsubs.pop()(); } catch (e) {} }
+    while (domUnsubs.length) { try { domUnsubs.pop()(); } catch (e) {} }
+  }
+  function bindDom(target, type, fn, opts) {
+    if (!target || !target.addEventListener) return;
+    target.addEventListener(type, fn, opts);
+    domUnsubs.push(function () { target.removeEventListener(type, fn, opts); });
+  }
+  function bindGame(ev, fn) {
+    if (!G.on) return;
+    var unsub = G.on(ev, fn);
+    eventUnsubs.push(typeof unsub === 'function' ? unsub : function () { if (G.off) G.off(ev, fn); });
+  }
+  function hookEvents() {
+    unhookEvents();
+    bindDom(document, 'mousedown', function (e) {
+      if (e.button === 2) P.rmb = true;
+      else if (e.button === 0 && G.state.running && G.input && !G.input.locked) {
+        try { var el = G.renderer && G.renderer.domElement; if (el && el.requestPointerLock) el.requestPointerLock(); } catch (er) {}
+      }
+    });
+    bindDom(document, 'mouseup', function (e) { if (e.button === 2) P.rmb = false; });
+    bindDom(document, 'mousemove', function (e) {
+      var tg = e.target, tn = tg && tg.tagName;
+      overCanvas = !(tn === 'BUTTON' || tn === 'INPUT' || tn === 'SELECT' || tn === 'A' || tn === 'TEXTAREA');
+    });
+    bindDom(document, 'contextmenu', function (e) { if (G.state.running) e.preventDefault(); });
+    bindDom(document, 'wheel', function (e) {
+      if (G.state.running && !G.state.paused && e.deltaY && !G.state.phoneOpen) wheelPending = e.deltaY > 0 ? 1 : -1;
+    }, { passive: true });
+    bindDom(window, 'blur', function () { P.rmb = false; });
+
+    if (G.on) {
+      bindGame('start', function () {
+        var s = S();
+        if (s && !s.vehicle) { placeCharacters(); camInit = false; }
+        lastHp = s ? s.hp : 100;
+      });
+      bindGame('settingsChanged', applyShadowSettings);
+      bindGame('pause', function (d) { if (d && d.paused && wheel.open) closeWheel(false); });
+      bindGame('explosion', function (d) {
+        var s = S(); if (!s || !d || !d.pos) return;
+        var dist = Math.sqrt(Math.pow(d.pos.x - s.pos.x, 2) + Math.pow(d.pos.z - s.pos.z, 2));
+        shake = Math.max(shake, clamp(1.1 - dist / 70, 0, 1));
+      });
+      bindGame('vehicleCrash', function (d) {
+        var s = S(); if (!s || !d) return;
+        var mine = d.vehicle && d.vehicle === s.vehicle;
+        var amt = clamp((d.speed || 0) / 30, 0, 1);
+        if (mine) shake = Math.max(shake, 0.25 + amt * 0.6);
+        else if (d.vehicle && d.vehicle.pos) {
+          var dist = Math.sqrt(Math.pow(d.vehicle.pos.x - s.pos.x, 2) + Math.pow(d.vehicle.pos.z - s.pos.z, 2));
+          shake = Math.max(shake, clamp(amt * (1 - dist / 40), 0, 0.5));
+        }
+      });
+      // Vehicle may eject the player itself (bike crash, sinking car, boat exit): hand over to foot / swim mode
+      bindGame('vehicleExited', function (d) {
+        var s = S(); if (!s || s.vehicle) return;
+        vy = 0; trav = null; P.vaulting = false; enterT = 0;
+        if (act) { act.root.visible = true; act.root.scale.setScalar(1); }
+        if (waterAt(s.pos.x, s.pos.z) && s.pos.y <= waterLevel() + 0.4) {
+          swimming = true; P.swimming = true; onGround = false; wasAir = false;
+          emit('splash', { pos: s.pos.clone(), speed: 0 });
+        } else { onGround = s.pos.y - groundAt(s.pos.x, s.pos.z) < 0.35; wasAir = !onGround; }
+      });
+      bindGame('bikeFall', function () {
+        shake = Math.max(shake, 0.35);
+        if (act) { act.landDur = 0.5; act.landT = 0.5; }
+      });
+      bindGame('busted', function () {
+        var s = S(); if (!s || P.dead) return;
+        // AI already deducts the fine before emitting 'busted'; do not charge twice
+        respawn('busted');
+      });
+    }
+  }
+
   function init(game) {
-    if (initialized) return; initialized = true;
+    if (initialized) { hookEvents(); return; }
+    initialized = true;
     var st = S();
     LOWQ = !!(G.settings && G.settings.quality === 'low');
     CHAR_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -1596,67 +1676,7 @@
     G.state.charSwitch = { active: false, from: null, to: 'lucia', t: 1 };
     placeCharacters();
     if (st) { st.character = 'lucia'; lastHp = st.hp; }
-
-    document.addEventListener('mousedown', function (e) {
-      if (e.button === 2) P.rmb = true;
-      else if (e.button === 0 && G.state.running && G.input && !G.input.locked) {
-        try { var el = G.renderer && G.renderer.domElement; if (el && el.requestPointerLock) el.requestPointerLock(); } catch (er) {}
-      }
-    });
-    document.addEventListener('mouseup', function (e) { if (e.button === 2) P.rmb = false; });
-    document.addEventListener('mousemove', function (e) {
-      var tg = e.target, tn = tg && tg.tagName;
-      overCanvas = !(tn === 'BUTTON' || tn === 'INPUT' || tn === 'SELECT' || tn === 'A' || tn === 'TEXTAREA');
-    });
-    document.addEventListener('contextmenu', function (e) { if (G.state.running) e.preventDefault(); });
-    document.addEventListener('wheel', function (e) {
-      if (G.state.running && !G.state.paused && e.deltaY && !G.state.phoneOpen) wheelPending = e.deltaY > 0 ? 1 : -1;
-    }, { passive: true });
-    window.addEventListener('blur', function () { P.rmb = false; });
-
-    if (G.on) {
-      G.on('start', function () {
-        var s = S();
-        if (s && !s.vehicle) { placeCharacters(); camInit = false; }
-        lastHp = s ? s.hp : 100;
-      });
-      G.on('settingsChanged', applyShadowSettings);
-      G.on('pause', function (d) { if (d && d.paused && wheel.open) closeWheel(false); });
-      G.on('explosion', function (d) {
-        var s = S(); if (!s || !d || !d.pos) return;
-        var dist = Math.sqrt(Math.pow(d.pos.x - s.pos.x, 2) + Math.pow(d.pos.z - s.pos.z, 2));
-        shake = Math.max(shake, clamp(1.1 - dist / 70, 0, 1));
-      });
-      G.on('vehicleCrash', function (d) {
-        var s = S(); if (!s || !d) return;
-        var mine = d.vehicle && d.vehicle === s.vehicle;
-        var amt = clamp((d.speed || 0) / 30, 0, 1);
-        if (mine) shake = Math.max(shake, 0.25 + amt * 0.6);
-        else if (d.vehicle && d.vehicle.pos) {
-          var dist = Math.sqrt(Math.pow(d.vehicle.pos.x - s.pos.x, 2) + Math.pow(d.vehicle.pos.z - s.pos.z, 2));
-          shake = Math.max(shake, clamp(amt * (1 - dist / 40), 0, 0.5));
-        }
-      });
-      // Vehicle may eject the player itself (bike crash, sinking car, boat exit): hand over to foot / swim mode
-      G.on('vehicleExited', function (d) {
-        var s = S(); if (!s || s.vehicle) return;
-        vy = 0; trav = null; P.vaulting = false; enterT = 0;
-        if (act) { act.root.visible = true; act.root.scale.setScalar(1); }
-        if (waterAt(s.pos.x, s.pos.z) && s.pos.y <= waterLevel() + 0.4) {
-          swimming = true; P.swimming = true; onGround = false; wasAir = false;
-          emit('splash', { pos: s.pos.clone(), speed: 0 });
-        } else { onGround = s.pos.y - groundAt(s.pos.x, s.pos.z) < 0.35; wasAir = !onGround; }
-      });
-      G.on('bikeFall', function () {
-        shake = Math.max(shake, 0.35);
-        if (act) { act.landDur = 0.5; act.landT = 0.5; }
-      });
-      G.on('busted', function () {
-        var s = S(); if (!s || P.dead) return;
-        // AI already deducts the fine before emitting 'busted'; do not charge twice
-        respawn('busted');
-      });
-    }
+    hookEvents();
   }
 
   G.player = P;

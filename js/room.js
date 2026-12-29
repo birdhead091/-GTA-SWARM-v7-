@@ -53,21 +53,24 @@
   // A timer that is not throttled in background tabs (Web Worker), falls back to setInterval.
   function makeTicker(ms, fn) {
     var w = null, iv = null, stopped = false, url = null;
+    function killWorker() {
+      if (w) { try { w.onmessage = w.onerror = null; w.terminate(); } catch (e) { } w = null; }
+      if (url) { try { URL.revokeObjectURL(url); } catch (e) { } url = null; }
+    }
     function fallback() { if (!iv && !stopped) iv = setInterval(function () { try { fn(); } catch (e) { console.error('[room] tick', e); } }, ms); }
     try {
       if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
         url = URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},' + Math.round(ms) + ')'], { type: 'text/javascript' }));
         w = new Worker(url);
         w.onmessage = function () { if (!stopped) { try { fn(); } catch (e) { console.error('[room] tick', e); } } };
-        w.onerror = function () { try { w.terminate(); } catch (e) { } w = null; fallback(); };
+        w.onerror = function () { killWorker(); fallback(); };
       } else fallback();
-    } catch (e) { w = null; fallback(); }
+    } catch (e) { killWorker(); fallback(); }
     return {
       stop: function () {
         stopped = true;
         if (iv) { clearInterval(iv); iv = null; }
-        if (w) { try { w.terminate(); } catch (e) { } w = null; }
-        if (url) { try { URL.revokeObjectURL(url); } catch (e) { } url = null; }
+        killWorker();
       }
     };
   }
@@ -88,6 +91,7 @@
     t._closed = function (code) {
       if (t.readyState === 3) return;
       t.readyState = 3;
+      t._buf.length = 0;
       if (t.onclose) { try { t.onclose({ code: code || 1000 }); } catch (e) { console.error(e); } }
     };
     t.send = function (s) { if (t.readyState === 1 && hooks.send) hooks.send(s); };
@@ -381,6 +385,21 @@
     }
   };
 
+  function detachSocket(w) {
+    if (!w) return;
+    try { w.onopen = w.onmessage = w.onerror = w.onclose = null; } catch (e) { }
+  }
+  function detachChannel(ch) {
+    if (!ch) return;
+    try { ch.onopen = ch.onmessage = ch.onerror = ch.onclose = null; } catch (e) { }
+    try { ch.close(); } catch (e) { }
+  }
+  function detachPeer(pc) {
+    if (!pc) return;
+    try { pc.onicecandidate = pc.onconnectionstatechange = pc.ondatachannel = null; } catch (e) { }
+    try { pc.close(); } catch (e) { }
+  }
+
   // ------------------------------------------------------------------ broker signaling client
   // cb: { open(), idTaken(), error(why), message(m), close() }
   function broker(peerId, cb) {
@@ -390,11 +409,14 @@
       if (timer) { clearTimeout(timer); timer = null; }
       if (hb) { hb.stop(); hb = null; }
     }
-    function close() {
-      ended = true; stopAll();
-      if (ws) { var w = ws; ws = null; w.onmessage = w.onclose = w.onerror = null; try { w.close(); } catch (e) { } }
+    function closeWs() {
+      if (!ws) return;
+      var w = ws; ws = null;
+      detachSocket(w);
+      try { w.close(); } catch (e) { }
     }
-    function fail(why) { if (ended) return; ended = true; stopAll(); var w = ws; ws = null; if (w) { w.onmessage = w.onclose = w.onerror = null; try { w.close(); } catch (e) { } } cb.error && cb.error(why); }
+    function close() { ended = true; stopAll(); closeWs(); }
+    function fail(why) { if (ended) return; ended = true; stopAll(); closeWs(); cb.error && cb.error(why); }
     try {
       ws = new WebSocket(BROKER + '?key=' + KEY + '&id=' + encodeURIComponent(peerId) + '&token=' + token);
     } catch (e) { defer(function () { fail('ctor'); }); return self; }
@@ -407,14 +429,14 @@
           opened = true; clearTimeout(timer); timer = null;
           hb = makeTicker(5000, function () { self.send({ type: 'HEARTBEAT' }); });
           cb.open && cb.open();
-        } else if (m.type === 'ID-TAKEN') { ended = true; stopAll(); var w = ws; ws = null; if (w) { w.onmessage = w.onclose = w.onerror = null; try { w.close(); } catch (e) { } } cb.idTaken && cb.idTaken(); }
+        } else if (m.type === 'ID-TAKEN') { ended = true; stopAll(); closeWs(); cb.idTaken && cb.idTaken(); }
         else if (m.type === 'INVALID-KEY' || m.type === 'ERROR' || m.type === 'INVALID-PASSWORD') fail(m.type);
         return;
       }
       if (cb.message) { try { cb.message(m); } catch (e) { console.error('[room] broker msg', e); } }
     };
     ws.onerror = function () { };
-    ws.onclose = function () { if (ended) return; ended = true; var wasOpen = opened; stopAll(); ws = null; if (wasOpen) cb.close && cb.close(); else cb.error && cb.error('closed'); };
+    ws.onclose = function () { if (ended) return; ended = true; var wasOpen = opened; stopAll(); var w = ws; ws = null; detachSocket(w); if (wasOpen) cb.close && cb.close(); else cb.error && cb.error('closed'); };
     return self;
   }
 
@@ -431,16 +453,23 @@
     opts = opts || {};
     return new Promise(function (resolve, reject) {
       if (!supported()) { reject(mkErr(ERR.unsupported)); return; }
-      var tries = 0, closed = false, accepting = false, queue = [], peers = {}, br = null;
+      var tries = 0, closed = false, accepting = false, queue = [], peers = {}, br = null, closeTimer = null;
       var h = {
         code: '', peerId: '',
         start: function () { accepting = true; var q = queue; queue = []; q.forEach(handleSig); },
         close: function () {
           if (closed) return; closed = true;
+          queue.length = 0;
           try { relay.shutdown('room closed'); } catch (e) { }
           if (br) { br.close(); br = null; }
+          if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
           var keys = Object.keys(peers);
-          setTimeout(function () { keys.forEach(function (k) { drop(peers[k]); }); }, 400);
+          if (keys.length) {
+            closeTimer = setTimeout(function () {
+              closeTimer = null;
+              keys.forEach(function (k) { drop(peers[k]); });
+            }, 400);
+          }
         },
         count: function () { return Object.keys(peers).length; },
         brokerAlive: true
@@ -450,11 +479,14 @@
       function drop(rec) {
         if (!rec || rec.dead) return;
         rec.dead = true;
-        if (rec.timer) clearTimeout(rec.timer);
-        if (rec.disc) clearTimeout(rec.disc);
+        if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
+        if (rec.disc) { clearTimeout(rec.disc); rec.disc = null; }
+        if (rec.kickTimer) { clearTimeout(rec.kickTimer); rec.kickTimer = null; }
         delete peers[rec.key];
-        if (rec.client) { try { rec.client.close(); } catch (e) { } }
-        try { rec.pc.close(); } catch (e) { }
+        if (rec.client) { var cl = rec.client; rec.client = null; try { cl.close(); } catch (e) { } }
+        detachChannel(rec.game); rec.game = null;
+        detachChannel(rec.fast); rec.fast = null;
+        detachPeer(rec.pc); rec.pc = null;
       }
       function handleSig(m) {
         if (closed || !m || !m.type) return;
@@ -465,8 +497,8 @@
           if (Object.keys(peers).length >= 24) return; // cheap flood guard
           var pc;
           try { pc = new RTCPeerConnection({ iceServers: ICE }); } catch (e) { return; }
-          var rec = peers[key] = { key: key, pc: pc, src: m.src, cid: pl.connectionId, pend: [], remoteSet: false, client: null, game: null, fast: null, dead: false, timer: null, disc: null };
-          rec.timer = setTimeout(function () { if (!rec.client) drop(rec); }, HOST_HANDSHAKE_TIMEOUT);
+          var rec = peers[key] = { key: key, pc: pc, src: m.src, cid: pl.connectionId, pend: [], remoteSet: false, client: null, game: null, fast: null, dead: false, timer: null, disc: null, kickTimer: null };
+          rec.timer = setTimeout(function () { rec.timer = null; if (!rec.client) drop(rec); }, HOST_HANDSHAKE_TIMEOUT);
           pc.onicecandidate = function (e) {
             if (e.candidate) sendSig({ type: 'CANDIDATE', dst: rec.src, payload: { candidate: candJSON(e.candidate), type: 'data', connectionId: rec.cid } });
           };
@@ -491,7 +523,7 @@
                   if (fastOk) rec.fast.send(s);
                   else if (rec.game && rec.game.readyState === 'open') rec.game.send(s);
                 }, function () {
-                  setTimeout(function () { drop(rec); }, 300);
+                  if (!rec.kickTimer && !rec.dead) rec.kickTimer = setTimeout(function () { rec.kickTimer = null; drop(rec); }, 300);
                 });
               };
               if (ch.readyState === 'open') onOpen(); else ch.onopen = onOpen;
@@ -551,8 +583,10 @@
         if (joinTimer) { clearTimeout(joinTimer); joinTimer = null; }
         if (disc) { clearTimeout(disc); disc = null; }
         if (br) { br.close(); br = null; }
-        var c = pc; pc = null;
-        if (c) { try { c.onconnectionstatechange = c.onicecandidate = null; c.close(); } catch (e) { } }
+        cands.length = 0; outCands.length = 0;
+        var g = game; game = null; detachChannel(g);
+        var f = fast; fast = null; detachChannel(f);
+        var c = pc; pc = null; detachPeer(c);
       }
       function fail(msg) {
         if (done) return; done = true;

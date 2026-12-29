@@ -1782,13 +1782,19 @@
     updateDebris(dt);
   }
 
+  var unsubSettings = null;
   function init(game) {
     if (!Game.state.vehicles) Game.state.vehicles = [];
     initAll();
-    if (Game.on) Game.on('settingsChanged', function () {
-      var l = Game.state.vehicles;
-      for (var i = 0; i < l.length; i++) if (l[i].info) { applyShadows(l[i].info); l[i].info.lod = -1; }
-    });
+    if (unsubSettings) { try { unsubSettings(); } catch (e) {} unsubSettings = null; }
+    if (Game.on) {
+      var fn = function () {
+        var l = Game.state.vehicles;
+        for (var i = 0; i < l.length; i++) if (l[i].info) { applyShadows(l[i].info); l[i].info.lod = -1; }
+      };
+      var u = Game.on('settingsChanged', fn);
+      unsubSettings = typeof u === 'function' ? u : function () { if (Game.off) Game.off('settingsChanged', fn); };
+    }
   }
 
   // v5 multiplayer: physics-free visual for remote players' vehicles (not registered in Game.state.vehicles)

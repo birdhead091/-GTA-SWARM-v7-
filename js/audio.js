@@ -1410,10 +1410,24 @@
     getZone: function () { return zTarget; }
   };
 
+  var audioUnsubs = [], audioDomBound = false;
+  function onAudioKeyDown(e) {
+    if (e.repeat) return;
+    try {
+      if (e.code === 'KeyM') api.toggleMusic();
+      else if (e.code === 'KeyN') api.nextStation();
+    } catch (x) {}
+  }
+
   var mod = {
     init: function (game) {
       G = game || Game;
-      var on = G.on ? G.on.bind(G) : function () {};
+      while (audioUnsubs.length) { try { audioUnsubs.pop()(); } catch (e) {} }
+      var on = function (ev, fn) {
+        if (!G.on) return;
+        var u = G.on(ev, fn);
+        audioUnsubs.push(typeof u === 'function' ? u : function () { if (G.off) G.off(ev, fn); });
+      };
       if (Game.state) Game.state.radio = { station: 0, name: STATIONS[0].name };
       on('start', safe(function () { ensureCtx(); api.ctx = ctx; }));
       on('shoot', safe(sfxShoot));
@@ -1454,16 +1468,18 @@
         var paused = e && e.paused !== undefined ? !!e.paused : !!(Game.state && Game.state.paused);
         if (paused) ctx.suspend(); else ctx.resume();
       }));
-      window.addEventListener('keydown', function (e) {
-        if (e.repeat) return;
-        try {
-          if (e.code === 'KeyM') api.toggleMusic();
-          else if (e.code === 'KeyN') api.nextStation();
-        } catch (x) {}
-      });
-      // Resume on any gesture in case context was suspended
-      window.addEventListener('click', resumeCtx);
-      window.addEventListener('keydown', resumeCtx);
+      if (typeof window !== 'undefined' && window.addEventListener) {
+        if (audioDomBound && window.removeEventListener) {
+          window.removeEventListener('keydown', onAudioKeyDown);
+          window.removeEventListener('click', resumeCtx);
+          window.removeEventListener('keydown', resumeCtx);
+        }
+        window.addEventListener('keydown', onAudioKeyDown);
+        // Resume on any gesture in case context was suspended
+        window.addEventListener('click', resumeCtx);
+        window.addEventListener('keydown', resumeCtx);
+        audioDomBound = true;
+      }
     },
     update: function (dt, game) {
       if (!ctx) return;

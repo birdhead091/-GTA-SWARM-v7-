@@ -2212,6 +2212,7 @@
     S.moon.position.set(p.x - world.sunDir.x * R * 0.85, p.y - world.sunDir.y * R * 0.85, p.z - world.sunDir.z * R * 0.85);
   }
 
+  var worldUnsubs = [];
   var mod = {
     init: function (game) {
       var g = game || Game;
@@ -2226,17 +2227,24 @@
       if (rdr) { if (THREE.ACESFilmicToneMapping !== undefined) rdr.toneMapping = THREE.ACESFilmicToneMapping; rdr.toneMappingExposure = 1.15; }
       if (Game.state && !Game.state.weather) Game.state.weather = { rain: 0 };
       if (!scene || typeof THREE === 'undefined') return;
-      build(scene, g.camera || Game.camera);
+      if (!S.sky) build(scene, g.camera || Game.camera);
       applyTime(Game.state.timeOfDay);
       applySettings();
       updateShadow();
       followCamera();
       updatePalms(0, 0);
-      if (Game.on) Game.on('settingsChanged', function () { if (S.sun) applySettings(); });
-      if (Game.on) Game.on('timeSkipped', function (d) {
-        if (d && typeof d.timeOfDay === 'number') Game.state.timeOfDay = d.timeOfDay;
-        if (S.sun) { applyTime(Game.state.timeOfDay); updateShadow(); followCamera(); }
-      });
+      while (worldUnsubs.length) { try { worldUnsubs.pop()(); } catch (e) {} }
+      if (Game.on) {
+        var onSet = function () { if (S.sun) applySettings(); };
+        var onSkip = function (d) {
+          if (d && typeof d.timeOfDay === 'number') Game.state.timeOfDay = d.timeOfDay;
+          if (S.sun) { applyTime(Game.state.timeOfDay); updateShadow(); followCamera(); }
+        };
+        var u1 = Game.on('settingsChanged', onSet);
+        var u2 = Game.on('timeSkipped', onSkip);
+        worldUnsubs.push(typeof u1 === 'function' ? u1 : function () { if (Game.off) Game.off('settingsChanged', onSet); });
+        worldUnsubs.push(typeof u2 === 'function' ? u2 : function () { if (Game.off) Game.off('timeSkipped', onSkip); });
+      }
     },
     update: function (dt, game) {
       var st = Game.state;

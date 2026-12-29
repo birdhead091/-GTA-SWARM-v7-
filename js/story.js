@@ -587,6 +587,29 @@
     return false;
   }
 
+  function recoverMission(err) {
+    if (G.reportError) G.reportError('story:mission', err, '已安全中止異常任務避免卡死');
+    else console.error('[story:mission]', err);
+    var id = run && run.def ? run.def.id : null;
+    var title = run && run.def ? run.def.title : '';
+    pendingFail = null; rob = null;
+    if (S()) S().robbery = null;
+    try { cleanupRun(false); } catch (ce) {
+      run = null; story.activeMission = null; story.lockSwitch = false; story.allowSwitch = false;
+      if (S()) { S().mission = null; S().objective = null; }
+      try { setBeam('obj', null); } catch (be) {}
+    }
+    markerCooldown = now() + 4;
+    if (id) {
+      story.failed = { id: id, reason: '已安全中止異常任務避免卡死' };
+      retryUntil = now() + 15;
+      try { banner('任務異常已中止', title ? (title + ' - 已安全恢復自由行動') : '已安全恢復自由行動', '#ff4455'); } catch (e1) {}
+      try { emit('missionFailed', { reason: '已安全中止異常任務避免卡死', id: id, title: title }); } catch (e2) {}
+    } else {
+      try { feed('已安全中止異常任務避免卡死'); } catch (e3) {}
+    }
+  }
+
   function startMission(id) {
     var m = resolveMission(id);
     if (!m) { feed('未知任務'); return false; }
@@ -594,56 +617,75 @@
     if (!isAvailable(m)) { feed('「' + m.title + '」尚未解鎖'); return false; }
     if (wanted() > 0) { feed('先甩掉警察才能接任務'); return false; }
     if (P().alive === false) return false;
-    if (m.contact && curChar() !== m.contact && G.player && G.player.characters) switchTo(m.contact);
-    pendingFail = null; story.failed = null; retryUntil = 0;
-    run = { def: m, step: -1, data: {}, target: null, t: 0, started: now() };
-    story.activeMission = m.id; story.lockSwitch = true; story.allowSwitch = false;
-    S().mission = { id: m.id, title: m.title, steps: m.steps.map(function (s) { return { label: s.label, done: false }; }), current: 0, info: '' };
-    banner(m.title, '任務開始', '#ff4fa3');
-    dlgQueue.length = 0; dlgT = 0;
-    say(m.intro || []);
-    emit('missionStarted', { id: m.id, title: m.title });
-    advance();
-    return true;
+    try {
+      if (m.contact && curChar() !== m.contact && G.player && G.player.characters) switchTo(m.contact);
+      pendingFail = null; story.failed = null; retryUntil = 0;
+      run = { def: m, step: -1, data: {}, target: null, t: 0, started: now() };
+      story.activeMission = m.id; story.lockSwitch = true; story.allowSwitch = false;
+      S().mission = { id: m.id, title: m.title, steps: m.steps.map(function (s) { return { label: s.label, done: false }; }), current: 0, info: '' };
+      banner(m.title, '任務開始', '#ff4fa3');
+      dlgQueue.length = 0; dlgT = 0;
+      say(m.intro || []);
+      emit('missionStarted', { id: m.id, title: m.title });
+      advance();
+      return !!run;
+    } catch (err) {
+      recoverMission(err);
+      return false;
+    }
   }
   function advance() {
     if (!run) return;
-    var prev = run.def.steps[run.step];
-    if (prev) { if (prev.leave) prev.leave(run); S().mission.steps[run.step].done = true; }
-    run.step++; run.t = 0;
-    if (run.step >= run.def.steps.length) { passMission(); return; }
-    var st = run.def.steps[run.step];
-    S().mission.current = run.step;
-    if (st.enter) st.enter(run);
-    run.target = st.pos ? st.pos(run) : null;
-    if (run.step > 0) emit('missionStep', { id: run.def.id, step: run.step, label: st.label });
+    try {
+      var prev = run.def.steps[run.step];
+      if (prev) { if (prev.leave) prev.leave(run); S().mission.steps[run.step].done = true; }
+      run.step++; run.t = 0;
+      if (run.step >= run.def.steps.length) { passMission(); return; }
+      var st = run.def.steps[run.step];
+      S().mission.current = run.step;
+      if (st.enter) st.enter(run);
+      run.target = st.pos ? st.pos(run) : null;
+      if (run.step > 0) emit('missionStep', { id: run.def.id, step: run.step, label: st.label });
+    } catch (err) {
+      recoverMission(err);
+    }
   }
   function cleanupRun(passed) {
-    clearGang(); clearCrew();
-    if (run && run.data.mv && !passed) removeVeh(run.data.mv);
-    if (run) { var st = run.def.steps[run.step]; if (st && st.leave) st.leave(run); }
+    try { clearGang(); } catch (e) {}
+    try { clearCrew(); } catch (e) {}
+    if (run && run.data && run.data.mv && !passed) { try { removeVeh(run.data.mv); } catch (e) {} }
+    if (run && run.def && run.def.steps) {
+      var st = run.def.steps[run.step];
+      if (st && st.leave) { try { st.leave(run); } catch (e) {} }
+    }
     run = null; story.activeMission = null; story.lockSwitch = false; story.allowSwitch = false;
-    S().mission = null; S().objective = null; setBeam('obj', null);
+    S().mission = null; S().objective = null;
+    try { setBeam('obj', null); } catch (e) {}
   }
   function passMission() {
-    var m = run.def, reward = m.reward;
-    cleanupRun(true);
-    if (story.completed.indexOf(m.id) < 0) story.completed.push(m.id);
-    stats.missionsDone++;
-    addMoney(reward);
-    say(m.outro || []);
-    banner('任務完成', m.title + '  +$' + reward, '#ffd23c');
-    emit('missionComplete', { reward: reward, id: m.id, title: m.title, story: true });
-    var who = m.contact === 'jason' ? 'jason' : 'lucia';
-    post(who, pick(['又是平凡的一天，又搞定一件「' + m.title + '」。#索拉拉生活', '今天的事不能說。但我可以確認進行得非常順利。#' + m.id.replace(/_/g, ''),
-      '顯化。執行。「' + m.title + '」完成。#蜂群']), 'mission');
-    if (m.id === 'finale' && !story.storyComplete) {
-      story.storyComplete = true;
-      emit('storyComplete', {});
-      post('news', '有人目擊兩名神秘人物在日出時乘船離去。警方本週第九次表示「無可奉告」。', 'finale');
-      banner('索拉拉蜂群', '故事完結 - 感謝遊玩', '#ff4fa3');
+    if (!run) return;
+    try {
+      var m = run.def, reward = m.reward;
+      cleanupRun(true);
+      if (story.completed.indexOf(m.id) < 0) story.completed.push(m.id);
+      stats.missionsDone++;
+      addMoney(reward);
+      say(m.outro || []);
+      banner('任務完成', m.title + '  +$' + reward, '#ffd23c');
+      emit('missionComplete', { reward: reward, id: m.id, title: m.title, story: true });
+      var who = m.contact === 'jason' ? 'jason' : 'lucia';
+      post(who, pick(['又是平凡的一天，又搞定一件「' + m.title + '」。#索拉拉生活', '今天的事不能說。但我可以確認進行得非常順利。#' + m.id.replace(/_/g, ''),
+        '顯化。執行。「' + m.title + '」完成。#蜂群']), 'mission');
+      if (m.id === 'finale' && !story.storyComplete) {
+        story.storyComplete = true;
+        emit('storyComplete', {});
+        post('news', '有人目擊兩名神秘人物在日出時乘船離去。警方本週第九次表示「無可奉告」。', 'finale');
+        banner('索拉拉蜂群', '故事完結 - 感謝遊玩', '#ff4fa3');
+      }
+      save(true);
+    } catch (err) {
+      recoverMission(err);
     }
-    save(true);
   }
   function failMission(reason) {
     if (!run) return;
@@ -662,21 +704,25 @@
 
   function updateMission(dt) {
     if (!run) return;
-    if (pendingFail) { var r = pendingFail; pendingFail = null; failMission(r); return; }
-    var st = run.def.steps[run.step]; if (!st) return;
-    run.t += dt;
-    var f = (st.fail && st.fail(run)) || (run.def.fail && run.def.fail(run));
-    if (f) { failMission(f); return; }
-    run.target = st.pos ? st.pos(run) : null;
-    if (st.check(run, dt)) { advance(); if (!run) return; st = run.def.steps[run.step]; run.target = st.pos ? st.pos(run) : null; }
-    var ms = S().mission; if (ms) ms.info = st.info ? st.info(run) : '';
-    var t = run.target;
-    if (t) {
-      var v = getObjVec(); v.set(t.x, 0, t.z);
-      S().objective = { pos: v, label: st.label, type: st.type || 'goto', mission: run.def.id };
-      var col = st.type === 'kill' ? 0xff4455 : st.type === 'vehicle' ? 0x4fc3ff : st.type === 'rob' ? 0x4be3a0 : 0xffd23c;
-      if (st.type === 'kill' || st.type === 'vehicle') setBeam('obj', null); else setBeam('obj', t, col, st.r && st.r > 6 ? 2 : 1);
-    } else { S().objective = null; setBeam('obj', null); }
+    try {
+      if (pendingFail) { var r = pendingFail; pendingFail = null; failMission(r); return; }
+      var st = run.def.steps[run.step]; if (!st) return;
+      run.t += dt;
+      var f = (st.fail && st.fail(run)) || (run.def.fail && run.def.fail(run));
+      if (f) { failMission(f); return; }
+      run.target = st.pos ? st.pos(run) : null;
+      if (st.check(run, dt)) { advance(); if (!run) return; st = run.def.steps[run.step]; run.target = st.pos ? st.pos(run) : null; }
+      var ms = S().mission; if (ms) ms.info = st.info ? st.info(run) : '';
+      var t = run.target;
+      if (t) {
+        var v = getObjVec(); v.set(t.x, 0, t.z);
+        S().objective = { pos: v, label: st.label, type: st.type || 'goto', mission: run.def.id };
+        var col = st.type === 'kill' ? 0xff4455 : st.type === 'vehicle' ? 0x4fc3ff : st.type === 'rob' ? 0x4be3a0 : 0xffd23c;
+        if (st.type === 'kill' || st.type === 'vehicle') setBeam('obj', null); else setBeam('obj', t, col, st.r && st.r > 6 ? 2 : 1);
+      } else { S().objective = null; setBeam('obj', null); }
+    } catch (err) {
+      recoverMission(err);
+    }
   }
 
   /* ------------------------------------------------------------------ robbery */
@@ -912,19 +958,31 @@
 
   /* ------------------------------------------------------------------ stats & events */
   var lastVehPos = null, dramaT = 120, prevG = false, wasRunning = false;
-  function hookEvents() {
+  var eventUnsubs = [];
+  function unhookEvents() {
+    while (eventUnsubs.length) {
+      try { eventUnsubs.pop()(); } catch (e) {}
+    }
+  }
+  function bindEvent(ev, fn) {
     if (!G.on) return;
-    G.on('pedKilled', function (d) { var p = d && d.ped; if (p && p.role === 'clerk') feed('店員死了。幹得真好。'); stats.kills++; });
-    G.on('copKilled', function () { stats.kills++; });
-    G.on('wantedChanged', function (d) { var l = (d && d.level) || 0; if (l > stats.wantedMax) stats.wantedMax = l; if (l >= 4 && !run && Math.random() < 0.5) post('cops', '各單位前往處理 ' + l + ' 星通緝事件。請別再問我們是不是「蜂群」幹的。', 'chaos'); });
-    G.on('playerDied', function () { if (run) pendingFail = '你死了'; rob = null; S().robbery = null; });
-    G.on('busted', function () { if (run) pendingFail = '你被逮捕了'; rob = null; S().robbery = null; });
-    G.on('characterSwitched', function (d) {
+    var unsub = G.on(ev, fn);
+    eventUnsubs.push(typeof unsub === 'function' ? unsub : function () { if (G.off) G.off(ev, fn); });
+  }
+  function hookEvents() {
+    unhookEvents();
+    if (!G.on) return;
+    bindEvent('pedKilled', function (d) { var p = d && d.ped; if (p && p.role === 'clerk') feed('店員死了。幹得真好。'); stats.kills++; });
+    bindEvent('copKilled', function () { stats.kills++; });
+    bindEvent('wantedChanged', function (d) { var l = (d && d.level) || 0; if (l > stats.wantedMax) stats.wantedMax = l; if (l >= 4 && !run && Math.random() < 0.5) post('cops', '各單位前往處理 ' + l + ' 星通緝事件。請別再問我們是不是「蜂群」幹的。', 'chaos'); });
+    bindEvent('playerDied', function () { if (run) pendingFail = '你死了'; rob = null; S().robbery = null; });
+    bindEvent('busted', function () { if (run) pendingFail = '你被逮捕了'; rob = null; S().robbery = null; });
+    bindEvent('characterSwitched', function (d) {
       if (d && d.id) story.lastChar = d.id;
       if (run && run.def.steps[run.step] && run.def.steps[run.step].type === 'switch') run.data.switched = true;
       if (!run && Math.random() < 0.35) { var dr = pick(DRAMA); post(dr[0], dr[1], 'drama'); }
     });
-    G.on('start', function () { applyLoadedToPlayer(); });
+    bindEvent('start', function () { applyLoadedToPlayer(); });
   }
   function updateStats(dt) {
     var st = S(); if (st.running === false) return;
