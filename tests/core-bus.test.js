@@ -113,6 +113,24 @@ test('once(e, f) fires once and off(e, f) cancels unfired once listener', functi
   assert.strictEqual(count, 3);
 });
 
+test('once() listener fires strictly once when a handler re-emits the same event', function () {
+  var G = loadCore();
+  var count = 0;
+  var reemitted = false;
+  var reemitter = function () {
+    if (reemitted) return;
+    reemitted = true;
+    G.emit('nest', 'inner');
+  };
+
+  G.on('nest', reemitter);
+  G.once('nest', function () { count++; });
+
+  G.emit('nest', 'outer');
+  assert.strictEqual(count, 1, 'once listener must run only once across nested emit');
+  assert.strictEqual(G.listenerCount('nest'), 1, 'only the ordinary listener remains');
+});
+
 test('snapshot iteration: off() on self or sibling inside emit() never skips remaining handlers', function () {
   var G = loadCore();
   var order = [];
@@ -286,6 +304,40 @@ test('story.js double init does not duplicate listeners and mission errors recov
   assert.ok(win.Game.errors.some(function (e) {
     return e.source === 'story:mission' && e.message === 'broken mission step' && e.recovery === '已安全中止異常任務避免卡死';
   }), 'error should be reported with recovery note');
+});
+
+test('story.js re-init during an active mission preserves mission state, lockSwitch and listener count', function () {
+  var coreCode = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8');
+  var storyCode = fs.readFileSync(path.join(ROOT, 'js', 'story.js'), 'utf8');
+  var win = {};
+  var ctx = {
+    window: win,
+    console: { error: function () {}, warn: function () {}, log: function () {} },
+    setTimeout: setTimeout,
+    clearTimeout: clearTimeout
+  };
+  ctx.globalThis = ctx;
+  vm.runInNewContext(coreCode, ctx, { filename: 'js/core.js' });
+  win.Game.state = {
+    running: true, time: 10, timeOfDay: 0.5,
+    player: { pos: { x: 0, y: 0, z: 0 }, yaw: 0, hp: 100, maxHp: 100, money: 0, wanted: 0, vehicle: null, alive: true },
+    vehicles: [], peds: [], cops: []
+  };
+  vm.runInNewContext(storyCode, ctx, { filename: 'js/story.js' });
+
+  win.Game.modules.story.init();
+  assert.strictEqual(win.Game.story.startMission('fresh_start'), true);
+  assert.strictEqual(win.Game.story.isActive(), true);
+  assert.strictEqual(win.Game.state.story.activeMission, 'fresh_start');
+  assert.strictEqual(win.Game.state.story.lockSwitch, true);
+  var countBefore = win.Game.listenerCount();
+
+  win.Game.modules.story.init();
+
+  assert.strictEqual(win.Game.story.isActive(), true, 'active mission run must survive re-init');
+  assert.strictEqual(win.Game.state.story.activeMission, 'fresh_start', 'activeMission must not be wiped');
+  assert.strictEqual(win.Game.state.story.lockSwitch, true, 'lockSwitch must stay locked during mission');
+  assert.strictEqual(win.Game.listenerCount(), countBefore, 're-init must not duplicate listeners');
 });
 
 console.log('ALL ' + passed + ' TESTS PASSED');

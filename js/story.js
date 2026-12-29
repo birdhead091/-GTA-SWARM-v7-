@@ -996,17 +996,23 @@
   }
 
   /* ------------------------------------------------------------------ module */
-  var keyCPrev = false, worldCheckT = 0;
+  var keyCPrev = false, worldCheckT = 0, inited = false;
   function init() {
     var st = S();
-    st.story = st.story || {};
-    // share the same object so others can read Game.state.story.activeMission/lockSwitch
-    for (var k in st.story) if (!(k in story)) story[k] = st.story[k];
-    st.story = story; story.activeMission = null;
-    st.stats = stats; st.blips = st.blips || []; st.interactPrompt = null; st.robbery = null; st.storyDialogue = null;
-    buildShops(); buildHouses();
+    if (!inited) {
+      st.story = st.story || {};
+      // share the same object so others can read Game.state.story.activeMission/lockSwitch
+      for (var k in st.story) if (!(k in story)) story[k] = st.story[k];
+      st.story = story; story.activeMission = null;
+      st.stats = stats; st.blips = st.blips || []; st.interactPrompt = null; st.robbery = null; st.storyDialogue = null;
+      buildShops(); buildHouses();
+      hookEvents();
+      load();
+      inited = true;
+      return;
+    }
+    st.story = story; st.stats = stats;
     hookEvents();
-    load();
   }
   function update(dt) {
     var st = S();

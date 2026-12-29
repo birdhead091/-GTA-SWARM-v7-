@@ -172,7 +172,10 @@
     once: function (e, f) {
       if (typeof f !== 'function') return function () {};
       var self = this;
+      var fired = false;
       var w = function (d) {
+        if (fired) return;
+        fired = true;
         self.off(e, w);
         f(d);
       };
