@@ -247,14 +247,15 @@ canvas{display:block;}
 
 #ui-wipe{position:absolute;inset:0;z-index:55;overflow:hidden;display:none;--c1:#ff4fa3;}
 #ui-wipe.on{display:block;}
-#ui-wipe .bar{position:absolute;top:-20%;height:140%;width:150%;left:-170%;transform:skewX(-18deg);}
+#ui-wipe .bar{position:absolute;top:-20%;height:140%;width:150%;left:0;transform:translate3d(-170vw,0,0) skewX(-18deg);}
+#ui-wipe.on .bar{will-change:transform;}
 #ui-wipe .b1{background:var(--c1);}
 #ui-wipe .b2{background:#1a0730;}
 #ui-wipe .b3{background:linear-gradient(90deg,var(--c1),#ffd36b);opacity:.9;}
 #ui-wipe.on .b1{animation:uiwipe 1.4s cubic-bezier(.7,0,.3,1) forwards;}
 #ui-wipe.on .b2{animation:uiwipe 1.4s .07s cubic-bezier(.7,0,.3,1) forwards;}
 #ui-wipe.on .b3{animation:uiwipe 1.4s .14s cubic-bezier(.7,0,.3,1) forwards;width:20%;}
-@keyframes uiwipe{0%{left:-170%}40%{left:-25%}60%{left:-25%}100%{left:140%}}
+@keyframes uiwipe{0%{transform:translate3d(-170vw,0,0) skewX(-18deg)}40%,60%{transform:translate3d(-25vw,0,0) skewX(-18deg)}100%{transform:translate3d(140vw,0,0) skewX(-18deg)}}
 #ui-wipe .nm{position:absolute;left:0;right:0;top:40%;text-align:center;font-size:clamp(60px,13vw,170px);font-weight:900;font-style:italic;letter-spacing:.08em;
   color:#fff;text-shadow:0 6px 0 rgba(0,0,0,.35),0 0 40px var(--c1);opacity:0;}
 #ui-wipe .sb{position:absolute;left:0;right:0;top:calc(40% + clamp(70px,14vw,180px));text-align:center;font:800 clamp(16px,2.4vw,28px) "Microsoft JhengHei",Arial;letter-spacing:.6em;color:#fff;opacity:0;}
