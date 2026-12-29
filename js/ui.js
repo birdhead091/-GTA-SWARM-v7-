@@ -428,7 +428,7 @@
   }
 
   function hideStart() {
-    if (el.start) el.start.style.display = 'none';
+    if (el.start) { el.start.classList.add('is-hidden'); el.start.style.display = 'none'; }
     if (el.hud) el.hud.classList.add('on');
   }
 
@@ -2340,7 +2340,7 @@
     return o;
   }
   function hideTags(from) {
-    for (var i = from; i < NT.pool.length; i++) { var o = NT.pool[i]; if (o.vis) { o.vis = false; o.el.style.display = 'none'; } }
+    for (var i = from; i < NT.pool.length; i++) { var o = NT.pool[i]; if (o.vis) { o.vis = false; o.el.style.display = 'none'; o.el.classList.remove('is-visible'); } }
     NT.tagN = from;
   }
   function updateTags() {
@@ -2361,8 +2361,8 @@
         tv.set(q.pos.x, q.pos.y + (q.veh ? 2.7 : 2.15), q.pos.z).project(cam);
         ok = tv.z < 1 && tv.z > -1 && Math.abs(tv.x) < 1.15 && Math.abs(tv.y) < 1.15;
       }
-      if (!ok) { if (o.vis) { o.vis = false; o.el.style.display = 'none'; } i++; continue; }
-      if (!o.vis) { o.vis = true; o.el.style.display = 'block'; o.x = -9999; }
+      if (!ok) { if (o.vis) { o.vis = false; o.el.style.display = 'none'; o.el.classList.remove('is-visible'); } i++; continue; }
+      if (!o.vis) { o.vis = true; o.el.style.display = 'block'; o.el.classList.add('is-visible'); o.x = -9999; }
       var nm = q.name != null ? String(q.name) : '?';
       if (o.name !== nm) { o.name = nm; o.nm.textContent = nm; }
       var col = playerColor(q.id != null ? q.id : id);

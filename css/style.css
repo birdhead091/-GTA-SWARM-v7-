@@ -20,9 +20,12 @@ canvas{display:block;}
   mask:linear-gradient(#000 0 52%,transparent 52%),repeating-linear-gradient(180deg,#000 0 11px,transparent 11px 17px);
   animation:uisunpulse 7s ease-in-out infinite;}
 @keyframes uisunpulse{50%{transform:translateY(-10px) scale(1.04);opacity:.75}}
-.ui-sky{position:absolute;left:0;bottom:0;height:42%;width:200%;display:block;will-change:transform;}
+.ui-sky{position:absolute;left:0;bottom:0;height:42%;width:200%;display:block;}
+#ui-start:not(.is-hidden) .ui-sky{will-change:transform;}
 #ui-start .ui-sky.l1{bottom:26%;height:20%;opacity:.92;animation:uiscroll 140s linear infinite;}
 @keyframes uiscroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+#ui-start.is-hidden{display:none!important;}
+#ui-start.is-hidden .sun,#ui-start.is-hidden .ui-sky,#ui-start.is-hidden .sea::before{animation:none;will-change:auto;}
 #ui-start .sea{position:absolute;left:0;right:0;bottom:0;height:26%;background:linear-gradient(180deg,#6a1f6e 0%,#2a0c44 38%,#0c0418 100%);overflow:hidden;}
 #ui-start .sea::before{content:"";position:absolute;left:64%;top:0;width:min(30vw,280px);margin-left:calc(min(30vw,280px) / -2);height:100%;
   background:repeating-linear-gradient(180deg,rgba(255,170,90,.6) 0 3px,transparent 3px 10px);
@@ -485,7 +488,8 @@ canvas{display:block;}
 #ui-chat.open #ui-chatin{pointer-events:auto;}
 
 #ui-tags{position:absolute;inset:0;overflow:hidden;pointer-events:none;}
-.ui-tag{position:absolute;left:0;top:0;display:none;text-align:center;will-change:transform;white-space:nowrap;}
+.ui-tag{position:absolute;left:0;top:0;display:none;text-align:center;white-space:nowrap;}
+.ui-tag.is-visible{will-change:transform;}
 .ui-tag .nm{display:block;font:900 13px Arial,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;letter-spacing:.04em;text-shadow:0 0 3px #000,0 1px 3px #000,1px 0 3px #000;}
 .ui-tag .hp{width:46px;height:5px;margin:2px auto 0;border-radius:3px;background:rgba(0,0,0,.6);border:1px solid rgba(0,0,0,.8);overflow:hidden;}
 .ui-tag .hp i{display:block;height:100%;width:100%;background:#4dff6a;}
