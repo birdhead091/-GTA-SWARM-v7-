@@ -32,7 +32,7 @@ def is_local(url: str) -> bool:
 def safe_js(code: str, name: str) -> str:
     if re.search(r"</script", code, re.IGNORECASE):
         print(f"  escaping </script sequences in {name}")
-        code = re.sub(r"</script", r"<\/script", code, flags=re.IGNORECASE)
+        code = re.sub(r"<(/script)", r"<\\\1", code, flags=re.IGNORECASE)
     return code
 
 
