@@ -2024,6 +2024,7 @@
     [el.mpName, el.mpCodeIn, el.mpSrv].forEach(function (inp) {
       stopKeys(inp);
       inp.addEventListener('keydown', function (e) {
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.code === 'Enter' || e.code === 'NumpadEnter') {
           e.preventDefault();
           if (inp === el.mpSrv) mpConnect();
@@ -2196,6 +2197,7 @@
     el.chatIn.placeholder = '按 Enter 輸入訊息…';
     ['keydown', 'keyup', 'keypress'].forEach(function (ev) { el.chatIn.addEventListener(ev, function (e) { e.stopPropagation(); }); });
     el.chatIn.addEventListener('keydown', function (e) {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); closeChat(true); }
       else if (e.code === 'Escape') { e.preventDefault(); closeChat(false); }
     });
@@ -2485,6 +2487,7 @@
       }
       if (e.code === 'ArrowUp') {
         e.preventDefault();
+        e.stopPropagation();
         if (e.repeat) return;
         if (PH.open) closePhone(); else if (canOpenPhone()) openPhone();
         return;
