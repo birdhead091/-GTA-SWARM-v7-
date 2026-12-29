@@ -53,6 +53,7 @@
     G.emit('settingsChanged', G.settings);
   };
   window.addEventListener('keydown', function (e) {
+    if (e.repeat) return;
     if (e.code === 'F4') G.setQuality(G.settings.quality === 'high' ? 'low' : 'high');
     if (e.code === 'F9' && G.setDebug) { e.preventDefault(); G.setDebug(!G.debug); }
     if (e.code === 'KeyT' && G.state.running && !G.state.paused && !(G.state.net && G.state.net.status === 'online')) {
@@ -73,7 +74,7 @@
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'F3'].indexOf(e.code) >= 0) e.preventDefault();
   });
   window.addEventListener('keyup', function (e) { G.input.keys[e.code] = false; });
-  window.addEventListener('blur', function () { G.input.keys = {}; G.input.mouseDown = false; });
+  window.addEventListener('blur', function () { G.input.keys = {}; G.input.mouseDown = false; G.input.rightDown = false; });
   document.addEventListener('pointerlockchange', function () { G.input.locked = document.pointerLockElement === canvas; });
   window.addEventListener('mousemove', function (e) {
     if (G.input.locked || G.input.mouseDown) { G.input.mouseDX += e.movementX || 0; G.input.mouseDY += e.movementY || 0; }
