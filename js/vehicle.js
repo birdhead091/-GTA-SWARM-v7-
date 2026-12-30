@@ -17,20 +17,22 @@
   function clamp(x, a, b) { return x < a ? a : (x > b ? b : x); }
   function rnd(a, b) { return a + Math.random() * (b - a); }
   function emit(e, d) { if (Game.emit) { try { Game.emit(e, d); } catch (err) { console.error(err); } } }
+  function s2lChannel(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  function s2lRGB(arr) { return [s2lChannel(arr[0]), s2lChannel(arr[1]), s2lChannel(arr[2])]; }
 
   // ---------- type specs ----------
   // L length(z), W width(x), bh body height, ch cabin height, clear ground clearance, wr wheel radius
   var SPECS = {
-    sedan:  { L: 4.4, W: 1.9,  bh: 0.7,  ch: 0.55, clear: 0.35, wr: 0.36, cabZ: -0.1,  cabL: 2.2, maxSpeed: 38, accel: 14, hp: 100, grip: 8,   mass: 1.0, steer: 0.55 },
-    sports: { L: 4.4, W: 1.95, bh: 0.5,  ch: 0.4,  clear: 0.28, wr: 0.34, cabZ: -0.3,  cabL: 1.9, maxSpeed: 52, accel: 22, hp: 80,  grip: 9.5, mass: 0.9, steer: 0.6 },
-    suv:    { L: 4.7, W: 2.0,  bh: 0.9,  ch: 0.7,  clear: 0.45, wr: 0.42, cabZ: -0.2,  cabL: 2.8, maxSpeed: 34, accel: 12, hp: 150, grip: 7,   mass: 1.4, steer: 0.5 },
-    truck:  { L: 6.2, W: 2.3,  bh: 0.6,  ch: 1.0,  clear: 0.6,  wr: 0.5,  cabZ: 1.85,  cabL: 1.8, maxSpeed: 28, accel: 8,  hp: 220, grip: 6,   mass: 2.4, steer: 0.45 },
-    police: { L: 4.5, W: 1.92, bh: 0.7,  ch: 0.55, clear: 0.35, wr: 0.36, cabZ: -0.1,  cabL: 2.2, maxSpeed: 44, accel: 17, hp: 130, grip: 8.5, mass: 1.1, steer: 0.56 },
-    muscle: { L: 4.9, W: 1.95, bh: 0.62, ch: 0.42, clear: 0.3,  wr: 0.38, cabZ: -0.35, cabL: 2.0, maxSpeed: 50, accel: 21, hp: 110, grip: 7.2, mass: 1.3, steer: 0.55 },
-    van:    { L: 5.2, W: 2.0,  bh: 1.0,  ch: 0.75, clear: 0.4,  wr: 0.4,  cabZ: -0.6,  cabL: 3.8, maxSpeed: 32, accel: 10, hp: 140, grip: 6.5, mass: 1.8, steer: 0.48 },
-    convertible: { L: 4.45, W: 1.92, bh: 0.55, ch: 0, clear: 0.3, wr: 0.35, cabZ: -0.3, cabL: 2.0, maxSpeed: 48, accel: 19, hp: 90, grip: 8.8, mass: 1.0, steer: 0.58 },
-    motorbike: { L: 2.15, W: 0.8, bh: 0.5, ch: 0, clear: 0.3, wr: 0.32, cabZ: 0, cabL: 0, maxSpeed: 56, accel: 24, hp: 60, grip: 9.5, mass: 0.35, steer: 0.75, bike: true },
-    boat:   { L: 6.2, W: 2.4,  bh: 0.8,  ch: 0.5,  clear: 0,    wr: 0.3,  cabZ: 0,     cabL: 0,   maxSpeed: 40, accel: 12, hp: 130, grip: 1.6, mass: 1.6, steer: 1.0, boat: true }
+    sedan:  { L: 4.4, W: 1.9,  bh: 0.7,  ch: 0.55, clear: 0.35, wr: 0.36, cabZ: -0.1,  cabL: 2.2, maxSpeed: 38, accel: 14, hp: 240, grip: 8,   mass: 1.0, steer: 0.55 },
+    sports: { L: 4.4, W: 1.95, bh: 0.5,  ch: 0.4,  clear: 0.28, wr: 0.34, cabZ: -0.3,  cabL: 1.9, maxSpeed: 52, accel: 22, hp: 200, grip: 9.5, mass: 0.9, steer: 0.6 },
+    suv:    { L: 4.7, W: 2.0,  bh: 0.9,  ch: 0.7,  clear: 0.45, wr: 0.42, cabZ: -0.2,  cabL: 2.8, maxSpeed: 34, accel: 12, hp: 350, grip: 7,   mass: 1.4, steer: 0.5 },
+    truck:  { L: 6.2, W: 2.3,  bh: 0.6,  ch: 1.0,  clear: 0.6,  wr: 0.5,  cabZ: 1.85,  cabL: 1.8, maxSpeed: 28, accel: 8,  hp: 500, grip: 6,   mass: 2.4, steer: 0.45 },
+    police: { L: 4.5, W: 1.92, bh: 0.7,  ch: 0.55, clear: 0.35, wr: 0.36, cabZ: -0.1,  cabL: 2.2, maxSpeed: 44, accel: 17, hp: 300, grip: 8.5, mass: 1.1, steer: 0.56 },
+    muscle: { L: 4.9, W: 1.95, bh: 0.62, ch: 0.42, clear: 0.3,  wr: 0.38, cabZ: -0.35, cabL: 2.0, maxSpeed: 50, accel: 21, hp: 260, grip: 7.2, mass: 1.3, steer: 0.55 },
+    van:    { L: 5.2, W: 2.0,  bh: 1.0,  ch: 0.75, clear: 0.4,  wr: 0.4,  cabZ: -0.6,  cabL: 3.8, maxSpeed: 32, accel: 10, hp: 330, grip: 6.5, mass: 1.8, steer: 0.48 },
+    convertible: { L: 4.45, W: 1.92, bh: 0.55, ch: 0, clear: 0.3, wr: 0.35, cabZ: -0.3, cabL: 2.0, maxSpeed: 48, accel: 19, hp: 210, grip: 8.8, mass: 1.0, steer: 0.58 },
+    motorbike: { L: 2.15, W: 0.8, bh: 0.5, ch: 0, clear: 0.3, wr: 0.32, cabZ: 0, cabL: 0, maxSpeed: 56, accel: 24, hp: 150, grip: 9.5, mass: 0.35, steer: 0.75, bike: true },
+    boat:   { L: 6.2, W: 2.4,  bh: 0.8,  ch: 0.5,  clear: 0,    wr: 0.3,  cabZ: 0,     cabL: 0,   maxSpeed: 40, accel: 12, hp: 280, grip: 1.6, mass: 1.6, steer: 1.0, boat: true }
   };
   var COLORS = [0xc0392b, 0x2980b9, 0x27ae60, 0xf1c40f, 0xe67e22, 0x8e44ad, 0x1abc9c, 0xecf0f1, 0x2c3e50, 0x7f8c8d, 0xe84393, 0x16a085, 0x34495e, 0x111418, 0x9b1c1c];
   var PASTEL = [0xf7a8c4, 0x7fe0d0, 0xa8d8f0, 0xf9e79f, 0xd7b8f3, 0xfdfdfd, 0xffb38a, 0xff7eb6, 0x5fd3e8];
@@ -139,6 +141,7 @@
     g.fillRect(768, 384, 256, 128);
     var tex = new THREE.CanvasTexture(c);
     tex.anisotropy = 4;
+    if (THREE.sRGBEncoding !== undefined) tex.encoding = THREE.sRGBEncoding;
     return tex;
   }
   // shared 256px cubemap: golden-hour Solara sky / zenith clouds / skyline & palms / speckled asphalt
@@ -245,22 +248,51 @@
       }
       faces.push(c);
     }
-    var t = new THREE.CubeTexture(faces); t.needsUpdate = true;
+    var t = new THREE.CubeTexture(faces);
+    if (THREE.sRGBEncoding !== undefined) t.encoding = THREE.sRGBEncoding;
+    t.needsUpdate = true;
     return t;
+  }
+  function shadowTexture() {
+    var c = makeCanvas(128, 128); if (!c) return null;
+    var g = c.getContext('2d');
+    g.clearRect(0, 0, 128, 128);
+    var r0 = g.createRadialGradient(64, 64, 8, 64, 64, 62);
+    r0.addColorStop(0, 'rgba(0,0,0,0.92)');
+    r0.addColorStop(0.45, 'rgba(0,0,0,0.72)');
+    r0.addColorStop(0.75, 'rgba(0,0,0,0.28)');
+    r0.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = r0;
+    g.fillRect(0, 0, 128, 128);
+    var layers = [[18, 14, 92, 100, 26, 0.14], [24, 20, 80, 88, 22, 0.18], [30, 26, 68, 76, 18, 0.22]];
+    for (var i = 0; i < layers.length; i++) {
+      var l = layers[i], x = l[0], y = l[1], w = l[2], h = l[3], r = l[4];
+      g.fillStyle = 'rgba(0,0,0,' + l[5] + ')';
+      g.beginPath();
+      g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+      g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r);
+      g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
+      g.closePath(); g.fill();
+    }
+    return new THREE.CanvasTexture(c);
   }
 
   var M = {};
+  function currentEnvMap() { return (Game.scene && Game.scene.environment) ? null : M.env; }
   function initMaterials() {
     if (M.trim) return;
     M.env = envTexture();
-    M.trim = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, metalness: 0.62, roughness: 0.30, envMap: M.env, envMapIntensity: 1.18 });
-    M.glass = new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 200, specular: 0xcfe4ff, transparent: true, opacity: 0.58, envMap: M.env, combine: THREE.MixOperation, reflectivity: 0.45 });
+    var em = currentEnvMap();
+    M.trim = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, metalness: 0.62, roughness: 0.30, envMap: em, envMapIntensity: 1.18 });
+    M.glass = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.08, metalness: 0.12, transparent: true, opacity: 0.52, envMap: em, envMapIntensity: 1.35 });
     M.atlas = plateAtlas();
     M.lamp = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, map: M.atlas });
     M.rider = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
     M.glowTex = glowTexture();
     M.cone = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-    M.shadow = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false });
+    M.shadowTex = shadowTexture();
+    M.shadow = new THREE.MeshBasicMaterial({ color: 0x000000, map: M.shadowTex, transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   }
 
   // ---------- geometry building helpers ----------
@@ -298,13 +330,15 @@
         var cx = (pa[j * 3] + pa[j * 3 + 3] + pa[j * 3 + 6]) / 3, cy = (pa[j * 3 + 1] + pa[j * 3 + 4] + pa[j * 3 + 7]) / 3, cz = (pa[j * 3 + 2] + pa[j * 3 + 5] + pa[j * 3 + 8]) / 3;
         var tn = typeof p.tone === 'function' ? p.tone(cx, cy, cz) : (p.tone || 0);
         var cc = p.col ? (typeof p.col === 'function' ? p.col(cx, cy, cz) : p.col) : [1, 1, 1];
+        var cr = 0, cg = 0, cb = 0;
+        if (hasCol && !oc) { cr = s2lChannel(cc[0]); cg = s2lChannel(cc[1]); cb = s2lChannel(cc[2]); }
         for (k = 0; k < 3; k++) {
           var q = j + k;
           pos.push(pa[q * 3], pa[q * 3 + 1], pa[q * 3 + 2]);
           uv.push(ua ? ua[q * 2] : 0, ua ? ua[q * 2 + 1] : 0);
           tone.push(tn);
           if (oc) col.push(oc[q * 3], oc[q * 3 + 1], oc[q * 3 + 2]);
-          else if (hasCol) col.push(cc[0], cc[1], cc[2]);
+          else if (hasCol) col.push(cr, cg, cb);
         }
       }
       if (p.name) ranges[p.name] = [start, nv];
@@ -828,8 +862,10 @@
   }
 
   function setColors(geo, tone, cols) {
+    var lcols = new Array(cols.length);
+    for (var j = 0; j < cols.length; j++) lcols[j] = s2lRGB(cols[j]);
     var n = tone.length, a = new Float32Array(n * 3);
-    for (var i = 0; i < n; i++) { var c = cols[tone[i] | 0]; a[i * 3] = c[0]; a[i * 3 + 1] = c[1]; a[i * 3 + 2] = c[2]; }
+    for (var i = 0; i < n; i++) { var c = lcols[tone[i] | 0]; a[i * 3] = c[0]; a[i * 3 + 1] = c[1]; a[i * 3 + 2] = c[2]; }
     geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
   }
   function setLamp(geo, range, r, g, b) {
@@ -856,7 +892,7 @@
       : (type === 'police' || type === 'van' || type === 'truck') ? { metalness: 0.18, roughness: 0.36, envMapIntensity: 0.95 }
       : type === 'boat' ? { metalness: 0.06, roughness: 0.28, envMapIntensity: 1.10 }
       : { metalness: 0.40, roughness: 0.26, envMapIntensity: 1.10 };
-    var bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, metalness: pbr.metalness, roughness: pbr.roughness, envMap: M.env, envMapIntensity: pbr.envMapIntensity, side: THREE.DoubleSide });
+    var bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, metalness: pbr.metalness, roughness: pbr.roughness, envMap: currentEnvMap(), envMapIntensity: pbr.envMapIntensity, side: THREE.DoubleSide });
     info.bodyMat = bodyMat;
     info.envBase = pbr.envMapIntensity;
     var bGeo = T.body.geo.clone(); setColors(bGeo, T.body.tone, cols);
@@ -900,8 +936,9 @@
     }
     if (T.rider) { var rd = new THREE.Mesh(T.rider, M.rider); rd.visible = false; bodyG.add(rd); info.rider = rd; info.casters.push(rd); }
     if (!s.boat) {
-      var sh = new THREE.Mesh(new THREE.PlaneGeometry(s.W * 1.15, s.L * 1.1), M.shadow);
-      sh.rotation.x = -PI / 2; sh.position.y = 0.03; root.add(sh); info.shadow = sh;
+      var shMat = M.shadow.clone();
+      var sh = new THREE.Mesh(new THREE.PlaneGeometry(s.W * 1.15, s.L * 1.1), shMat);
+      sh.rotation.x = -PI / 2; sh.position.y = 0.03; root.add(sh); info.shadow = sh; info.shadowMat = shMat;
     }
     applyShadows(info);
     return info;
@@ -1445,7 +1482,7 @@
 
   function crashEffects(v, impact, x, z) {
     if (v.crashCd > 0) return;
-    v.crashCd = 0.25;
+    v.crashCd = 0.28;
     v.hvImp = max(v.hvImp, min(8, impact));
     emit('vehicleCrash', { vehicle: v, speed: impact });
     var n = min(10, 3 + (impact / 3) | 0);
@@ -1457,6 +1494,7 @@
     if (!Game.world || !Game.world.collide || v.sunk) return;
     var s = v.spec, r = s.W * 0.5 + 0.05;
     var offs = [s.L * 0.3, 0, -s.L * 0.3];
+    var maxImpact = 0, hitNx = 0, hitNz = 0, hitX = 0, hitZ = 0;
     for (var iter = 0; iter < 2; iter++) {
       for (var i = 0; i < offs.length; i++) {
         var px = v.pos.x + sin(v.yaw) * offs[i], pz = v.pos.z + cos(v.yaw) * offs[i];
@@ -1471,13 +1509,18 @@
           v.vel.x -= (1.25) * vn * nx; v.vel.z -= 1.25 * vn * nz;
           v.vel.x *= 0.97; v.vel.z *= 0.97;
           var impact = -vn;
-          if (impact > 4) {
-            dentHit(v, -nx, -nz, impact);
-            if (impact > 10) bikeFall(v, impact); // rider thrown before the bike can blow up
-            damage(v, (impact - 4) * 3.2 / (v.spec.bike ? 1.6 : (v.spec.mass * 0.6 + 0.4)));
-            crashEffects(v, impact, px, pz);
+          if (impact > maxImpact) {
+            maxImpact = impact; hitNx = nx; hitNz = nz; hitX = px; hitZ = pz;
           }
         }
+      }
+    }
+    if (maxImpact > 6) {
+      if (maxImpact > 13) bikeFall(v, maxImpact);
+      dentHit(v, -hitNx, -hitNz, maxImpact);
+      if (v.crashCd <= 0) {
+        damage(v, min(v.maxHp * 0.30, (maxImpact - 6) * 1.45 / (v.spec.bike ? 1.5 : (v.spec.mass * 0.55 + 0.45))));
+        crashEffects(v, maxImpact, hitX, hitZ);
       }
     }
   }
@@ -1515,13 +1558,22 @@
               a.vel.x += jj / ma * nx; a.vel.z += jj / ma * nz;
               b.vel.x -= jj / mb * nx; b.vel.z -= jj / mb * nz;
               var impact = -rel;
-              if (impact > 3) {
+              if (impact > 5) {
                 dentHit(a, -nx, -nz, impact); dentHit(b, nx, nz, impact);
-                if (impact > 8) { bikeFall(a, impact); bikeFall(b, impact); }
-                damage(a, (impact - 3) * 3.0 * mb / (ma + mb) * 1.4);
-                damage(b, (impact - 3) * 3.0 * ma / (ma + mb) * 1.4);
-                crashEffects(a, impact, (ax + bx) / 2, (az + bz) / 2);
-                b.crashCd = 0.25;
+                if (impact > 11) { bikeFall(a, impact); bikeFall(b, impact); }
+                var aHit = false, bHit = false;
+                if (a.crashCd <= 0) {
+                  damage(a, min(a.maxHp * 0.25, (impact - 5) * 1.65 * mb / (ma + mb)));
+                  aHit = true;
+                }
+                if (b.crashCd <= 0) {
+                  damage(b, min(b.maxHp * 0.25, (impact - 5) * 1.65 * ma / (ma + mb)));
+                  bHit = true;
+                }
+                if (aHit) crashEffects(a, impact, (ax + bx) / 2, (az + bz) / 2);
+                else if (bHit) crashEffects(b, impact, (ax + bx) / 2, (az + bz) / 2);
+                if (aHit) a.crashCd = 0.28;
+                if (bHit) b.crashCd = 0.28;
                 a.yaw += clamp((m === 0 ? 1 : -1) * impact * 0.004, -0.1, 0.1) * wa;
                 b.yaw -= clamp((n === 0 ? 1 : -1) * impact * 0.004, -0.1, 0.1) * wb;
               }
@@ -1642,6 +1694,8 @@
     info.nearVis = near && m.visible;
     var lodD = isLow() ? 26 : 48;
     setLod(v, (!v.dead && d2 > lodD * lodD) ? 1 : 0);
+    var envi = ENVI * (info.envBase || 1);
+    if (abs(info.bodyMat.envMapIntensity - envi) > 0.02) info.bodyMat.envMapIntensity = envi;
     if (!near) return;
     var sdt = min(dt, 0.033), alive = !v.dead && !(v.sinkT > 0);
     // body dynamics: spring-damper pitch / roll / heave
@@ -1704,8 +1758,6 @@
       }
       var k = 0.5 + 0.5 * hpf; info.bodyMat.color.setRGB(k, k, k);
     }
-    var envi = ENVI * (info.envBase || 1);
-    if (abs(info.bodyMat.envMapIntensity - envi) > 0.02) info.bodyMat.envMapIntensity = envi;
     // wheels / fork / outboard
     v.wheelRot += v.speed * dt / (s.wr || 0.3);
     var i, sa = v.steerSm * s.steer * 0.8;
@@ -1724,7 +1776,12 @@
     updateLamps(v, tod);
     // beam cone for non-player cars at night
     if (info.cone) info.cone.visible = alive && isDark(tod) && info.headState === 2 && v !== _pv && !isLow() && d2 < 70 * 70;
-    if (info.shadow) info.shadow.visible = v.pos.y - (v.gY || 0) < 0.5 && !shadowsOn() && !(v.sinkT > 0);
+    if (info.shadow) {
+      var shH = max(0, v.pos.y - (v.gY || 0));
+      var shVis = shH < 1.2 && !(v.sinkT > 0);
+      info.shadow.visible = shVis;
+      if (shVis && info.shadowMat) info.shadowMat.opacity = (shadowsOn() ? 0.24 : 0.38) * (1 - shH / 1.2);
+    }
   }
 
   // ---------- effects (fire/smoke/skids/wake) ----------
@@ -1738,9 +1795,9 @@
     var hpf = v.hp / v.maxHp;
     var x = v.pos.x, z = v.pos.z, fxv = sin(v.yaw), fzv = cos(v.yaw), lxv = cos(v.yaw), lzv = -sin(v.yaw), L = v.length;
     if (v.dead) { v.deadTime += dt; if (v.fireT > 0) v.fireT -= dt; }
-    var burning = (v.dead && v.fireT > 0) || (!v.dead && hpf < 0.15);
+    var burning = (v.dead && v.fireT > 0) || (!v.dead && hpf < 0.12);
     var smoking = v.dead || hpf < 0.5;
-    if (!v.dead && hpf < 0.15) { v.hp -= 2.2 * dt; if (v.hp <= 0) { v.hp = 0; explode(v); return; } }
+    if (!v.dead && hpf < 0.12) { v.hp -= max(1.2, v.maxHp * 0.008) * dt; if (v.hp <= 0) { v.hp = 0; explode(v); return; } }
     if (!near) return;
     v.fxT -= dt;
     if (v.fxT <= 0) {
@@ -1808,10 +1865,20 @@
     Game.scene.add(SYS.smoke.pts); Game.scene.add(SYS.fire.pts); Game.scene.add(SYS.foam.pts);
     GLOW = makeSys(240, true); GLOW.last = 0; GLOW.pts.renderOrder = 6; Game.scene.add(GLOW.pts);
     initSkids();
-    spot = new THREE.SpotLight(0xfff0cc, 0, 70, 0.5, 0.55, 1.2);
+    spot = new THREE.SpotLight(0xfff0cc, 0, 75, 0.52, 0.55, 2);
     spotTarget = new THREE.Object3D(); spot.target = spotTarget;
     Game.scene.add(spot); Game.scene.add(spotTarget);
     pReady = true; ready = true;
+  }
+
+  function onEnvReady() {
+    if (M.trim) { M.trim.envMap = null; M.trim.needsUpdate = true; }
+    if (M.glass) { M.glass.envMap = null; M.glass.needsUpdate = true; }
+    var l = Game.state.vehicles || [];
+    for (var i = 0; i < l.length; i++) {
+      var bm = l[i].info && l[i].info.bodyMat;
+      if (bm) { bm.envMap = null; bm.needsUpdate = true; }
+    }
   }
 
   function disposeVehicle(q) {
@@ -1823,6 +1890,7 @@
     if (inf.lampGeo) inf.lampGeo.dispose();
     if (inf.bodyMat) inf.bodyMat.dispose();
     if (inf.shadow) inf.shadow.geometry.dispose();
+    if (inf.shadowMat) inf.shadowMat.dispose();
   }
 
   function update(dt, game) {
@@ -1834,10 +1902,11 @@
     HAS_WATER = !!(Game.world && typeof Game.world.isWater === 'function');
     WL = waterLevel();
     var day = clamp((0.27 - abs(tod - 0.5)) / 0.05, 0, 1);
-    ENVI = 0.3 + 0.7 * day;
+    ENVI = (Game.world && typeof Game.world.envIntensity === 'number') ? clamp(Game.world.envIntensity * 1.45, 0.25, 1.15) : (0.3 + 0.7 * day);
     var trimEnvi = ENVI * 1.18;
     if (M.trim && abs(M.trim.envMapIntensity - trimEnvi) > 0.02) M.trim.envMapIntensity = trimEnvi;
-    if (M.glass) M.glass.reflectivity = 0.45 * (0.45 + 0.55 * day);
+    var glassEnvi = ENVI * 1.35;
+    if (M.glass && abs(M.glass.envMapIntensity - glassEnvi) > 0.02) M.glass.envMapIntensity = glassEnvi;
     var sub = max(1, Math.ceil(dt / 0.0167)), sdt = dt / sub;
     var pp = st.player && st.player.pos, i, k;
     _pv = st.player && st.player.vehicle;
@@ -1880,7 +1949,7 @@
     // player headlight spot
     if (spot) {
       var on = pv && !pv.dead && isDark(tod);
-      spot.intensity += ((on ? 1.7 : 0) - spot.intensity) * min(1, dt * 8);
+      spot.intensity += ((on ? 180 : 0) - spot.intensity) * min(1, dt * 8);
       if (pv) {
         var fx = sin(pv.yaw), fz = cos(pv.yaw);
         spot.position.set(pv.pos.x + fx * pv.length * 0.45, pv.pos.y + 0.8, pv.pos.z + fz * pv.length * 0.45);
@@ -1902,11 +1971,12 @@
     updateDebris(dt);
   }
 
-  var unsubSettings = null;
+  var unsubSettings = null, unsubEnv = null;
   function init(game) {
     if (!Game.state.vehicles) Game.state.vehicles = [];
     initAll();
     if (unsubSettings) { try { unsubSettings(); } catch (e) {} unsubSettings = null; }
+    if (unsubEnv) { try { unsubEnv(); } catch (e) {} unsubEnv = null; }
     if (Game.on) {
       var fn = function () {
         var l = Game.state.vehicles;
@@ -1914,7 +1984,10 @@
       };
       var u = Game.on('settingsChanged', fn);
       unsubSettings = typeof u === 'function' ? u : function () { if (Game.off) Game.off('settingsChanged', fn); };
+      var uEnv = Game.on('environmentReady', onEnvReady);
+      unsubEnv = typeof uEnv === 'function' ? uEnv : function () { if (Game.off) Game.off('environmentReady', onEnvReady); };
     }
+    if (Game.scene && Game.scene.environment) onEnvReady();
   }
 
   // v5 multiplayer: physics-free visual for remote players' vehicles (not registered in Game.state.vehicles)
@@ -1924,7 +1997,10 @@
     var info = buildModel(type, colorHex == null ? 0xcc2222 : colorHex);
     var root = info.group, bg = info.bodyG, ph = Math.random() * 6.28, wr = 0, lean = 0, t = 0;
     if (info.rider) info.rider.visible = true;
-    if (info.shadow) info.shadow.visible = !shadowsOn();
+    if (info.shadow) {
+      info.shadow.visible = true;
+      if (info.shadowMat) info.shadowMat.opacity = shadowsOn() ? 0.24 : 0.38;
+    }
     var vis = {
       mesh: root, type: type, info: info,
       update: function (dt, pose) {
@@ -1952,6 +2028,7 @@
         for (var i = 0; i < g.length; i++) if (g[i] && g[i].dispose) g[i].dispose();
         if (info.bodyMat && info.bodyMat.dispose) info.bodyMat.dispose();
         if (info.shadow && info.shadow.geometry) info.shadow.geometry.dispose();
+        if (info.shadowMat && info.shadowMat.dispose) info.shadowMat.dispose();
       }
     };
     vis.setShadows(false);
