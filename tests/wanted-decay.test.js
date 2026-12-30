@@ -360,4 +360,114 @@ test('4-star helicopter loses sight behind tall building (h=24) and wanted decay
   assert.strictEqual(heli.leave, true, 'helicopter should leave once wanted clears');
 });
 
+// 5. 4-star heli burst started in the open immediately cancels when player moves behind a building collider
+test('4-star heli burst cancels immediately with zero further damage when player moves behind building', function () {
+  var building = [{ minX: 6, maxX: 18, minZ: -20, maxZ: 20, h: 24 }];
+  var h = createHarness({ colliders: building });
+  var G = h.Game;
+  var dmgCalls = 0;
+  G.damagePlayer = function () { dmgCalls++; };
+  G.state.player.pos.set(24, 0, 0);
+  G.setWanted(4);
+
+  var heli = G.ai.spawnHeli();
+  heli.pos.set(40, 28, 0);
+  heli.aimX = 24;
+  heli.aimZ = 0;
+  heli.cool = 0;
+
+  var origRandom = Math.random;
+  Math.random = function () { return 0; };
+  try {
+    // Tick 1 in open: starts 4-round burst
+    for (var j = 0; j < G.state.cops.length; j++) G.state.cops[j].pos.set(200, 0, 200);
+    G.modules.ai.update(0.1, G);
+    assert.strictEqual(heli.burst, 4, 'burst must start in the open');
+
+    // Tick 2 in open: fires 1 round and damages player
+    heli.pos.set(40, 28, 0);
+    for (var k = 0; k < G.state.cops.length; k++) G.state.cops[k].pos.set(200, 0, 200);
+    G.modules.ai.update(0.1, G);
+    assert.strictEqual(heli.burst, 3, 'burst must advance while player is in the open');
+    assert.strictEqual(dmgCalls, 1, 'burst must deal damage while unoccluded');
+
+    // Move player behind building collider; active burst must cancel immediately with zero further damage
+    G.state.player.pos.set(0, 0, 0);
+    for (var stepIdx = 0; stepIdx < 6; stepIdx++) {
+      heli.pos.set(40, 28, 0);
+      for (var c = 0; c < G.state.cops.length; c++) G.state.cops[c].pos.set(200, 0, 200);
+      G.modules.ai.update(0.1, G);
+      assert.strictEqual(heli.burst, 0, 'burst must be cancelled immediately when occluded (step ' + stepIdx + ')');
+      assert.strictEqual(dmgCalls, 1, 'must deal zero further damage once occluded (step ' + stepIdx + ')');
+    }
+  } finally {
+    Math.random = origRandom;
+  }
+});
+
+// 6. 4.5m-tall gas station building collider blocks low heli sight ray (rayY ~ 2.33m < 4.5m)
+test('4.5m gas station building blocks heli sight ray and wanted decays cleanly', function () {
+  var gasStation = [{ minX: 1, maxX: 9, minZ: -8, maxZ: 8, h: 4.5 }];
+  var h = createHarness({ colliders: gasStation });
+  var G = h.Game;
+  G.setWanted(4);
+
+  var heli = G.ai.spawnHeli();
+  // Ray from (32, 28, 0) to (0, 1.5, 0) crosses x=1 at t=31/32 -> rayY = 28 - 26.5*(31/32) ~= 2.33m < 4.5m
+  for (var i = 0; i < 40; i++) {
+    heli.pos.set(32, 28, 0);
+    heli.aimX = 0;
+    heli.aimZ = 0;
+    for (var j = 0; j < G.state.cops.length; j++) G.state.cops[j].pos.set(200, 0, 200);
+    G.modules.ai.update(0.1, G);
+  }
+  assert.strictEqual(G.state.wantedSeen, false, '4.5m gas station must block heli sight ray');
+
+  var elapsed = 4.0;
+  while (G.state.player.wanted > 0 && elapsed < 45) {
+    heli.pos.set(32, 28, 0);
+    heli.aimX = 0;
+    heli.aimZ = 0;
+    for (var k = 0; k < G.state.cops.length; k++) G.state.cops[k].pos.set(200, 0, 200);
+    G.modules.ai.update(0.1, G);
+    elapsed += 0.1;
+  }
+  assert.strictEqual(G.state.player.wanted, 0, 'wanted must decay cleanly to 0 behind 4.5m gas station');
+  assert.strictEqual(G.state.wantedSeen, false, 'wantedSeen false after decay');
+  assert.strictEqual(G.state.evadeProgress, 0, 'evadeProgress 0 after decay');
+  assert.strictEqual(heli.leave, true, 'helicopter should leave after wanted clears');
+});
+
+// 7. Direct Game.ai.clearCops() resets evadeProgress and wantedSeen
+test('Game.ai.clearCops() resets evadeProgress and wantedSeen', function () {
+  var wallRoom = [
+    { minX: -20, maxX: 20, minZ: 4, maxZ: 6, h: 12 },
+    { minX: -20, maxX: 20, minZ: -6, maxZ: -4, h: 12 },
+    { minX: 4, maxX: 6, minZ: -20, maxZ: 20, h: 12 },
+    { minX: -6, maxX: -4, minZ: -20, maxZ: 20, h: 12 }
+  ];
+  var h = createHarness({ colliders: wallRoom });
+  var G = h.Game;
+
+  // Case A: evading with non-zero evadeProgress
+  G.setWanted(2);
+  for (var i = 0; i < 80 && G.state.evadeProgress <= 0; i++) {
+    for (var j = 0; j < G.state.cops.length; j++) G.state.cops[j].pos.set(200, 0, 200);
+    G.modules.ai.update(0.1, G);
+  }
+  assert.ok(G.state.evadeProgress > 0, 'precondition: evadeProgress > 0 while evading');
+  G.ai.clearCops();
+  assert.strictEqual(G.state.evadeProgress, 0, 'clearCops must reset evadeProgress to 0');
+  assert.strictEqual(G.state.wantedSeen, false, 'clearCops must reset wantedSeen to false');
+  assert.strictEqual(G.state.search, null, 'clearCops must reset search to null');
+
+  // Case B: actively spotted with wantedSeen === true
+  G.setWanted(0);
+  G.setWanted(2);
+  assert.strictEqual(G.state.wantedSeen, true, 'precondition: wantedSeen true after setWanted');
+  G.ai.clearCops();
+  assert.strictEqual(G.state.wantedSeen, false, 'clearCops must reset wantedSeen to false when spotted');
+  assert.strictEqual(G.state.evadeProgress, 0, 'clearCops must keep evadeProgress at 0');
+});
+
 console.log('ALL ' + passed + ' WANTED DECAY TESTS PASSED');

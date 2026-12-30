@@ -784,7 +784,8 @@
       var b = cols[j];
       if (!b || b.maxX < minRX || b.minX > maxRX || b.maxZ < minRZ || b.minZ > maxRZ) continue;
       var bh = typeof b.h === 'number' ? b.h : ((b.maxX - b.minX > 4 || b.maxZ - b.minZ > 4) ? 20 : 0);
-      if (bh < 6) continue;
+      var foot = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
+      if (bh <= 0 || (foot <= 3 && bh < 3.5)) continue;
       var t0 = 0.01, t1 = 0.99;
       if (Math.abs(dx) < 1e-6) {
         if (ax < b.minX || ax > b.maxX) continue;
@@ -2669,6 +2670,7 @@
     u.cone.scale.set(4, 4, Math.sqrt(ldx * ldx + ldy * ldy + ldz * ldz));
     var hd2 = dist2(h.pos.x, h.pos.z, pp.x, pp.z);
     if (h.burst > 0) {
+      if (!seen || hd2 >= 75 * 75 || heliOccluded(h, pp)) { h.burst = 0; return; }
       h.burstT -= dt;
       if (h.burstT <= 0) {
         h.burstT = 0.12; h.burst--;
@@ -2798,6 +2800,7 @@
     for (i = 0; i < S.helis.length; i++) if (S.helis[i].alive) S.helis[i].leave = true;
     bustT = 0;
     S.search = null;
+    S.wantedSeen = false; S.evadeProgress = 0; hideT = 0; lostT = 0;
   }
   function onRespawn() {
     heat = 0; lostT = 0; hideT = 0; lastLevel = 0; lastLevelAnnounced = 0; S.search = null; S.wantedSeen = false; S.evadeProgress = 0;
