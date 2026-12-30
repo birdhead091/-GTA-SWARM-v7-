@@ -760,14 +760,16 @@
   }
 
   // ---------- geometry builder ----------
-  function Builder() { this.p = []; this.n = []; this.u = []; this.c = []; this.du = 0; this.dv = 0; this.uvScale = 12; }
+  function Builder(scale) { this.p = []; this.n = []; this.u = []; this.c = []; this.du = 0; this.dv = 0; this.uvScale = scale || 12; this.projectUV = !!scale; }
   Builder.prototype.quad = function (a, b, c, d, nrm, uv, col) {
     var idx = [a, b, c, a, c, d], ui = [0, 1, 2, 0, 2, 3];
     for (var k = 0; k < 6; k++) {
       var v = idx[k];
       this.p.push(v[0], v[1], v[2]); this.n.push(nrm[0], nrm[1], nrm[2]);
       this.c.push(col[0], col[1], col[2]);
-      if (uv) { var t = uv[ui[k]]; this.u.push(t[0], t[1]); } else this.u.push(this.du, this.dv);
+      if (uv) { var t = uv[ui[k]]; this.u.push(t[0], t[1]); } else if (this.projectUV) {
+        this.u.push((nrm[0] ? v[2] : v[0]) / this.uvScale, (nrm[1] ? v[2] : v[1]) / this.uvScale);
+      } else this.u.push(this.du, this.dv);
     }
   };
   Builder.prototype.tri = function (a, b, c, nrm, col) {
@@ -802,8 +804,14 @@
     this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], uvs(lx, h), col);
     this.quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], uvs(lz, h), col);
     this.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], uvs(lz, h), col);
+    if (y0 <= 0.15 && (win || this.facade)) {
+      if (!this.wallBases) this.wallBases = [];
+      for (var i = this.c.length - 72; i < this.c.length; i += 3) {
+        if (this.p[i + 1] === y0) this.wallBases.push(i);
+      }
+    }
     var rc = [col[0] * 0.8, col[1] * 0.8, col[2] * 0.8], rt = win ? [[0.004, 0.004], [0.004, 0.004], [0.004, 0.004], [0.004, 0.004]] : null;
-    this.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], rt, rc);
+    this.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], rt, this.projectUV ? col : rc);
   };
   // vertical prism / cone (r2 = top radius, 0 -> cone)
   Builder.prototype.cyl = function (cx, y0, cz, r, h, seg, col, r2) {
@@ -818,11 +826,17 @@
       if (r2 > 0.001) this.tri([cx, y0 + h, cz], [cx + r2 * Math.cos(a1), y0 + h, cz + r2 * Math.sin(a1)], [cx + r2 * Math.cos(a0), y0 + h, cz + r2 * Math.sin(a0)], [0, 1, 0], mulc(col, 1.1));
     }
   };
-  Builder.prototype.build = function () {
+  Builder.prototype.build = function (linearize) {
     var g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.p), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(this.n), 3));
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.u), 2));
+    g.setAttribute('uv2', g.getAttribute('uv'));
+    if (linearize) for (var i = 0; i < this.c.length; i++) this.c[i] = s2l(this.c[i]);
+    // Apply contact shading after conversion so the multiplier is linear on both facades.
+    if (this.wallBases) for (var k = 0; k < this.wallBases.length; k++) {
+      for (var j = 0; j < 3; j++) this.c[this.wallBases[k] + j] *= 0.72;
+    }
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.c), 3));
     g.computeBoundingSphere();
     return g;
@@ -835,7 +849,7 @@
   function mkTex(canvas, repeat) {
     var t = new THREE.CanvasTexture(canvas);
     if (repeat !== false) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = texAniso();
+    t.anisotropy = Math.min(4, texAniso());
     return t;
   }
   function mkNoiseGrid(n) {
@@ -851,6 +865,152 @@
     var b = g[y1 + x0] + (g[y1 + x1] - g[y1 + x0]) * fx;
     return a + (b - a) * fy;
   }
+  function assetUrl(rel) {
+    var e = typeof window !== 'undefined' && window.__GTA_EMBEDDED_ASSETS__;
+    return (e && e[rel]) ? e[rel] : rel;
+  }
+  function s2l(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  function standard(options, normal, scale) {
+    var mat = new THREE.MeshStandardMaterial(options);
+    if (typeof options.color === 'number') mat.color.convertSRGBToLinear();
+    normal = normal || 1;
+    mat.normalScale.set(normal, normal);
+    S.envMats.push([mat, scale || 1, normal, mat.bumpScale]);
+    return mat;
+  }
+  function sampling(t, color, asphalt) {
+    if (color && THREE.sRGBEncoding !== undefined) t.encoding = THREE.sRGBEncoding;
+    else t.encoding = THREE.LinearEncoding;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.generateMipmaps = true;
+    t.anisotropy = Math.min(asphalt ? 8 : 4, texAniso());
+    t.needsUpdate = true;
+    return t;
+  }
+  function loadSurface(name, materials, facade) {
+    if (typeof document === 'undefined' || !THREE.TextureLoader) return;
+    var maps = {}, loader;
+    try { loader = new THREE.TextureLoader(); } catch (err) { return; }
+    var files = { map: 'diff', normalMap: 'nor_gl', roughnessMap: 'rough' };
+    if (!facade && name !== 'bark') files.aoMap = 'ao';
+    var pending = Object.keys(files).length;
+    function failed() { pending = -1; } // keep the complete procedural set
+    Object.keys(files).forEach(function (key) {
+      try {
+        loader.load(assetUrl('assets/textures/' + name + '/' + files[key] + '.jpg'), function (t) {
+          if (pending < 0) return;
+          maps[key] = sampling(t, key === 'map', name === 'asphalt');
+          if (--pending) return;
+          if (facade) {
+            try { maps = brickWalls(facade, maps); } catch (err) { return; }
+          }
+          materials.forEach(function (mat) {
+            Object.assign(mat, maps);
+            mat.bumpMap = null;
+            mat.color.setHex(0xffffff);
+            mat.needsUpdate = true;
+          });
+        }, undefined, failed);
+      } catch (err) { failed(); }
+    });
+  }
+  function makeMacro() {
+    if (typeof document === 'undefined') return null;
+    var canvas = document.createElement('canvas'), random = mkRng(739);
+    canvas.width = canvas.height = 256;
+    var ctx = canvas.getContext('2d'), pixels = ctx.createImageData(256, 256), grid = new Float32Array(64);
+    for (var i = 0; i < 32; i++) { grid[i] = random(); grid[i + 32] = 1 - grid[i]; }
+    for (var y = 0; y < 256; y++) for (var x = 0; x < 256; x++) {
+      var p = (y * 256 + x) * 4;
+      pixels.data[p] = pixels.data[p + 1] = pixels.data[p + 2] = 255 * sampleNoise(grid, 8, x / 32, y / 32);
+      pixels.data[p + 3] = 255;
+    }
+    ctx.putImageData(pixels, 0, 0);
+    return sampling(mkTex(canvas), false);
+  }
+  function varyGround(mat, macro) {
+    mat.onBeforeCompile = function (s) {
+      s.uniforms.uMacro = { value: macro };
+      s.vertexShader = 'varying vec2 vCityXZ;\n' + s.vertexShader.replace(
+        '#include <project_vertex>', '#include <project_vertex>\nvCityXZ=(modelMatrix*vec4(transformed,1.0)).xz;');
+      s.fragmentShader = 'varying vec2 vCityXZ;\nuniform sampler2D uMacro;\n' +
+        s.fragmentShader.replace('#include <map_fragment>', [
+          '#include <map_fragment>',
+          'float a=texture2D(uMacro,vCityXZ/37.0).r;',
+          'float b=texture2D(uMacro,vCityXZ/91.0+vec2(0.31,0.73)).r;',
+          'diffuseColor.rgb*=1.0+0.16*(a-0.5)+0.08*(b-0.5);'
+        ].join('\n'));
+    };
+    mat.customProgramCacheKey = function () { return 'city-ground-macro-r128-v1'; };
+    mat.needsUpdate = true;
+  }
+  function loadEnvironment(scene, renderer) {
+    if (!renderer || !THREE.RGBELoader || !THREE.PMREMGenerator) return;
+    function onHdrErr(err) { console.warn('World HDR unavailable', err); }
+    function onHdrLoaded(hdrTex) {
+      var pm, next;
+      try {
+        pm = new THREE.PMREMGenerator(renderer);
+        pm.compileEquirectangularShader();
+        next = pm.fromEquirectangular(hdrTex);
+      } catch (err) { onHdrErr(err); return; }
+      finally { hdrTex.dispose(); if (pm) pm.dispose(); }
+      var old = S.envRT;
+      scene.environment = next.texture;
+      S.envRT = next;
+      if (old) old.dispose();
+      applyTime(Game.state.timeOfDay);
+      if (Game.emit) Game.emit('environmentReady', { texture: next.texture });
+    }
+    try {
+      var loader = new THREE.RGBELoader(), hdrUrl = assetUrl('assets/hdri/urban_street_01_1k.hdr');
+      if (hdrUrl.indexOf('data:') !== 0) {
+        loader.load(hdrUrl, onHdrLoaded, undefined, onHdrErr);
+        return;
+      }
+      var raw = atob(hdrUrl.slice(hdrUrl.indexOf(',') + 1)), bytes = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      var d = loader.parse(bytes.buffer);
+      var tex = new THREE.DataTexture(d.data, d.width, d.height, d.format, d.type);
+      tex.encoding = THREE.RGBEEncoding;
+      tex.minFilter = tex.magFilter = THREE.NearestFilter;
+      tex.generateMipmaps = false; tex.flipY = true; tex.needsUpdate = true;
+      onHdrLoaded(tex);
+    } catch (err) { onHdrErr(err); }
+  }
+
+  function facadeNormal(height, size) {
+    var ctx = height.getContext('2d'), src = ctx.getImageData(0, 0, size, size).data;
+    var image = ctx.createImageData(size, size), out = image.data, mask = size - 1;
+    function h(x, y) { return src[((y & mask) * size + (x & mask)) * 4]; }
+    for (var y = 0; y < size; y++) for (var x = 0; x < size; x++) {
+      var tl = h(x-1,y-1), tr = h(x+1,y-1), bl = h(x-1,y+1), br = h(x+1,y+1);
+      // Canvas rows descend, OpenGL V ascends.
+      var dx = tl + bl - tr - br + 2 * (h(x-1,y) - h(x+1,y));
+      var dy = bl + br - tl - tr + 2 * (h(x,y+1) - h(x,y-1));
+      var f = 127.5 / Math.sqrt(dx*dx + dy*dy + 256*256), p = (y*size+x)*4;
+      out[p] = 127.5 + dx*f; out[p+1] = 127.5 + dy*f; out[p+2] = 127.5 + 256*f; out[p+3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+    return sampling(mkTex(height), false);
+  }
+  function brickWalls(facade, photos) {
+    var result = {};
+    Object.keys(photos).forEach(function (key) {
+      var canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1024;
+      var ctx = canvas.getContext('2d');
+      ctx.drawImage(facade[key].image, 0, 0);
+      ctx.beginPath(); ctx.rect(0, 0, 1024, 1024);
+      for (var y = 0; y < 1024; y += 128) for (var x = 0; x < 1024; x += 128)
+        ctx.rect(x + 14, y + 14, 100, 108);
+      ctx.clip('evenodd');
+      for (y = 0; y < 1024; y += 256) for (x = 0; x < 1024; x += 256)
+        ctx.drawImage(photos[key].image, x, y, 256, 256);
+      result[key] = sampling(mkTex(canvas), key === 'map');
+    });
+    return result;
+  }
   function makeWindowTextures() {
     if (typeof document === 'undefined') return {};
     var S = 1024, N = 8, cs = S / N, i, j, k;
@@ -858,6 +1018,10 @@
     cd.width = cd.height = ce.width = ce.height = cb.width = cb.height = S;
     var d = cd.getContext('2d'), e = ce.getContext('2d'), b = cb.getContext('2d');
     d.fillStyle = '#f0f1f3'; d.fillRect(0, 0, S, S);
+    var cr = document.createElement('canvas');
+    cr.width = cr.height = S;
+    var rough = cr.getContext('2d');
+    rough.fillStyle = '#dbdbdb'; rough.fillRect(0, 0, S, S);
     e.fillStyle = '#000000'; e.fillRect(0, 0, S, S);
     b.fillStyle = '#b8b8b8'; b.fillRect(0, 0, S, S);
 
@@ -918,8 +1082,11 @@
         d.fillStyle = '#5a606a'; d.fillRect(x - 6, y - 6, w + 12, h + 12);
         d.fillStyle = '#9aa2ae'; d.fillRect(x - 6, y - 6, w + 12, 2); d.fillRect(x - 6, y - 6, 2, h + 12);
         d.fillStyle = '#383d46'; d.fillRect(x - 4, y - 4, w + 8, h + 8);
-        b.fillStyle = '#dcdcdc'; b.fillRect(x - 6, y - 6, w + 12, h + 12);
+        b.fillStyle = '#888888'; b.fillRect(x - 6, y - 6, w + 12, h + 12);
         b.fillStyle = '#323232'; b.fillRect(x, y, w, h);
+        rough.fillStyle = '#616161'; rough.fillRect(x - 6, y - 6, w + 12, h + 12);
+        rough.fillStyle = '#242424'; rough.fillRect(x, y, w, h);
+        rough.fillStyle = '#616161'; rough.fillRect(x + w / 2 - 2.5, y, 5, h); rough.fillRect(x, y + h * 0.34, w, 3.5);
 
         // glass base + sky reflection
         var gg = d.createLinearGradient(x, y, x, y + h);
@@ -981,7 +1148,8 @@
     // keep UV (0,0) corner clean neutral for un-windowed boxes/roofs
     d.fillStyle = '#f0f1f3'; d.fillRect(0, 0, 6, 6); d.fillRect(0, S - 6, 6, 6);
     b.fillStyle = '#b8b8b8'; b.fillRect(0, 0, 6, 6); b.fillRect(0, S - 6, 6, 6);
-    return { map: mkTex(cd, true), emissive: mkTex(ce, true), bump: mkTex(cb, true) };
+    return { map: sampling(mkTex(cd), true), emissiveMap: sampling(mkTex(ce), true),
+      normalMap: facadeNormal(cb, S), roughnessMap: sampling(mkTex(cr), false) };
   }
   // seamless organic ground detail (diffuse mean ~0.95 + bumpMap)
   function makeGroundTexture() {
@@ -1279,7 +1447,7 @@
 
   function build(scene, camera) {
     var tex = makeWindowTextures(), i, k, B, n;
-    S.glowMats = []; S.optional = [];
+    S.glowMats = []; S.optional = []; S.envMats = []; S.scene = scene;
     cDayTop = new THREE.Color(0x2c74cf); cDayHor = new THREE.Color(0xc4def0);   // v4: humid, hazy Solara horizon
     cNightTop = new THREE.Color(0x03040c); cNightHor = new THREE.Color(0x0b1226);
     cDuskTop = new THREE.Color(0x4a3a8c); cDuskHor = new THREE.Color(0xff7838);
@@ -1293,8 +1461,9 @@
     S.glowTex = makeGlowTexture();
     S.v2 = new THREE.Vector2();
     S.camPos = new THREE.Vector3();
+    S.shadowForward = new THREE.Vector3();
 
-    scene.fog = new THREE.Fog(0xb4dcf4, 60, 520);
+    scene.fog = new THREE.FogExp2(0xb4dcf4, 0.00075);
     scene.background = new THREE.Color(0xb4dcf4);
 
     // lights
@@ -1303,9 +1472,9 @@
     S.sun.castShadow = true;
     S.sun.shadow.mapSize.set(2048, 2048);
     var sc0 = S.sun.shadow.camera;
-    sc0.left = -40; sc0.right = 40; sc0.top = 40; sc0.bottom = -40; sc0.near = 1; sc0.far = 420;
-    S.sun.shadow.bias = -0.0005;
-    if ('normalBias' in S.sun.shadow) S.sun.shadow.normalBias = 0.03;
+    sc0.left = -48; sc0.right = 48; sc0.top = 48; sc0.bottom = -48; sc0.near = 0.5; sc0.far = 240;
+    S.sun.shadow.bias = -0.0001;
+    S.sun.shadow.normalBias = 0.025;
     sc0.updateProjectionMatrix();
     scene.add(S.sun); scene.add(S.sun.target);
     S.ldx = 0.3; S.ldy = 0.9; S.ldz = 0.3;
@@ -1339,7 +1508,7 @@
         '  vec3 cc = mix(cloudCol*0.6, cloudCol*1.08 + sunCol*0.3*pow(s,2.0), lit);' +
         '  col = mix(col, cc, dens*0.93);' +
         ' }' +
-        ' gl_FragColor = vec4(col,1.0); }',
+        ' gl_FragColor = vec4(col,1.0);\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n}',
       side: THREE.BackSide, depthWrite: false, fog: false
     });
     var R = Math.min(S.far * 0.9, 1000);
@@ -1362,53 +1531,53 @@
     S.stars = new THREE.Points(sg, S.starMat); S.stars.renderOrder = -998; S.stars.frustumCulled = false; scene.add(S.stars);
 
     // ---------- ground: run-length rows with holes for water + quay/mud banks, far land ----------
-    var gnd = new Builder();
-    gnd.uvScale = 18;
-    var GC = { grass: hex(0x5d6b48), lawn: hex(0x5f8a3e), marsh: hex(0x4b5a2c), mud: hex(0x5a4c32), conc: hex(0x7a7870), sand: hex(0xe6d29c), wet: hex(0xc2a874), park: hex(0x5c8c42) };
+    var grass = new Builder(4), sand = new Builder(4), concrete = new Builder(2.5);
+    var asphalt = new Builder(3), sidewalk = new Builder(2.5), wood = new Builder(1.5);
+    var park = new Builder(4), dirt = new Builder(4);
+    var GC = { grass: [0.92,0.96,0.86], lawn: [0.98,1,0.88], marsh: [0.65,0.72,0.54],
+      mud: [0.42,0.34,0.24], conc: [0.85,0.84,0.80], sand: [1,0.98,0.92], wet: [0.58,0.53,0.45] };
+    function terrain(col) {
+      if (col === GC.conc) return concrete;
+      return col === GC.sand || col === GC.wet || col === GC.mud ? sand : grass;
+    }
     function nearWater(x, z) { return rawWater(x + 4, z) || rawWater(x - 4, z) || rawWater(x, z + 4) || rawWater(x, z - 4); }
     function gcol(x, z) {
       if (x < -340) return nearWater(x, z) ? GC.mud : GC.marsh;
       if (z < -360) return GC.conc;
       if (x >= BEACH_X) return x > SHORE_X - 7 ? GC.wet : GC.sand;
       if (x > 310) return GC.sand;
-      if (z > 360) return x > 258 ? GC.park : GC.lawn;
+      if (z > 360) return GC.lawn;
       return GC.grass;
     }
     var GS = 2.5, GW = 450, NCx = Math.round(2 * GW / GS), prevRow = new Uint8Array(NCx), curRow = new Uint8Array(NCx), gi2, gr;
-    function bankCol(x, z) { return (x < -340) ? GC.mud : hex(0x6a6860); }
+    function bankCol(x, z) { return (x < -340) ? GC.mud : GC.conc; }
     for (gr = 0; gr < NCx; gr++) {
       var z0g = -GW + gr * GS, z1g = z0g + GS, zm = z0g + GS / 2, runX = null, runC = null;
       for (gi2 = 0; gi2 < NCx; gi2++) {
         var x0g = -GW + gi2 * GS, xm = x0g + GS / 2, wtr = rawWater(xm, zm), cg = wtr ? null : gcol(xm, zm);
         curRow[gi2] = wtr ? 1 : 0;
-        if (runX !== null && (wtr || cg !== runC)) { gnd.flat(runX, z0g, x0g, z1g, 0, runC); runX = null; }
+        if (runX !== null && (wtr || cg !== runC)) { terrain(runC).flat(runX, z0g, x0g, z1g, 0, runC); runX = null; }
         if (!wtr && runX === null) { runX = x0g; runC = cg; }
         // banks (vertical faces where land meets water)
         if (gr > 0 && curRow[gi2] !== prevRow[gi2]) {
           var nzb = curRow[gi2] ? 1 : -1, bc = bankCol(xm, zm);   // water on +z side -> face +z
-          if (nzb > 0) gnd.quad([x0g + GS, 0, z0g], [x0g, 0, z0g], [x0g, -1.2, z0g], [x0g + GS, -1.2, z0g], [0, 0, 1], null, bc);
-          else gnd.quad([x0g, 0, z0g], [x0g + GS, 0, z0g], [x0g + GS, -1.2, z0g], [x0g, -1.2, z0g], [0, 0, -1], null, bc);
+          if (nzb > 0) terrain(bc).quad([x0g + GS, 0, z0g], [x0g, 0, z0g], [x0g, -1.2, z0g], [x0g + GS, -1.2, z0g], [0, 0, 1], null, bc);
+          else terrain(bc).quad([x0g, 0, z0g], [x0g + GS, 0, z0g], [x0g + GS, -1.2, z0g], [x0g, -1.2, z0g], [0, 0, -1], null, bc);
         }
         if (gi2 > 0 && curRow[gi2] !== curRow[gi2 - 1]) {
           var bc2 = bankCol(xm, zm);
-          if (curRow[gi2]) gnd.quad([x0g, 0, z1g], [x0g, 0, z0g], [x0g, -1.2, z0g], [x0g, -1.2, z1g], [1, 0, 0], null, bc2);
-          else gnd.quad([x0g, 0, z0g], [x0g, 0, z1g], [x0g, -1.2, z1g], [x0g, -1.2, z0g], [-1, 0, 0], null, bc2);
+          if (curRow[gi2]) terrain(bc2).quad([x0g, 0, z1g], [x0g, 0, z0g], [x0g, -1.2, z0g], [x0g, -1.2, z1g], [1, 0, 0], null, bc2);
+          else terrain(bc2).quad([x0g, 0, z0g], [x0g, 0, z1g], [x0g, -1.2, z1g], [x0g, -1.2, z0g], [-1, 0, 0], null, bc2);
         }
       }
-      if (runX !== null) gnd.flat(runX, z0g, GW, z1g, 0, runC);
+      if (runX !== null) terrain(runC).flat(runX, z0g, GW, z1g, 0, runC);
       var tmpRow = prevRow; prevRow = curRow; curRow = tmpRow;
     }
     // far land beyond the map (the ocean, port sea and the swamp river stay open)
-    gnd.flat(-3000, -3000, -GW, 3000, -0.08, GC.marsh);
-    gnd.flat(-GW, GW, SHORE_X, 3000, -0.08, GC.grass);
-    gnd.flat(-GW, -3000, -345, -GW, -0.08, GC.grass);
+    grass.flat(-3000, -3000, -GW, 3000, -0.08, GC.marsh);
+    grass.flat(-GW, GW, SHORE_X, 3000, -0.08, GC.grass);
+    grass.flat(-GW, -3000, -345, -GW, -0.08, GC.grass);
     var gTex = makeGroundTexture();
-    S.groundMat = new THREE.MeshPhongMaterial({
-      vertexColors: THREE.VertexColors, map: gTex.map || null, bumpMap: gTex.bump || null, bumpScale: 0.08,
-      specular: new THREE.Color(0x16181c), shininess: 8, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1
-    });
-    var ground = new THREE.Mesh(gnd.build(), S.groundMat); ground.receiveShadow = true; scene.add(ground);
 
     // ---------- water: one shader plane (waves, fresnel sky reflection, sun glint) + shore foam ribbons ----------
     var fogU = (THREE.UniformsLib && THREE.UniformsLib.fog) ? THREE.UniformsLib.fog : {};
@@ -1489,11 +1658,10 @@
     S.foam = new THREE.Mesh(fgm, S.foamMat); S.foam.renderOrder = 1; S.foam.frustumCulled = false; scene.add(S.foam);
 
     // ---------- base (roads, sidewalk slabs, park, promenade, boardwalk) and markings ----------
-    var base = new Builder(), mark = new Builder();
-    base.uvScale = 14;
-    var cRoad = hex(0x2b2b2f), cSw = hex(0x9b9b98), cPark = hex(0x3f7d3a);
+    var mark = new Builder();
+    var cRoad = [1,1,1], cSw = [0.95,0.95,0.93], cPark = GC.lawn;
     var cY = hex(0xe6c229), cW = hex(0xe8e8e8), cPath = hex(0xc9b98a);
-    var cDirt = hex(0x7a6246), cProm = hex(0xe4b9a8), cBoard = hex(0x9a7550), cQuay = hex(0x8d8a82);
+    var cDirt = GC.mud, cProm = [1,0.84,0.76], cBoard = [0.95,0.92,0.88], cQuay = GC.conc;
     function wBox(x0, z0, x1, z1) {
       var i2, R2;
       for (i2 = 0; i2 < waterRects.length; i2++) { R2 = waterRects[i2]; if (x0 < R2.x1 && x1 > R2.x0 && z0 < R2.z1 && z1 > R2.z0) return true; }
@@ -1512,14 +1680,14 @@
         if (run !== null) b.flat(run, zz0, x1, zz1, y, col);
       }
     }
-    for (i = 0; i < XL.length; i++) flatW(base, XL[i] - RH, NS_Z0, XL[i] + RH, NS_Z1, 0.05, cRoad);   // north-south roads
-    for (i = 0; i < ZL.length; i++) flatW(base, EW_X0, ZL[i] - RH, EW_X1, ZL[i] + RH, 0.05, cRoad);   // east-west roads
+    for (i = 0; i < XL.length; i++) flatW(asphalt, XL[i] - RH, NS_Z0, XL[i] + RH, NS_Z1, 0.05, cRoad);   // north-south roads
+    for (i = 0; i < ZL.length; i++) flatW(asphalt, EW_X0, ZL[i] - RH, EW_X1, ZL[i] + RH, 0.05, cRoad);   // east-west roads
     // local roads (swamp dirt road, Palm Grove street, port road)
     for (i = 0; i < localRoads.length; i++) {
       var LR = localRoads[i], hw2 = LR.hw, lcol = LR.kind === 'dirt' ? cDirt : cRoad;
       for (k = 0; k < LR.pl.length - 1; k++) {
         var pa = LR.pl[k], pb = LR.pl[k + 1];
-        flatW(base, Math.min(pa.x, pb.x) - hw2, Math.min(pa.z, pb.z) - hw2, Math.max(pa.x, pb.x) + hw2, Math.max(pa.z, pb.z) + hw2, 0.045, lcol);
+        flatW(LR.kind === 'dirt' ? dirt : asphalt, Math.min(pa.x, pb.x) - hw2, Math.min(pa.z, pb.z) - hw2, Math.max(pa.x, pb.x) + hw2, Math.max(pa.z, pb.z) + hw2, 0.045, lcol);
         if (LR.kind !== 'dirt') {   // center dashes
           var sl2 = Math.abs(pb.x - pa.x) + Math.abs(pb.z - pa.z), dxs = (pb.x - pa.x) / sl2, dzs = (pb.z - pa.z) / sl2;
           for (var dd = 14; dd < sl2 - 14; dd += 9) {
@@ -1532,7 +1700,7 @@
     }
     for (i = 0; i < blocks.length; i++) {
       B = blocks[i];
-      flatW(base, B.cx - HALF, B.cz - HALF, B.cx + HALF, B.cz + HALF, 0.06, B.park ? cPark : cSw);
+      flatW(B.park ? park : sidewalk, B.cx - HALF, B.cz - HALF, B.cx + HALF, B.cz + HALF, 0.06, B.park ? cPark : cSw);
       if (B.park) {
         mark.flat(B.cx - 2.5, B.cz - HALF, B.cx + 2.5, B.cz + HALF, 0.09, cPath);
         mark.flat(B.cx - HALF, B.cz - 2.5, B.cx + HALF, B.cz + 2.5, 0.09, cPath);
@@ -1550,17 +1718,17 @@
     }
     // Neon Beach: hotel-side sidewalk segments, pink promenade, wooden boardwalk, quays
     var VSEG = [[-340, -260], [-240, -160], [-140, -60], [-40, 40], [60, 140], [160, 240], [260, 340]];
-    for (i = 0; i < VSEG.length; i++) base.flat(260, VSEG[i][0], 290, VSEG[i][1], 0.06, cSw);
-    base.flat(310, -360, 318, 445, 0.06, cProm);
+    for (i = 0; i < VSEG.length; i++) sidewalk.flat(260, VSEG[i][0], 290, VSEG[i][1], 0.06, cSw);
+    sidewalk.flat(310, -360, 318, 445, 0.06, cProm);
     for (tt = -360; tt < 445; tt += 2.4) mark.flat(310, tt, 318, tt + 0.08, 0.075, hex(0xc99a8a));
-    base.flat(318, -360, 326, 445, 0.09, cBoard);
+    wood.flat(318, -360, 326, 445, 0.09, cBoard);
     for (tt = -360; tt < 445; tt += 0.9) mark.flat(318, tt, 326, tt + 0.06, 0.1, hex(0x6a4a30));
-    base.flat(260, 360, 310, 368, 0.06, cSw);
-    base.flat(300, -368, SHORE_X, -360, 0.06, cQuay);
-    flatW(base, -345, -425, 300, -411, 0.06, cQuay);
-    flatW(base, 255, -425, 300, -360, 0.055, cQuay);
+    sidewalk.flat(260, 360, 310, 368, 0.06, cSw);
+    sidewalk.flat(300, -368, SHORE_X, -360, 0.06, cQuay);
+    flatW(sidewalk, -345, -425, 300, -411, 0.06, cQuay);
+    flatW(sidewalk, 255, -425, 300, -360, 0.055, cQuay);
     // gas station forecourts
-    for (i = 0; i < stations.length; i++) { var Qs = stations[i].Q; mark.flat(Qs.x0, Qs.z0, Qs.x1, Qs.z1, 0.068, hex(0xa3a39d)); }
+    for (i = 0; i < stations.length; i++) { var Qs = stations[i].Q; sidewalk.flat(Qs.x0, Qs.z0, Qs.x1, Qs.z1, 0.068, [0.92,0.92,0.88]); }
 
     // lane markings
     var a, b, c;
@@ -1586,14 +1754,8 @@
       if (k < ZL.length - 1) mark.flat(ix - RH + 0.6, iz + RH + 5.6, ix - 0.5, iz + RH + 6.2, 0.11, cW);
     }
     var pTex = makePavementTexture();
-    S.baseMat = new THREE.MeshPhongMaterial({
-      vertexColors: THREE.VertexColors, map: pTex.map || null, bumpMap: pTex.bump || null, bumpScale: 0.09,
-      specular: new THREE.Color(0x1c2028), shininess: 14
-    });
-    var baseMesh = new THREE.Mesh(base.build(), S.baseMat); baseMesh.receiveShadow = true;
-    scene.add(baseMesh);
-    var markMat = new THREE.MeshLambertMaterial({ vertexColors: THREE.VertexColors, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    var markMesh = new THREE.Mesh(mark.build(), markMat); markMesh.receiveShadow = true; scene.add(markMesh);
+    var markMat = standard({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    var markMesh = new THREE.Mesh(mark.build(true), markMat); markMesh.receiveShadow = true; scene.add(markMesh);
 
     // road wear overlay (tire tracks, stains, cracks)
     var wearTex = makeWearTexture();
@@ -1604,20 +1766,14 @@
         [[0, nsL / 40], [1, nsL / 40], [1, 0], [0, 0]], [1, 1, 1]);
       for (i = 0; i < ZL.length; i++) wb.quad([EW_X0, wy, ZL[i] + RH], [EW_X1, wy, ZL[i] + RH], [EW_X1, wy, ZL[i] - RH], [EW_X0, wy, ZL[i] - RH], [0, 1, 0],
         [[0, 0], [0, ewL / 40], [1, ewL / 40], [1, 0]], [1, 1, 1]);
-      var wearMesh = new THREE.Mesh(wb.build(), new THREE.MeshLambertMaterial({ map: wearTex, vertexColors: THREE.VertexColors, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+      var wearMesh = new THREE.Mesh(wb.build(), standard({ map: wearTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
       wearMesh.receiveShadow = true; wearMesh.renderOrder = 1; scene.add(wearMesh); S.optional.push(wearMesh);
     }
-    // faked wet/glossy asphalt: black additive Phong layer so only the specular highlight shows
-    (function () {
-      var gb = new Builder(), gy = 0.074;
-      for (i = 0; i < XL.length; i++) gb.quad([XL[i] - RH, gy, NS_Z1], [XL[i] + RH, gy, NS_Z1], [XL[i] + RH, gy, NS_Z0], [XL[i] - RH, gy, NS_Z0], [0, 1, 0], null, [0, 0, 0]);
-      for (i = 0; i < ZL.length; i++) gb.quad([EW_X0, gy, ZL[i] + RH], [EW_X1, gy, ZL[i] + RH], [EW_X1, gy, ZL[i] - RH], [EW_X0, gy, ZL[i] - RH], [0, 1, 0], null, [0, 0, 0]);
-      S.glossMat = new THREE.MeshPhongMaterial({ color: 0x000000, specular: 0x222222, shininess: 38, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-      var gm = new THREE.Mesh(gb.build(), S.glossMat); gm.renderOrder = 2; scene.add(gm); S.optional.push(gm);
-    })();
 
-    // ---------- buildings: facades, shops, awnings, rooftops (one merged mesh) ----------
-    var bb = new Builder(), sb = new Builder(), shb = new Builder(), signCount = 0;
+    // ---------- buildings: facades, shops, awnings, rooftops (modern and brick batches) ----------
+    var bbModern = new Builder(), bbBrick = new Builder(), bb = bbModern;
+    bbModern.facade = bbBrick.facade = true;
+    var brickTint = [0.98, 0.96, 0.94], sb = new Builder(), shb = new Builder(), signCount = 0;
     var GLASS = [[1, 0.78, 0.45], [1, 0.62, 0.8], [0.6, 0.9, 1], [0.8, 1, 0.65], [1, 0.9, 0.7]];
     sb.du = 0.5; sb.dv = 0.02;
     var glowP = [], glowC = [], airP = [], airC = [];
@@ -1630,11 +1786,13 @@
     for (i = 0; i < NEON.length; i++) cStripeN.push(hex(NEON[i]));
     for (i = 0; i < lots.length; i++) {
       var Lt = lots[i], col = hex(Lt.col), cc;
-      if (Lt.h < 30 && drnd() < 0.35) col = hex(PASTEL[Math.floor(drnd() * PASTEL.length)]);
+      var pastel = Lt.h < 30 && drnd() < 0.35;
+      if (pastel) col = hex(PASTEL[Math.floor(drnd() * PASTEL.length)]);
       var f1 = dr(0.9, 1.1);
       cc = [col[0] * f1, col[1] * dr(0.92, 1.08), col[2] * dr(0.92, 1.08)];
       var wx = Lt.x1 - Lt.x0, wz = Lt.z1 - Lt.z0, mx = (Lt.x0 + Lt.x1) / 2, mz = (Lt.z0 + Lt.z1) / 2;
-      bb.box(Lt.x0, 0, Lt.z0, Lt.x1, Lt.h, Lt.z1, cc, dr(22, 34));
+      var brick = !pastel && Lt.h < 40;
+      (brick ? bbBrick : bbModern).box(Lt.x0, 0, Lt.z0, Lt.x1, Lt.h, Lt.z1, brick ? brickTint : cc, dr(22, 34));
       // shopfront band + cornice + parapet
       var shop = hex(SHOP[Math.floor(drnd() * SHOP.length)]);
       bb.box(Lt.x0 - 0.1, 0, Lt.z0 - 0.1, Lt.x1 + 0.1, 3.4, Lt.z1 + 0.1, shop, false);
@@ -1748,7 +1906,7 @@
     }
     // ---------- v4 zone architecture (merged into bb / sb / shb + neon, zone-decor, detail and pool builders) ----------
     var nb = new Builder(), zb = new Builder(), det = new Builder(), poolB = new Builder();
-    var cWhite = hex(0xf4f1ea), cDarkG = hex(0x3a3d42), cWoodZ = hex(0x8a6440);
+    var cWhite = hex(0xf4f1ea), cDarkG = hex(0x3a3d42);
     var zi, H, nc, hc;
     function awningX(fx, sx, za, zb2, col) {   // sloped awning on a facade facing +-x
       var ao = 1.4, y0 = 2.85, y1 = 3.45;
@@ -1836,7 +1994,7 @@
     // quadrant storefronts (24/7, Ammu-Swarm, Threads)
     for (zi = 0; zi < shopLots.length; zi++) {
       var SL = shopLots[zi], D = SL.def, sxs = SL.sx, fxs = sxs > 0 ? SL.x1 : SL.x0, scol = D.type === 'gun' ? hex(0x4a4f55) : (D.type === 'clothes' ? hex(0xe8d0e0) : hex(0xe6e2d6));
-      bb.box(SL.x0, 0, SL.z0, SL.x1, SL.h, SL.z1, scol, 22);
+      bbBrick.box(SL.x0, 0, SL.z0, SL.x1, SL.h, SL.z1, brickTint, 22);
       bb.box(SL.x0 - 0.25, SL.h - 0.6, SL.z0 - 0.25, SL.x1 + 0.25, SL.h, SL.z1 + 0.25, mulc(scol, 0.6), false);
       bb.box(Math.min(fxs, fxs - sxs * 0.3), 0, SL.z0, Math.max(fxs, fxs - sxs * 0.3) + 0.02, 3.6, SL.z1, D.type === 'gun' ? hex(0x2a2a2e) : hex(0x30343a), false);
       var gcs = D.type === 'gun' ? [1, 0.55, 0.45] : GLASS[zi % GLASS.length];
@@ -1894,12 +2052,17 @@
       if (Hs.safe) glowAt(Hs.xc, 2.4, frt + fz * 0.8, 0xffd890, 1.0);
       var Y = Hs.yard;
       if (Y) {
+        if (!Hs.pool) park.flat(Y.x0, Y.z0, Y.x1, Y.z1, 0.065, GC.lawn);
         var fcol = hex(drnd() < 0.5 ? 0xf2efe6 : 0x9a7a5a), yb = fz > 0 ? Y.z0 : Y.z1;
         det.box(Y.x0, 0, Math.min(yb, yb + 0.08), Y.x1, 1.1, Math.max(yb, yb + 0.08), fcol, false);
         det.box(Y.x0, 0, Y.z0, Y.x0 + 0.08, 1.1, Y.z1, fcol, false);
         det.box(Y.x1 - 0.08, 0, Y.z0, Y.x1, 1.1, Y.z1, fcol, false);
         if (Hs.pool) {
           var pcx = (Y.x0 + Y.x1) / 2, pcz = (Y.z0 + Y.z1) / 2;
+          park.flat(Y.x0, Y.z0, Y.x1, pcz - 2, 0.065, GC.lawn);
+          park.flat(Y.x0, pcz + 2, Y.x1, Y.z1, 0.065, GC.lawn);
+          park.flat(Y.x0, pcz - 2, pcx - 3.5, pcz + 2, 0.065, GC.lawn);
+          park.flat(pcx + 3.5, pcz - 2, Y.x1, pcz + 2, 0.065, GC.lawn);
           poolB.flat(pcx - 3.5, pcz - 2, pcx + 3.5, pcz + 2, 0.05, [1, 1, 1]);
           zb.box(pcx - 4, 0, pcz - 2.5, pcx + 4, 0.1, pcz - 2, cWhite, false); zb.box(pcx - 4, 0, pcz + 2, pcx + 4, 0.1, pcz + 2.5, cWhite, false);
           zb.box(pcx - 4, 0, pcz - 2, pcx - 3.5, 0.1, pcz + 2, cWhite, false); zb.box(pcx + 3.5, 0, pcz - 2, pcx + 4, 0.1, pcz + 2, cWhite, false);
@@ -1911,7 +2074,7 @@
     // warehouses (corrugated walls, roll-up doors), container stacks, gantry cranes
     for (zi = 0; zi < warehouses.length; zi++) {
       var Wh = warehouses[zi], wcol = hex(Wh.col);
-      bb.box(Wh.x0, 0, Wh.z0, Wh.x1, Wh.h, Wh.z1, wcol, false);
+      bbBrick.box(Wh.x0, 0, Wh.z0, Wh.x1, Wh.h, Wh.z1, brickTint, 28);
       gableRoof(Wh.x0 + 0.5, Wh.x1 - 0.5, Wh.z0 + 0.6, Wh.z1 - 0.6, Wh.h, 1.6, mulc(wcol, 0.75));
       var rib = mulc(wcol, 0.78);
       for (var rx2 = Wh.x0 + 1.5; rx2 < Wh.x1 - 1; rx2 += 3) {
@@ -1979,7 +2142,7 @@
     signQuad(shb, 279, 1.6, -391.84, 16, 2.4, 0, 1, null, GLASS[2]);
     for (zi = 0; zi < MPIERS.length; zi++) {
       var mpx = MPIERS[zi];
-      zb.box(mpx - 1.5, -0.1, -432, mpx + 1.5, 0.25, -366, cWoodZ, false);
+      wood.box(mpx - 1.5, -0.1, -432, mpx + 1.5, 0.25, -366, cBoard, false);
       for (var pz3 = -430; pz3 <= -370; pz3 += 8) {
         zb.cyl(mpx - 1.6, -1.5, pz3, 0.14, 2.3, 6, hex(0x4a3a2a)); zb.cyl(mpx + 1.6, -1.5, pz3, 0.14, 2.3, 6, hex(0x4a3a2a));
       }
@@ -1988,9 +2151,9 @@
     for (var bq2 = 304; bq2 < SHORE_X; bq2 += 6) zb.cyl(bq2, 0, -367.6, 0.22, 0.7, 6, hex(0x30343a));
 
     // Neon Beach: ocean pier, lifeguard towers, umbrellas, towels
-    var cDeck = hex(0x7a5a3c), cPile = hex(0x3a2a1c), cRail = hex(0xcfc6b4);
-    zb.box(368, 0.1, PIER_Z - 3, 442, 0.3, PIER_Z + 3, cDeck, false);
-    zb.box(428, 0.1, PIER_Z - 7, 442, 0.3, PIER_Z + 7, cDeck, false);
+    var cPile = hex(0x3a2a1c), cRail = hex(0xcfc6b4);
+    wood.box(368, 0.1, PIER_Z - 3, 442, 0.3, PIER_Z + 3, cBoard, false);
+    wood.box(428, 0.1, PIER_Z - 7, 442, 0.3, PIER_Z + 7, cBoard, false);
     for (var pxn = 384; pxn <= 440; pxn += 6) { zb.cyl(pxn, -3, PIER_Z - 2.6, 0.22, 3.15, 6, cPile); zb.cyl(pxn, -3, PIER_Z + 2.6, 0.22, 3.15, 6, cPile); }
     zb.box(380, 0.3, PIER_Z - 3.1, 428, 1.2, PIER_Z - 2.9, cRail, false); zb.box(380, 0.3, PIER_Z + 2.9, 428, 1.2, PIER_Z + 3.1, cRail, false);
     zb.box(428, 0.3, PIER_Z - 7.1, 442, 1.2, PIER_Z - 6.9, cRail, false); zb.box(428, 0.3, PIER_Z + 6.9, 442, 1.2, PIER_Z + 7.1, cRail, false);
@@ -2032,12 +2195,12 @@
         var stx = sx0 - 0.4 + sxx * (sx1 - sx0 + 2.4) / 2, stz = szz ? sz1 + 0.3 : sz0 - 0.3;
         zb.box(stx - 0.15, -1, stz - 0.15, stx + 0.15, 1.7, stz + 0.15, hex(0x4a3a2a), false);
       }
-      zb.box(sx0 - 0.6, 1.6, sz0 - 0.6, sx1 + 2.0, 1.8, sz1 + 0.6, cWoodZ, false);
+      wood.box(sx0 - 0.6, 1.6, sz0 - 0.6, sx1 + 2.0, 1.8, sz1 + 0.6, cBoard, false);
       bb.box(sx0, 1.8, sz0, sx1, 4.4, sz1, shc, false);
       gableRoofZ(sx0, sx1, sz0, sz1, 4.4, 1.4, hex(0x8a7a6a));
       zb.box(sx1, 1.8, szc - 0.6, sx1 + 0.06, 3.9, szc + 0.6, hex(0x3a2a1a), false);
       signQuad(shb, sx1 + 0.08, 3.1, szc + 2, 1.2, 0.9, 1, 0, null, [1, 0.8, 0.5]);
-      for (var stp = 0; stp < 4; stp++) zb.box(sx1 + 2 + stp * 0.45, 0, szc - 0.7, sx1 + 2.45 + stp * 0.45, 1.6 - stp * 0.4, szc + 0.7, cWoodZ, false);
+      for (var stp = 0; stp < 4; stp++) wood.box(sx1 + 2 + stp * 0.45, 0, szc - 0.7, sx1 + 2.45 + stp * 0.45, 1.6 - stp * 0.4, szc + 0.7, cBoard, false);
       glowAt(sx1 + 1.2, 3.6, szc, 0xffc070, Sh.safe ? 1.1 : 0.6);
     }
     var reedCol = [hex(0x6a7a3a), hex(0x7f8a44), hex(0x5a6a30)];
@@ -2060,27 +2223,61 @@
       }
     }
 
-    S.neonMat = new THREE.MeshBasicMaterial({ vertexColors: THREE.VertexColors });
+    var macro = makeMacro();
+    function surface(name, top, land, fallback, tint) {
+      var mats = [];
+      function add(builder, offset) {
+        var road = name === 'asphalt';
+        var mat = standard({ vertexColors: true, color: tint, map: fallback.map || null,
+          bumpMap: fallback.bump || null, bumpScale: offset ? 0.08 : 0.09,
+          roughness: 0.92, metalness: road ? 0.04 : 0, aoMapIntensity: 0.7,
+          side: offset ? THREE.DoubleSide : THREE.FrontSide,
+          polygonOffset: offset, polygonOffsetFactor: offset ? 1 : 0, polygonOffsetUnits: offset ? 1 : 0
+        }, road ? 0.85 : 1);
+        if (name !== 'wood' && macro) varyGround(mat, macro);
+        var mesh = new THREE.Mesh(builder.build(), mat);
+        mesh.name = name + (offset ? 'Terrain' : 'Mesh');
+        mesh.receiveShadow = true; mesh.castShadow = name === 'wood';
+        scene.add(mesh);
+        mats.push(mat);
+      }
+      add(top, false);
+      if (land) add(land, true);
+      loadSurface(name, mats);
+      return mats[0];
+    }
+    S.asphaltMat = surface('asphalt', asphalt, null, pTex, 0x38383c);
+    surface('sidewalk', sidewalk, concrete, pTex, 0xaaaaaa);
+    surface('grass', park, grass, gTex, 0x71984e);
+    surface('sand', dirt, sand, gTex, 0xe6d29c);
+    surface('wood', wood, null, pTex, 0x987050);
+
+    S.neonMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     var neonMesh = new THREE.Mesh(nb.build(), S.neonMat); scene.add(neonMesh);
-    var zMesh = new THREE.Mesh(zb.build(), new THREE.MeshLambertMaterial({ vertexColors: THREE.VertexColors, side: THREE.DoubleSide }));
+    var zMesh = new THREE.Mesh(zb.build(true), standard({ vertexColors: true, side: THREE.DoubleSide }));
     zMesh.castShadow = true; zMesh.receiveShadow = true; scene.add(zMesh);
-    var detMesh = new THREE.Mesh(det.build(), new THREE.MeshLambertMaterial({ vertexColors: THREE.VertexColors, side: THREE.DoubleSide }));
+    var detMesh = new THREE.Mesh(det.build(true), standard({ vertexColors: true, side: THREE.DoubleSide }));
     detMesh.receiveShadow = true; scene.add(detMesh); S.optional.push(detMesh);
-    S.swimMat = new THREE.MeshPhongMaterial({ color: 0x2fc4e0, emissive: 0x062a36, specular: 0xffffff, shininess: 120, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    S.swimMat = standard({ color: 0x2fc4e0, emissive: 0x062a36, roughness: 0.12, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     scene.add(new THREE.Mesh(poolB.build(), S.swimMat));
 
-    S.bMat = new THREE.MeshPhongMaterial({
-      vertexColors: THREE.VertexColors, map: tex.map || null, bumpMap: tex.bump || null, bumpScale: 0.14,
-      emissiveMap: tex.emissive || null, emissive: new THREE.Color(0xffffff), emissiveIntensity: 0,
-      specular: new THREE.Color(0x283444), shininess: 22
-    });
-    var bMesh = new THREE.Mesh(bb.build(), S.bMat); bMesh.castShadow = true; bMesh.receiveShadow = true; scene.add(bMesh);
+    function facadeMesh(builder) {
+      var mat = standard({ vertexColors: true, map: tex.map || null, normalMap: tex.normalMap || null,
+        roughnessMap: tex.roughnessMap || null, roughness: 1, metalness: 0,
+        emissiveMap: tex.emissiveMap || null, emissive: 0xffffff, emissiveIntensity: 0 }, 0.55);
+      var mesh = new THREE.Mesh(builder.build(builder === bbModern), mat);
+      mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
+      return mat;
+    }
+    S.bMat = facadeMesh(bbModern);
+    S.bBrickMat = facadeMesh(bbBrick);
+    loadSurface('bricks', [S.bBrickMat], tex);
 
     // neon signs / billboards (unlit atlas)
     S.atlas = makeSignAtlas();
-    S.signMat = new THREE.MeshBasicMaterial({ vertexColors: THREE.VertexColors, map: S.atlas || null });
+    S.signMat = new THREE.MeshBasicMaterial({ vertexColors: true, map: S.atlas || null });
     var signMesh = new THREE.Mesh(sb.build(), S.signMat); scene.add(signMesh);
-    S.shopMat = new THREE.MeshBasicMaterial({ vertexColors: THREE.VertexColors });
+    S.shopMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     scene.add(new THREE.Mesh(shb.build(), S.shopMat));
 
     // ---------- static decor: curbs, props, beach, pier ----------
@@ -2132,7 +2329,7 @@
         tlPos.push({ x: tpx, z: tpz, sx: sxg, sz: szg, n: i * ZL.length + k });
       }
     }
-    var decMesh = new THREE.Mesh(dec.build(), new THREE.MeshLambertMaterial({ vertexColors: THREE.VertexColors, side: THREE.DoubleSide }));
+    var decMesh = new THREE.Mesh(dec.build(true), standard({ vertexColors: true, side: THREE.DoubleSide }));
     decMesh.castShadow = true; decMesh.receiveShadow = true; scene.add(decMesh);
 
     // ---------- instanced helpers ----------
@@ -2153,8 +2350,9 @@
     var barkTex = makeBarkTexture(), folTex = makeFoliageTexture();
     var tg = new THREE.CylinderGeometry(0.25, 0.4, 3, 6); tg.translate(0, 1.5, 0);
     var cg = new THREE.IcosahedronGeometry(1, 1);
-    var trunkMat = new THREE.MeshPhongMaterial({ color: 0x6b4a2b, map: barkTex.map || null, bumpMap: barkTex.bump || null, bumpScale: 0.07, specular: new THREE.Color(0x12100d), shininess: 6 });
-    var crownMat = new THREE.MeshPhongMaterial({ color: 0xffffff, map: folTex.map || null, bumpMap: folTex.bump || null, bumpScale: 0.06, specular: new THREE.Color(0x182214), shininess: 10 });
+    var trunkMat = standard({ color: 0x886747, map: barkTex.map || null, bumpMap: barkTex.bump || null, bumpScale: 0.07, roughness: 0.92 });
+    loadSurface('bark', [trunkMat]);
+    var crownMat = standard({ map: folTex.map || null, bumpMap: folTex.bump || null, bumpScale: 0.06, roughness: 0.82, metalness: 0 });
     var trunks = inst(tg, trunkMat, trees.length, true);
     var crowns = inst(cg, crownMat, trees.length, true);
     for (i = 0; i < trees.length; i++) {
@@ -2183,10 +2381,10 @@
       fv.push.apply(fv, l0.concat(r0, r1, l0, r1, l1));
     }
     var fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(fv), 3)); fg.computeVertexNormals();
-    var palmTrunkMat = new THREE.MeshPhongMaterial({ color: 0x8a6a45, map: barkTex.map || null, bumpMap: barkTex.bump || null, bumpScale: 0.07, specular: new THREE.Color(0x12100d), shininess: 6 });
-    var ptr = inst(pg, palmTrunkMat, palms.length, true);
-    var pfr = inst(fg, new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide }), palms.length * NF, true);
-    S.bumpMats = [[S.bMat, 0.14], [S.groundMat, 0.08], [S.baseMat, 0.09], [trunkMat, 0.07], [palmTrunkMat, 0.07], [crownMat, 0.06]];
+
+    var ptr = inst(pg, trunkMat, palms.length, true);
+    var pfr = inst(fg, standard({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide }), palms.length * NF, true);
+
     S.palmFronds = pfr; S.NF = NF;
     for (i = 0; i < palms.length; i++) {
       var P = palms[i];
@@ -2201,7 +2399,7 @@
     var lpG = new THREE.CylinderGeometry(0.08, 0.12, 6, 5); lpG.translate(0, 3, 0);
     var lhG = new THREE.SphereGeometry(0.4, 6, 4);
     var plG = new THREE.CircleGeometry(7, 16); plG.rotateX(-Math.PI / 2);
-    var poles = inst(lpG, new THREE.MeshLambertMaterial({ color: 0x3b3f45 }), lamps.length, true);
+    var poles = inst(lpG, standard({ color: 0x3b3f45 }), lamps.length, true);
     S.lampMat = new THREE.MeshBasicMaterial({ color: 0x555555 });
     var heads = inst(lhG, S.lampMat, lamps.length);
     S.poolMat = new THREE.MeshBasicMaterial({ color: 0xffd78a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -2239,9 +2437,9 @@
 
     // manholes + puddles on the roads
     var mhG = new THREE.CircleGeometry(0.55, 10); mhG.rotateX(-Math.PI / 2);
-    var mh = inst(mhG, new THREE.MeshLambertMaterial({ color: 0x3a3a40, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), 46);
+    var mh = inst(mhG, standard({ color: 0x3a3a40, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), 46);
     var pdG = new THREE.CircleGeometry(1, 14); pdG.rotateX(-Math.PI / 2);
-    S.puddleMat = new THREE.MeshPhongMaterial({ color: 0x141b27, specular: 0xffffff, shininess: 140, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    S.puddleMat = standard({ color: 0x141b27, roughness: 0.04, metalness: 0.10, envMapIntensity: 1.6, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }, 1, 1.6 / 0.58);
     var NP = 70, pd = inst(pdG, S.puddleMat, NP);
     function roadPoint(out) {
       var ns = drnd() < 0.5, LA = ns ? XL : ZL, LB = ns ? ZL : XL, ln = LA[Math.floor(drnd() * LA.length)];
@@ -2276,9 +2474,9 @@
     bt.box(-0.06, 1.1, 1.0, 0.06, 5.2, 1.12, hex(0xc9c4b8), false);
     bt.quad([0, 1.6, 1.1], [0, 1.6, -1.2], [0, 5.0, 1.1], [0, 5.0, 1.1], [1, 0, 0], null, hex(0xf6f1e6));
     bt.quad([0, 1.6, -1.2], [0, 1.6, 1.1], [0, 5.0, 1.1], [0, 5.0, 1.1], [-1, 0, 0], null, hex(0xf6f1e6));
-    var boatMat = new THREE.MeshLambertMaterial({ vertexColors: THREE.VertexColors, side: THREE.DoubleSide });
+    var boatMat = standard({ vertexColors: true, side: THREE.DoubleSide });
     S.boatN = 8 + mboats.length;
-    S.boats = inst(bt.build(), boatMat, S.boatN, true);
+    S.boats = inst(bt.build(true), boatMat, S.boatN, true);
     S.boatData = [];
     for (i = 0; i < 8; i++) S.boatData.push({ x: dr(480, 760), z: -380 + i * 100 + dr(-25, 25), yaw: dr(0, 6.28), s: dr(0.8, 1.6), ph: dr(0, 6.28), d: 3 });
     for (i = 0; i < mboats.length; i++) S.boatData.push({ x: mboats[i].x, z: mboats[i].z - 0.6, yaw: mboats[i].yaw, s: mboats[i].s, ph: mboats[i].ph, d: 0.15 });
@@ -2293,7 +2491,7 @@
     var q2 = [rW, rH, rL], q3 = [-rW, rH, rL];
     tri(p0, p1, q2); tri(p0, q2, q3); tri(p0, p3, q3); tri(p1, q2, p2); tri(p3, p2, q2); tri(p3, q2, q3);
     var rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rv), 3)); rg.computeVertexNormals();
-    var rmat = new THREE.MeshLambertMaterial({ color: 0x8a8d94, side: THREE.DoubleSide });
+    var rmat = standard({ color: 0x8a8d94, side: THREE.DoubleSide });
     for (i = 0; i < ramps.length; i++) {
       var Rp = ramps[i], rm = new THREE.Mesh(rg, rmat);
       rm.position.set(Rp.x, 0, Rp.z); rm.rotation.y = Rp.yaw; rm.castShadow = true; rm.receiveShadow = true; scene.add(rm);
@@ -2406,45 +2604,50 @@
     cCloud.multiplyScalar(0.1 + 0.9 * lum * (1 - night * 0.8));
     if (rain > 0) { cTmp2.setHex(0x5a606a).multiplyScalar(lum); cCloud.lerp(cTmp2, rain * 0.75); }
     var U = S.skyMat.uniforms;
-    U.top.value.copy(cTop); U.hor.value.copy(cHor); U.away.value.copy(cAway); U.cloudCol.value.copy(cCloud); U.sunCol.value.copy(cSunCol);
+    U.top.value.copy(cTop).convertSRGBToLinear();
+    U.hor.value.copy(cHor).convertSRGBToLinear();
+    U.away.value.copy(cAway).convertSRGBToLinear();
+    U.cloudCol.value.copy(cCloud).convertSRGBToLinear();
+    U.sunCol.value.copy(cSunCol).convertSRGBToLinear();
     U.sunDir.value.set(sx, sy, sz);
     U.glow.value = clamp(e + 0.25, 0, 1) * (1 - rain * 0.85);
     U.cover.value = 0.32 + rain * 0.65;
-    var sc = Game.scene;
-    if (sc) {
-      cTmp.copy(cHor).lerp(cAway, 0.25).lerp(cTmp2.setHex(0xf2dcc2), 0.16 * day * (1 - rain));   // warm humid haze
-      sc.background.copy(cTmp);
-      sc.fog.color.copy(cTmp);
-      sc.fog.near = (32 + 26 * day) * (1 - rain * 0.55); sc.fog.far = (380 + 250 * day) * (1 - rain * 0.5);
+    // At the 0.72 start time the normalized solar elevation is about 0.177.
+    var clear = smooth(0.177, 0.65, e), dark = smooth(0.177, -0.15, e);
+    var twilight = 1 - clear - dark, dry = 1 - rain;
+    var env = (0.65 * clear + 0.50 * twilight + 0.22 * dark) * dry + 0.58 * rain;
+    world.envIntensity = env;
+    for (var i = 0; i < S.envMats.length; i++) {
+      var pair = S.envMats[i];
+      pair[0].envMapIntensity = env * pair[1];
     }
-    // hemisphere (warmer at golden hour, greyer in rain)
-    // v3 tuning: brighter, bluer night (like the Neon Harbor reference) so dusk/night stays playable
-    S.hemi.color.setHex(0x4a5a9c).lerp(cTmp.setHex(0xbcd8ff), day).lerp(cTmp.setHex(0xffcfa0), gold * 0.5 * day);
-    S.hemi.groundColor.setHex(0x2a2a48).lerp(cTmp.setHex(0x5a5a48), day);
-    S.hemi.intensity = (0.85 + 0.2 * day) * (1 - rain * 0.15);
+    S.asphaltMat.roughness = 0.92 - 0.70 * rain;
+    S.asphaltMat.envMapIntensity = env + (1.15 - env) * rain;
+    if (Game.renderer) Game.renderer.toneMappingExposure = 1 + 0.02 * twilight + 0.12 * dark;
+    var sc = S.scene;
+    sc.background.copy(cAway);
+    sc.fog.color.copy(cAway);
+    sc.fog.density = (0.00075 * clear + 0.0012 * twilight + 0.0013 * dark) * dry + 0.0026 * rain;
+    S.hemi.color.setHex(0x4a5a9c).lerp(cTmp.setHex(0xbcd8ff), day).lerp(cTmp.setHex(0xffcfa0), gold * 0.5 * day).convertSRGBToLinear();
+    S.hemi.groundColor.setHex(0x2a2a48).lerp(cTmp.setHex(0x5a5a48), day).convertSRGBToLinear();
+    S.hemi.intensity = (0.30 * clear + 0.22 * twilight + 0.16 * dark) * dry + 0.34 * rain;
+    S.sun.intensity = (3 * clear + 1.35 * twilight + 0.22 * dark) * dry + 0.50 * rain;
     // directional: sun by day, moon by night
     var ldx, ldy, ldz;
     if (e > 0) {
       S.sun.color.setHex(0xff9a58).lerp(cTmp.setHex(0xfff0d6), smooth(0, 0.6, e));
-      S.sun.intensity = 0.95 * smooth(-0.02, 0.3, e) * (1 - rain * 0.65);
       ldx = sx; ldy = sy; ldz = sz;
     } else {
       S.sun.color.setHex(0x8fa8ff);
-      S.sun.intensity = 0.45 * smooth(0.0, 0.3, -e);
       ldx = -sx; ldy = -sy; ldz = -sz;
     }
+    S.sun.color.convertSRGBToLinear();
     S.ldx = ldx; S.ldy = ldy; S.ldz = ldz;
     // night glow
     var winLit = smooth(0.4, 0.0, e);
-    S.bMat.emissiveIntensity = winLit * 1.25;
+    S.bMat.emissiveIntensity = S.bBrickMat.emissiveIntensity = winLit * 1.25;
     if (S.shopMat) { var shl = 0.2 + 0.8 * winLit; S.shopMat.color.setRGB(shl, shl, shl); }
-    if (S.glossMat) {
-      var gl = clamp(0.05 + dusk * 0.3 + night * 0.55 + rain * 0.6, 0, 1);
-      S.glossMat.specular.setRGB(gl * 0.95, gl * 0.95, gl);
-      S.glossMat.shininess = 38 + rain * 40;
-    }
-    var rdr2 = Game.renderer;
-    if (rdr2) rdr2.toneMappingExposure = 1.12 + 0.3 * night + 0.1 * dusk - rain * 0.08;
+
     S.lampMat.color.setHex(0x555555).lerp(cTmp.setHex(0xffe6a0), night);
     S.poolMat.opacity = night * 0.4 * (1 + rain * 0.4);
     S.starMat.opacity = clamp((night - 0.35) / 0.65, 0, 1) * (1 - rain);
@@ -2452,28 +2655,25 @@
     if (S.signMat) { var sl = 0.72 + 0.28 * clamp(night + dusk * 1.4, 0, 1); S.signMat.color.setRGB(sl, sl, sl); }
     if (S.glowLampMat) S.glowLampMat.uniforms.opacity.value = clamp(night + dusk * 0.5 + rain * 0.2 * (1 - day), 0, 1) * 0.9;
     // wetness
-    var wet = 1 - rain * 0.28;
-    S.baseMat.color.setRGB(wet, wet, wet + rain * 0.03);
-    S.baseMat.shininess = 14 + rain * 36;
-    var gw = 1 - rain * 0.22; S.groundMat.color.setRGB(gw, gw, gw);
     S.bMat.color.setRGB(1 - rain * 0.2, 1 - rain * 0.2, 1 - rain * 0.17);
+    S.bBrickMat.color.copy(S.bMat.color);
     if (S.puddleMat) S.puddleMat.opacity = clamp(rain * 1.4 - 0.15, 0, 0.8);
     if (S.puddles) S.puddles.visible = rain > 0.12 && !S.low;
     // ocean tint
     cWater.setHex(0x07142a).lerp(cTmp.setHex(0x138fa6), day).lerp(cTmp.setHex(0x2d5f9f), clamp(dusk * 0.6 + gold * 0.2, 0, 1));
     if (rain > 0) cWater.lerp(cTmp.setHex(0x3a4a5a), rain * 0.5);
     var WU = S.waterMat.uniforms;
-    WU.deep.value.copy(cWater);
-    WU.skyTop.value.copy(cTop); WU.skyHor.value.copy(cHor).lerp(cAway, 0.3);
+    WU.deep.value.copy(cWater).convertSRGBToLinear();
+    WU.skyTop.value.copy(U.top.value); WU.skyHor.value.copy(U.hor.value).lerp(U.away.value, 0.3);
     WU.sunDir.value.set(ldx, Math.max(ldy, 0.05), ldz);
-    if (e > 0) WU.sunCol.value.copy(cSunCol).multiplyScalar(clamp(e * 4, 0, 1) * (1 - rain * 0.7));
+    if (e > 0) WU.sunCol.value.copy(U.sunCol.value).multiplyScalar(clamp(e * 4, 0, 1) * (1 - rain * 0.7));
     else WU.sunCol.value.setHex(0x8fa8ff).multiplyScalar(0.35 * smooth(0.0, 0.3, -e) * (1 - rain));
     WU.night.value = clamp(night + dusk * 0.4, 0, 1); WU.rain.value = rain;
     WU.neon.value.setRGB(0.22, 0.06, 0.2);
     S.foamMat.uniforms.lum.value = 0.25 + 0.75 * clamp(day + dusk * 0.5, 0, 1);
-    S.foamMat.uniforms.shallow.value.setHex(0x3fd6c6).multiplyScalar(0.3 + 0.7 * day);
+    S.foamMat.uniforms.shallow.value.setHex(0x3fd6c6).convertSRGBToLinear().multiplyScalar(0.3 + 0.7 * day);
     if (S.neonMat) { var nl = 0.55 + 0.75 * clamp(night + dusk * 1.2, 0, 1); S.neonMat.color.setRGB(nl, nl, nl); }
-    if (S.swimMat) S.swimMat.emissive.setHex(0x062a36).lerp(cTmp.setHex(0x1aa8d0), night * 0.8);
+    if (S.swimMat) S.swimMat.emissive.setHex(0x062a36).lerp(cTmp.setHex(0x1aa8d0), night * 0.8).convertSRGBToLinear();
   }
 
   // shadow camera follows the player; target snapped to shadow texels to avoid shimmering
@@ -2481,16 +2681,21 @@
     var sun = S.sun; if (!sun) return;
     var pl = Game.state && Game.state.player && Game.state.player.pos;
     var tx = pl ? pl.x : 0, ty = 0, tz = pl ? pl.z : 0;
+    var yaw = Game.state.player && Game.state.player.yaw || 0;
+    var forward = S.camera && S.camera.getWorldDirection && S.camera.getWorldDirection(S.shadowForward);
+    var len = forward && Math.sqrt(forward.x * forward.x + forward.z * forward.z);
+    tx += 10 * (len > 0.001 ? forward.x / len : Math.sin(yaw));
+    tz += 10 * (len > 0.001 ? forward.z / len : Math.cos(yaw));
     var dx = S.ldx, dy = S.ldy, dz = S.ldz;
     var rl = Math.sqrt(dx * dx + dz * dz), rx, rz;
     if (rl < 1e-3) { rx = 1; rz = 0; } else { rx = dz / rl; rz = -dx / rl; }
     var ux = dy * rz, uy = dz * rx - dx * rz, uz = -dy * rx;
-    var TEX = 80 / 2048;
+    var TEX = 96 / 2048;
     var tr = tx * rx + tz * rz, tu = tx * ux + ty * uy + tz * uz;
     var sr = Math.round(tr / TEX) * TEX - tr, su = Math.round(tu / TEX) * TEX - tu;
     tx += rx * sr + ux * su; ty += uy * su; tz += rz * sr + uz * su;
     sun.target.position.set(tx, ty, tz);
-    sun.position.set(tx + dx * 150, ty + dy * 150, tz + dz * 150);
+    sun.position.set(tx + dx * 120, ty + dy * 120, tz + dz * 120);
   }
 
   function applySettings() {
@@ -2500,8 +2705,10 @@
     if (S.low !== low) {
       S.low = low;
       for (var i = 0; i < S.optional.length; i++) if (S.optional[i]) S.optional[i].visible = !low;
-      if (S.bumpMats) {
-        for (var bi = 0; bi < S.bumpMats.length; bi++) if (S.bumpMats[bi][0]) S.bumpMats[bi][0].bumpScale = low ? 0 : S.bumpMats[bi][1];
+      for (var bi = 0; bi < S.envMats.length; bi++) {
+        var entry = S.envMats[bi], scale = low ? 0 : entry[2];
+        entry[0].normalScale.set(scale, scale);
+        entry[0].bumpScale = low ? 0 : entry[3];
       }
       if (S.puddles) S.puddles.visible = !low && Game.state.weather && Game.state.weather.rain > 0.12;
     }
@@ -2544,7 +2751,10 @@
       if (rdr) { if (THREE.ACESFilmicToneMapping !== undefined) rdr.toneMapping = THREE.ACESFilmicToneMapping; rdr.toneMappingExposure = 1.15; }
       if (Game.state && !Game.state.weather) Game.state.weather = { rain: 0 };
       if (!scene || typeof THREE === 'undefined') return;
-      if (!S.sky) build(scene, g.camera || Game.camera);
+      if (!S.sky) {
+        build(scene, g.camera || Game.camera);
+        loadEnvironment(scene, rdr);
+      }
       applyTime(Game.state.timeOfDay);
       applySettings();
       updateShadow();
