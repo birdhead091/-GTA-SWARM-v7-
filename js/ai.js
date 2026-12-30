@@ -153,7 +153,10 @@
     var x2 = x * rcz - y1 * rsz, y2 = x * rsz + y1 * rcz;
     RX = x2 * rcy + z1 * rsy; RY = y2; RZ = -x2 * rsy + z1 * rcy;
   }
-  function rgb(hex) { return [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255]; }
+  function s2l(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  function rgb(hex) {
+    return [s2l(((hex >> 16) & 255) / 255), s2l(((hex >> 8) & 255) / 255), s2l((hex & 255) / 255)];
+  }
   function shade(hex, f) {
     var r = Math.min(255, Math.round(((hex >> 16) & 255) * f)), g = Math.min(255, Math.round(((hex >> 8) & 255) * f)), b = Math.min(255, Math.round((hex & 255) * f));
     return (r << 16) | (g << 8) | b;
@@ -223,10 +226,12 @@
   };
 
   var MATS = {};
-  function skinMat() { return MATS.sk || (MATS.sk = new THREE.MeshLambertMaterial({ vertexColors: true, skinning: true })); }
+  // fallback for headless test mocks that omit MeshStandardMaterial
+  function stdMatCtor() { return THREE.MeshStandardMaterial || THREE.MeshLambertMaterial; }
+  function skinMat() { return MATS.sk || (MATS.sk = new (stdMatCtor())({ vertexColors: true, skinning: true, roughness: 0.78, metalness: 0.03, envMapIntensity: 0.48 })); }
   function vcMat(ds) {
     var k = ds ? 'vcd' : 'vc';
-    return MATS[k] || (MATS[k] = new THREE.MeshLambertMaterial({ vertexColors: true, side: ds ? THREE.DoubleSide : THREE.FrontSide }));
+    return MATS[k] || (MATS[k] = new (stdMatCtor())({ vertexColors: true, roughness: 0.70, metalness: 0.08, envMapIntensity: 0.55, side: ds ? THREE.DoubleSide : THREE.FrontSide }));
   }
   function bone(parent, x, y, z) { var b = new THREE.Bone(); b.position.set(x, y, z); if (parent) parent.add(b); return b; }
   function makeSkinned(geo, bones) {

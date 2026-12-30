@@ -156,9 +156,27 @@
     g.computeBoundingSphere();
     return g;
   };
+  var _linCol = new THREE.Color(), BLOB_TEX = null;
+  function getBlobTex() {
+    if (BLOB_TEX || typeof document === 'undefined' || !document.createElement) return BLOB_TEX;
+    var c = document.createElement('canvas'); c.width = c.height = 64;
+    var ctx = c.getContext && c.getContext('2d');
+    if (!ctx) return null;
+    var g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(0.45, 'rgba(0,0,0,0.6)');
+    g.addColorStop(0.75, 'rgba(0,0,0,0.18)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+    return (BLOB_TEX = new THREE.CanvasTexture(c));
+  }
   function paint(geo, pal) {
     var sl = geo.userData.slots, col = geo.attributes.color, a = col.array;
-    for (var i = 0; i < sl.length; i++) { var c = pal[sl[i]] || pal[0]; a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+    for (var i = 0; i < sl.length; i++) {
+      _linCol.copy(pal[sl[i]] || pal[0]);
+      if (_linCol.convertSRGBToLinear) _linCol.convertSRGBToLinear();
+      a[i * 3] = _linCol.r; a[i * 3 + 1] = _linCol.g; a[i * 3 + 2] = _linCol.b;
+    }
     col.needsUpdate = true;
   }
   function palFromHex(list) { var p = []; for (var i = 0; i < list.length; i++) p.push(new THREE.Color(list[i])); return p; }
@@ -456,8 +474,10 @@
       wm.visible = false; pr.handR.add(wm); ch.weapons.push(wm);
     }
     ch.phone = new THREE.Mesh(PHONE_GEO, CHAR_MAT); ch.phone.visible = false; pr.handR.add(ch.phone);
-    ch.blob = new THREE.Mesh(new THREE.CircleGeometry(0.5, 14),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    var blobOpts = { color: 0x000000, transparent: true, opacity: 0.36, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
+    var blobTex = getBlobTex();
+    if (blobTex) blobOpts.map = blobTex;
+    ch.blob = new THREE.Mesh(new THREE.CircleGeometry(0.55, 16), new THREE.MeshBasicMaterial(blobOpts));
     ch.blob.rotation.x = -PI / 2; ch.blob.visible = false;
     paintCharacter(ch);
     return ch;
@@ -693,7 +713,7 @@
     }
     flashGroup.visible = true; flashGroup.scale.setScalar(W.flash || 1);
     flashGroup.rotation.y = Math.random() * 6.28;
-    flashLight.intensity = 2.5; flashT = 0.05; flashLight.position.copy(mp);
+    flashLight.intensity = 35; flashT = 0.05; flashLight.position.copy(mp);
     emit('shoot', { pos: mp.clone(), dir: aimDir.clone(), weapon: W.id });
     P.pitch = clamp(P.pitch + W.recoil, -1.2, 1.0);
     kick = 1; shotRecent = 1.5; lastCombat = G.state.time || 0;
@@ -1285,11 +1305,18 @@
     var lift = ch.rag ? 0.12 * (ch.rag.ang / (PI / 2)) : 0;
     ch.root.position.set(x, y + lift, z); ch.root.rotation.y = yaw;
   }
-  function updateBlob(ch, x, z, gy, visible) {
+  function updateBlob(ch, x, y, z, gy, visible) {
     var b = ch.blob;
-    b.visible = visible && !shadowsOn();
-    if (!b.visible) return;
+    if (!visible) { b.visible = false; return; }
+    var h = Math.max(0, y - gy);
+    if (h >= 2.0) { b.visible = false; return; }
+    var base = shadowsOn() ? 0.22 : 0.36;
+    var fade = 1 - h / 2.0;
+    var sc = 1 / (1 + h * 0.35);
+    b.visible = true;
     b.position.set(x, gy + 0.04, z);
+    b.scale.set(sc, sc, sc);
+    b.material.opacity = base * fade;
   }
 
   function updateInactive(ch, dt, now, st) {
@@ -1300,7 +1327,7 @@
     ch.root.visible = true; ch.root.scale.setScalar(1);
     ch.phone.visible = ch.phoneKind < 2;
     for (var i = 0; i < ch.weapons.length; i++) ch.weapons[i].visible = false;
-    updateBlob(ch, ch.pos.x, ch.pos.z, ch.pos.y, true);
+    updateBlob(ch, ch.pos.x, ch.pos.y, ch.pos.z, ch.pos.y, !waterAt(ch.pos.x, ch.pos.z));
   }
 
   // =====================================================================
@@ -1360,7 +1387,8 @@
       applyPose(act, dt);
       placeRoot(act, st.pos.x, st.pos.y, st.pos.z, st.yaw);
       act.phone.visible = false;
-      updateBlob(act, st.pos.x, st.pos.z, st.pos.y, true);
+      var deadGy = groundAt(st.pos.x, st.pos.z);
+      updateBlob(act, st.pos.x, st.pos.y, st.pos.z, deadGy, !swimming && !(waterAt(st.pos.x, st.pos.z) && st.pos.y <= waterLevel() + 0.4));
       updateCamera(dt); updateFx(dt);
       if (deadT <= 0) respawn();
       return;
@@ -1559,8 +1587,9 @@
       var showGun = !swimming && !trav && !(phoneOpen && !P.aiming);
       for (i = 0; i < act.weapons.length; i++) act.weapons[i].visible = showGun && i === wIndex;
       act.phone.visible = phoneOpen && !swimming && !trav && !P.aiming;
-      updateBlob(act, st.pos.x, st.pos.z, swimming ? wl : groundAt(st.pos.x, st.pos.z), !swimming);
-      if (act.blob.visible) { var bs = 1 / (1 + Math.max(0, st.pos.y - groundAt(st.pos.x, st.pos.z)) * 0.4); act.blob.scale.set(bs, bs, bs); act.blob.material.opacity = 0.35 * bs; }
+      var blobGy = groundAt(st.pos.x, st.pos.z);
+      var inWater = swimming || (waterAt(st.pos.x, st.pos.z) && st.pos.y <= wl + 0.4);
+      updateBlob(act, st.pos.x, st.pos.y, st.pos.z, blobGy, !inWater);
     }
     act.pos.copy(st.pos); act.yaw = st.yaw;
     if (wheel.open) refreshWheelSlots();
@@ -1650,7 +1679,7 @@
     initialized = true;
     var st = S();
     LOWQ = !!(G.settings && G.settings.quality === 'low');
-    CHAR_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
+    CHAR_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.04, envMapIntensity: 0.55 });
     buildWeaponGeos();
     CH.lucia = buildCharacter(CDEF.lucia); CH.jason = buildCharacter(CDEF.jason);
     CHL = [CH.lucia, CH.jason];
@@ -1663,7 +1692,7 @@
     var f2 = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.3, 0.02), fm); f2.position.y = -0.12; flashGroup.add(f2);
     flashGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.02, 0.02), fm));
     flashGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.2), fm));
-    flashLight = new THREE.PointLight(0xffaa44, 0, 10);
+    flashLight = new THREE.PointLight(0xffaa44, 0, 12, 2);
     G.scene.add(flashLight);
     CH.jason.wIndex = 1;
     setWeapon(1, true);
