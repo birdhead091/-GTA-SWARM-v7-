@@ -1079,20 +1079,32 @@
       var pw = 36 + drnd() * 68, ph = 42 + drnd() * 84, px = drnd() * (W - pw), py = drnd() * H;
       var darkP = drnd() < 0.45;
       g.fillStyle = darkP ? 'rgba(12,14,18,0.12)' : 'rgba(255,255,255,0.06)';
-      g.fillRect(px, py, pw, ph);
-      if (py + ph > H) g.fillRect(px, py - H, pw, ph);
       g.strokeStyle = 'rgba(0,0,0,0.18)'; g.lineWidth = 1.5;
-      g.strokeRect(px, py, pw, ph);
+      var patchOys = [0];
+      if (py + ph > H) patchOys.push(-H);
+      if (py < 0) patchOys.push(H);
+      for (var po = 0; po < patchOys.length; po++) {
+        var poy = py + patchOys[po];
+        g.fillRect(px, poy, pw, ph);
+        g.strokeRect(px, poy, pw, ph);
+      }
     }
     // oil stains
     for (k = 0; k < 14; k++) {
       x = drnd() * W; y = drnd() * H;
       var rad = 14 + drnd() * 26;
-      var gr = g.createRadialGradient(x, y, 1, x, y, rad);
-      gr.addColorStop(0, 'rgba(8,7,12,0.52)'); gr.addColorStop(0.55, 'rgba(16,14,22,0.22)'); gr.addColorStop(1, 'rgba(10,8,14,0)');
-      g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-      if (y - rad < 0) g.fillRect(x - rad, y - rad + H, rad * 2, rad * 2);
-      if (y + rad > H) g.fillRect(x - rad, y - rad - H, rad * 2, rad * 2);
+      var oys = [0], oxs = [0];
+      if (y - rad < 0) oys.push(H);
+      if (y + rad > H) oys.push(-H);
+      if (x - rad < 0) oxs.push(W);
+      if (x + rad > W) oxs.push(-W);
+      for (var oi = 0; oi < oys.length; oi++) {
+        for (var oj = 0; oj < oxs.length; oj++) {
+          var gr = g.createRadialGradient(x + oxs[oj], y + oys[oi], 1, x + oxs[oj], y + oys[oi], rad);
+          gr.addColorStop(0, 'rgba(8,7,12,0.52)'); gr.addColorStop(0.55, 'rgba(16,14,22,0.22)'); gr.addColorStop(1, 'rgba(10,8,14,0)');
+          g.fillStyle = gr; g.fillRect(x + oxs[oj] - rad, y + oys[oi] - rad, rad * 2, rad * 2);
+        }
+      }
     }
     // tar-sealed branching cracks
     for (k = 0; k < 18; k++) {

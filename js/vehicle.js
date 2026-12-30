@@ -106,6 +106,10 @@
       t += ' ';
       for (i = 0; i < 3; i++) t += D[(Math.random() * D.length) | 0];
       var yellow = n % 5 === 3;
+      g.save();
+      g.beginPath();
+      g.rect(ox, oy, 256, 128);
+      g.clip();
       var face = g.createLinearGradient(0, oy, 0, oy + 128);
       if (yellow) { face.addColorStop(0, '#f5d65c'); face.addColorStop(0.55, '#e8c441'); face.addColorStop(1, '#c6a12c'); }
       else { face.addColorStop(0, '#fbfcfb'); face.addColorStop(0.55, '#eef0ef'); face.addColorStop(1, '#d4d9d7'); }
@@ -119,7 +123,7 @@
       head.addColorStop(0, '#ff7aa8'); head.addColorStop(1, '#c03266');
       g.fillStyle = head; g.fillRect(ox + 14, oy + 14, 228, 30);
       g.fillStyle = '#fff'; g.font = 'bold 21px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText('SOLARA', ox + 128, oy + 30);
+      g.fillText('SOLARA', ox + 128, oy + 30, 212);
       // subtle dark corner mounting screws
       var sx = [ox + 17, ox + 239], sy = [oy + 17, oy + 111];
       for (i = 0; i < 4; i++) {
@@ -128,8 +132,11 @@
       }
       // crisp bold monospace registration
       g.fillStyle = '#15171a'; g.font = 'bold 64px "Courier New",Consolas,monospace';
-      g.fillText(t, ox + 128, oy + 86);
+      g.fillText(t, ox + 128, oy + 86, 220);
+      g.restore();
     }
+    g.fillStyle = '#ffffff';
+    g.fillRect(768, 384, 256, 128);
     var tex = new THREE.CanvasTexture(c);
     tex.anisotropy = 4;
     return tex;
