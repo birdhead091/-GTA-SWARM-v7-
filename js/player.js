@@ -228,7 +228,7 @@
     var F = ch.female, D = ch.D, base = ch.base, H = D.hipY, S = H + D.spineY + D.shY;
     var Y = H + D.spineY + D.neckY, W = S - D.upArm - D.foreArm;
     var head = [0, Y, 0], width = F ? .165 : .198, depth = F ? .11 : .129;
-    var pants = F ? 'denim' : 'fabric';
+    var pants = F ? 'denim' : 'cotton';
     function blend(a, c, t) { return [{b:a,w:1-t},{b:c,w:t}]; }
     function bump(theta, amp, length, spread) { return {theta:theta,amp:amp,sigS:length,sigTheta:spread}; }
     function ring(x,y,z,rx,rz,weights,bumps,matSlot,region) {
@@ -244,7 +244,7 @@
         }
       });
       R.loftTube(b,{matSlot:mat,region:region,bone:bone,rings:rings,segments:segments || 12,
-        tile:mat === 'skin' ? 12 : 4.5,capStart:!open,capEnd:!open,shape:shape});
+        tile:mat === 'skin' ? 12 : 4.5,capStart:open!==true,capEnd:!open,shape:shape});
       boundaries.forEach(function (edge) {
         var pair = b.seams[edge.row], src = b.regions[edge.from];
         var strip = src.splice(src.indexOf(pair[0]),pair[1]-pair[0]+1);
@@ -302,6 +302,7 @@
     torso.slice(4,9).forEach(function (r) { r.matSlot='cotton'; r.region='top'; });
     torso.slice(9,12).forEach(function (r) { r.matSlot=F?'skin':'cotton'; r.region=F?'skin':'top'; });
     torso.slice(12).forEach(function (r) { r.matSlot='skin'; r.region='skin'; });
+    var skinStart=b.faces[0].length, topStart=b.faces[3].length;
     tube(pants,'bottom',1,torso,24,function (p,t,i) {
       var front = Math.max(0,Math.cos(t));
       if (i===11) p.y-=.011*Math.pow(Math.sin(t),4);
@@ -312,6 +313,7 @@
         p.z+=opening*(i-9)*.015;
       }
     });
+    var chest=F && b.faces[0].slice(skinStart).concat(b.faces[3].slice(topStart));
     tube('leather','belt',1,[ring(0,H+.047,0,waist+.029,.116,blend(1,8,.2)),
       ring(0,H+.089,0,waist+.016,.111,blend(1,8,.56))],24);
     band('metal','buckle',1,0,H+.068,.115,.034,.036,.008,8);
@@ -331,7 +333,7 @@
         function (p,t) { p.y-=Math.max(0,Math.cos(t))*.035; },true);
     }
 
-    var legFaces = [];
+    var legFaces = [], legRows = [];
     [1,-1].forEach(function (s) {
       var x=s*D.hipX, hip=s>0?2:5, knee=hip+1, ankle=hip+2, K=H-D.thigh;
       var start=b.faces[0].length;
@@ -358,12 +360,15 @@
         var r=leg(H-.128+i*.074,.094-i*.005,.105-i*.008,blend(1,hip,pair[1]));
         r.matSlot=pants; r.region='bottom'; legs.push(r);
       });
+      if (!F) band('fabric','legs',knee,x,D.foot+.095,0,.049,.035,.052);
+      var firstRow=b.seams.length;
       tube(F?'skin':pants,'legs',knee,legs,F?24:16);
-      if (F) legFaces.push([start,b.faces[0].length]);
-      else {
+      if (F) {
+        legFaces.push([start,b.faces[0].length]);
+        legRows.push.apply(legRows,b.seams.slice(firstRow));
+      } else {
         band(pants,'bottom',hip,x+s*.078,H-.215,0,.02,.126,.061,8);
         band(pants,'bottom',hip,x+s*.082,H-.16,0,.02,.022,.063,8);
-        band(pants,'bottom',knee,x,D.foot+.095,0,.049,.035,.052);
       }
       x=s*D.shX;
       var sh=s>0?12:15, el=sh+1, hand=sh+2, E=S-D.upArm, size=F?1:1.19;
@@ -376,26 +381,40 @@
       arms.push(arm(E+.1,.045,.049,blend(sh,el,0),[bump(0,.17,.07,.64),bump(PI,.12,.072,.65)]),
         arm(S-.115,.048,.053,blend(9,sh,.97)),arm(S-.065,.052,.058,blend(9,sh,.82)),
         arm(S-.027,.051,.056,[{b:8,w:J.shoulder[0]},{b:9,w:J.shoulder[1]},{b:sh,w:J.shoulder[2]}]),
-        arm(S-.003,.042,.045,blend(9,sh,.2)),arm(S+.014,.025,.03,blend(9,sh,.05)));
+        arm(S-.006,.041,.044,blend(9,sh,.2)),arm(S+.007,.026,.03,blend(9,sh,.06)),
+        arm(S+.009,.014,.018,torso[10].weights));
       if (!F) arms.slice(9).forEach(function (r) { r.matSlot='cotton'; r.region='top'; });
-      // Offset the cap without tilting the loft rings up at the outer edge.
-      tube('skin','skin',el,arms,14,function (p,t,i) {
-        if (i>=13) {
-          p.x-=s*(i===13 ? .012 : .023)*size;
-          p.y-=s*Math.sin(t)*.009;
+      // Roll the deltoid inward and terminate the open loft inside the chest.
+      tube('skin','skin',el,arms,20,function (p,t,i) {
+        if (i>=12) {
+          p.x-=s*[.003,.012,.029,.049][i-12]*size;
+          p.y-=s*Math.sin(t)*[.004,.009,.006,0][i-12];
         }
-      });
+      },'end');
       if (F) {
-        // Follow the chest slope across the strap width, sharing the collar weights.
-        function strap(y,z,w,i) { return ring(s*.106,S+y,z,w,.004,torso[i].weights); }
-        tube('cotton','top',9,[strap(-.089,.081,.014,8),strap(-.083,.082,.021,9),
-          strap(0,.069,.02,10),strap(.026,.035,.019,11),strap(.029,0,.019,11),
-          strap(.026,-.035,.019,11),strap(0,-.069,.02,10),strap(-.055,-.082,.021,9),
-          strap(-.065,-.08,.014,9)],10,function (p,t,i) {
-          var dx=s*p.x-.106;
-          if (i>=3 && i<=5) p.y-=dx*.37;
-          else p.z-=dx*(i<3 ? .4 : -.4);
-        });
+        // Project each strap cross-section onto the actual sculpted chest triangles.
+        var ray=new THREE.Ray(), hit=new V3(), a=new V3(), c=new V3(), d=new V3();
+        var straps=[], steps=24;
+        for (var k=-1;k<=steps+1;k++) {
+          var angle=PI*k/steps;
+          straps.push(ring(s*.106,S-.08+.11*Math.sin(angle),.09*Math.cos(angle),
+            .02,.001,torso[Math.min(11,9+Math.round(3*Math.sin(angle)))].weights));
+        }
+        tube('cotton','top',9,straps,12,function (p,t,i) {
+          var angle=PI*(i-1)/steps;
+          ray.origin.set(p.x,S-.08,0);
+          ray.direction.set(0,Math.sin(angle),Math.cos(angle));
+          for (var j=0;j<chest.length;j+=3) {
+            a.fromArray(b.position,3*chest[j]);
+            c.fromArray(b.position,3*chest[j+1]);
+            d.fromArray(b.position,3*chest[j+2]);
+            if (ray.intersectTriangle(a,c,d,false,hit)) {
+              var inset=i===0 || i===steps+2;
+              p.copy(hit).addScaledVector(ray.direction,inset ? -.001 : .006+.001*Math.cos(t));
+              break;
+            }
+          }
+        },true);
         var hoop=[];
         for (var i=0;i<=16;i++) hoop.push(ring(s*.091,Y+.075+.019*Math.cos(i*TAU/16),.014*Math.sin(i*TAU/16),.002,.002));
         tube('metal','buckle',11,hoop,6);
@@ -403,13 +422,19 @@
       if (F || s>0) band(s>0?'leather':'metal',s>0?'belt':'buckle',el,x,W+.043,0,.034*size,F ? .016:.03,.039*size);
       if (!F && s>0) band('metal','buckle',el,x+.036,W+.043,0,.011,.04,.022);
     });
-    // Only the leg triangles change material. Share every vertex buffer except color.
+    // Share bind positions and weights, but give denim its own clothing UVs.
     ch.geoShort=b.build();
     if (F) {
       legFaces.reverse().forEach(function (range) {
         b.faces[4].push.apply(b.faces[4],b.faces[0].splice(range[0],range[1]-range[0]));
       });
       ch.geoLong=R.ensureUniqueColors(ch.geoShort);
+      var uv=ch.geoShort.attributes.uv.clone();
+      legRows.forEach(function (pair) {
+        for (var i=pair[0];i<=pair[1];i++) uv.setXY(i,uv.getX(i)*4.5/12,uv.getY(i)*4.5/12);
+      });
+      ch.geoLong.setAttribute('uv',uv);
+      ch.geoLong.setAttribute('uv2',uv);
       ch.geoLong.clearGroups();
       var indices=[];
       b.faces.forEach(function (faces,slot) {
@@ -422,24 +447,25 @@
 
   // weapons & phone: shared geometries, static palettes
   var W_PAL = null, PH_PAL = null, WGEO = [], PHONE_GEO = null;
+  var receiverZ = [0,.041,.061,.065];
   function buildWeaponGeos() {
     W_PAL = palFromHex([0x1c1c1f, 0x3a2a20, 0x7a4b25, 0x4a4d52]);
     var M = 0, Gr = 1, Wd = 2, St = 3, b;
     WGEO[0] = null;
     b = new Builder();
     b.box(M, 0.045, 0.2, 0.05, 0, -0.1, 0.005); b.box(St, 0.02, 0.02, 0.02, 0, -0.205, 0.005);
-    b.box(Gr, 0.04, 0.1, 0.05, 0, -0.03, -0.06, 0.25, 0, 0); b.box(M, 0.01, 0.04, 0.03, 0, -0.07, -0.035);
+    b.box(Gr, .018, .022, .044, 0, -.03, -receiverZ[1]); b.box(M, 0.01, 0.04, 0.03, 0, -0.07, -0.035);
     b.box(M, 0.01, 0.015, 0.012, 0, -0.18, 0.035);
     WGEO[1] = b.build(); paint(WGEO[1], W_PAL);
     b = new Builder();
-    b.box(M, 0.06, 0.34, 0.08, 0, -0.17, 0); b.box(M, 0.04, 0.14, 0.05, 0, -0.12, -0.1);
-    b.box(St, 0.03, 0.12, 0.03, 0, -0.4, 0.01); b.box(Gr, 0.04, 0.1, 0.05, 0, -0.03, -0.06);
+    b.box(M, 0.06, 0.34, 0.08, 0, -0.17, 0); b.box(M, 0.04, 0.055, 0.125, 0, -0.14, -0.1);
+    b.box(St, 0.03, 0.12, 0.03, 0, -0.4, 0.01); b.box(Gr, .018, .022, .044, 0, -.03, -receiverZ[2]);
     b.box(M, 0.03, 0.16, 0.04, 0, 0.1, -0.01); b.box(St, 0.02, 0.2, 0.015, 0, -0.18, 0.045);
     WGEO[2] = b.build(); paint(WGEO[2], W_PAL);
     b = new Builder();
     b.cyl(M, 0.022, 0.022, 0.62, 0, -0.36, 0.01, 0, 0, 0, 8); b.cyl(St, 0.016, 0.016, 0.45, 0, -0.3, -0.03, 0, 0, 0, 8);
     b.box(Wd, 0.05, 0.16, 0.06, 0, -0.42, -0.025); b.box(Wd, 0.06, 0.24, 0.07, 0, 0.07, -0.01);
-    b.box(Wd, 0.065, 0.05, 0.1, 0, 0.19, -0.03); b.box(Gr, 0.04, 0.08, 0.05, 0, -0.03, -0.05);
+    b.box(Wd, 0.065, 0.05, 0.1, 0, 0.19, -0.03); b.box(Gr, .018, .022, .044, 0, -.03, -receiverZ[3]);
     b.box(M, 0.05, 0.14, 0.06, 0, -0.09, 0);
     WGEO[3] = b.build(); paint(WGEO[3], W_PAL);
     PH_PAL = palFromHex([0x15171c, 0x7cc4ff]);
@@ -508,7 +534,7 @@
     // Local -Y follows the forearm and becomes +Z when raised to aim.
     for (var i = 0; i < WDEFS.length; i++) {
       var wm = WGEO[i] ? new THREE.Mesh(WGEO[i], propMaterials) : new THREE.Group();
-      wm.position.set(.024,-.042,.06);
+      wm.position.set(.024,-.042,receiverZ[i]);
       wm.visible = false; pr.handR.add(wm); ch.weapons.push(wm);
     }
     ch.phone = new THREE.Mesh(PHONE_GEO, propMaterials);
@@ -1361,7 +1387,8 @@
   function placeRoot(ch, x, y, z, yaw) {
     var lift = ch.rag ? 0.12 * (ch.rag.ang / (PI / 2)) : 0;
     var ground = groundAt(x, z);
-    lift += Math.max(0, surfaceAt(x, z) - ground) * clamp(1 - Math.max(0, y - ground) / .25, 0, 1);
+    var surface = G.world && G.world.visualSurfaceHeight ? G.world.visualSurfaceHeight(x, z) : surfaceAt(x, z);
+    lift += Math.max(0, surface - ground) * clamp(1 - Math.max(0, y - ground) / .25, 0, 1);
     ch.root.position.set(x, y + lift, z); ch.root.rotation.y = yaw;
   }
   function updateBlob(ch, x, y, z, gy, visible) {
