@@ -1080,13 +1080,18 @@
       var darkP = drnd() < 0.45;
       g.fillStyle = darkP ? 'rgba(12,14,18,0.12)' : 'rgba(255,255,255,0.06)';
       g.strokeStyle = 'rgba(0,0,0,0.18)'; g.lineWidth = 1.5;
-      var patchOys = [0];
-      if (py + ph > H) patchOys.push(-H);
-      if (py < 0) patchOys.push(H);
+      var pad = 2;
+      var patchOys = [0], patchOxs = [0];
+      if (py + ph + pad > H) patchOys.push(-H);
+      if (py - pad < 0) patchOys.push(H);
+      if (px + pw + pad > W) patchOxs.push(-W);
+      if (px - pad < 0) patchOxs.push(W);
       for (var po = 0; po < patchOys.length; po++) {
-        var poy = py + patchOys[po];
-        g.fillRect(px, poy, pw, ph);
-        g.strokeRect(px, poy, pw, ph);
+        for (var pq = 0; pq < patchOxs.length; pq++) {
+          var pox = px + patchOxs[pq], poy = py + patchOys[po];
+          g.fillRect(pox, poy, pw, ph);
+          g.strokeRect(pox, poy, pw, ph);
+        }
       }
     }
     // oil stains
@@ -1112,14 +1117,16 @@
       var pts = [[x, y]];
       for (s = 0; s < 8; s++) { x += (drnd() - 0.5) * 32; y += 10 + drnd() * 26; pts.push([x, y]); }
       for (var oy = -H; oy <= H; oy += H) {
-        g.strokeStyle = 'rgba(255,255,255,0.05)'; g.lineWidth = 4.2; g.beginPath();
-        g.moveTo(pts[0][0], pts[0][1] + oy);
-        for (s = 1; s < pts.length; s++) g.lineTo(pts[s][0], pts[s][1] + oy);
-        g.stroke();
-        g.strokeStyle = 'rgba(8,8,10,0.48)'; g.lineWidth = 2.0; g.beginPath();
-        g.moveTo(pts[0][0], pts[0][1] + oy);
-        for (s = 1; s < pts.length; s++) g.lineTo(pts[s][0], pts[s][1] + oy);
-        g.stroke();
+        for (var ox = -W; ox <= W; ox += W) {
+          g.strokeStyle = 'rgba(255,255,255,0.05)'; g.lineWidth = 4.2; g.beginPath();
+          g.moveTo(pts[0][0] + ox, pts[0][1] + oy);
+          for (s = 1; s < pts.length; s++) g.lineTo(pts[s][0] + ox, pts[s][1] + oy);
+          g.stroke();
+          g.strokeStyle = 'rgba(8,8,10,0.48)'; g.lineWidth = 2.0; g.beginPath();
+          g.moveTo(pts[0][0] + ox, pts[0][1] + oy);
+          for (s = 1; s < pts.length; s++) g.lineTo(pts[s][0] + ox, pts[s][1] + oy);
+          g.stroke();
+        }
       }
     }
     return mkTex(c, true);
