@@ -1,12 +1,27 @@
 #!/usr/bin/env python3
-"""Bundle index.html, css/style.css and all local <script src> files into dist/GTA-SWARM-v7.html."""
+"""Bundle index.html, css/style.css, local <script src> files, and compact PBR assets into dist/GTA-SWARM-v7.html."""
+import base64
+import io
+import json
 import re
 import sys
 from pathlib import Path
 
+from PIL import Image
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "index.html"
 OUT = ROOT / "dist" / "GTA-SWARM-v7.html"
+
+HDRI_REL = "assets/hdri/urban_street_01_1k.hdr"
+TEXTURE_SETS = ("asphalt", "sidewalk", "bricks", "sand", "grass", "wood", "bark")
+TEXTURE_MAPS = {
+    "diff.jpg": (512, {"quality": 84, "optimize": True}),
+    # 4:4:4 chroma subsampling prevents RG normal channel distortion.
+    "nor_gl.jpg": (512, {"quality": 86, "subsampling": 0, "optimize": True}),
+    "rough.jpg": (256, {"quality": 78, "optimize": True}),
+    "ao.jpg": (256, {"quality": 78, "optimize": True}),
+}
 
 FORBIDDEN_RE = re.compile(
     r"#ui-root\s*\*\s*\{[^{}]*pointer-events\s*:\s*auto", re.IGNORECASE
@@ -36,6 +51,32 @@ def safe_js(code: str, name: str) -> str:
     return code
 
 
+def build_embedded_assets() -> dict[str, str]:
+    embedded: dict[str, str] = {}
+
+    hdri_path = ROOT / HDRI_REL
+    if not hdri_path.is_file():
+        raise FileNotFoundError(f"HDRI asset not found: {HDRI_REL}")
+    hdri_b64 = base64.b64encode(hdri_path.read_bytes()).decode("ascii")
+    embedded[HDRI_REL] = f"data:application/octet-stream;base64,{hdri_b64}"
+
+    for tex_set in TEXTURE_SETS:
+        for map_name, (max_dim, save_opts) in TEXTURE_MAPS.items():
+            rel = f"assets/textures/{tex_set}/{map_name}"
+            path = ROOT / rel
+            if not path.is_file():
+                raise FileNotFoundError(f"Texture asset not found: {rel}")
+            with Image.open(path) as img:
+                rgb = img.convert("RGB")
+                rgb.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                rgb.save(buf, format="JPEG", **save_opts)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            embedded[rel] = f"data:image/jpeg;base64,{b64}"
+
+    return embedded
+
+
 def main() -> int:
     html = read_text(SRC)
     assets = 0
@@ -55,8 +96,13 @@ def main() -> int:
 
     html = LINK_CSS_RE.sub(inline_css, html)
 
+    embedded = build_embedded_assets()
+    embedded_json = json.dumps(embedded, sort_keys=True, separators=(",", ":"))
+    embedded_js = safe_js(f"window.__GTA_EMBEDDED_ASSETS__ = {embedded_json};", "__GTA_EMBEDDED_ASSETS__")
+    embedded_injected = False
+
     def inline_js(match: re.Match) -> str:
-        nonlocal assets
+        nonlocal assets, embedded_injected
         src = match.group(2)
         if not is_local(src):
             return match.group(0)
@@ -66,9 +112,16 @@ def main() -> int:
         js = safe_js(read_text(path), src)
         assets += 1
         print(f"  inlined JS: {src}")
-        return f"<script>\n{js}\n</script>"
+        tag = f"<script>\n{js}\n</script>"
+        if src == "js/core.js" and not embedded_injected:
+            embedded_injected = True
+            return f"<script>\n{embedded_js}\n</script>\n{tag}"
+        return tag
 
     html = SCRIPT_SRC_RE.sub(inline_js, html)
+
+    if not embedded_injected:
+        raise RuntimeError("Could not inject window.__GTA_EMBEDDED_ASSETS__: js/core.js script tag not found")
 
     for marker in ('id="game-canvas"', 'id="ui-root"', 'id="file-proto-warn"'):
         if marker not in html:
@@ -79,7 +132,10 @@ def main() -> int:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(html, encoding="utf-8", newline="\n")
     size = OUT.stat().st_size
-    print(f"Wrote {OUT.relative_to(ROOT)} ({size:,} bytes) with {assets} inlined assets.")
+    print(
+        f"Wrote {OUT.relative_to(ROOT)} ({size:,} bytes) with {assets} inlined scripts/styles "
+        f"and {len(embedded)} embedded assets."
+    )
     return 0
 
 

@@ -11,7 +11,19 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+HDRI_REL = "assets/hdri/urban_street_01_1k.hdr"
+TEXTURE_SETS = ("asphalt", "sidewalk", "bricks", "sand", "grass", "wood", "bark")
+TEXTURE_MAPS = ("diff.jpg", "nor_gl.jpg", "rough.jpg", "ao.jpg")
+UNIT_TESTS = (
+    "core-bus.test.js",
+    "wanted-decay.test.js",
+    "vehicle-durability.test.js",
+)
 failures: list[str] = []
+
+
+def texture_rel_paths() -> list[str]:
+    return [f"assets/textures/{tex_set}/{map_name}" for tex_set in TEXTURE_SETS for map_name in TEXTURE_MAPS]
 
 
 def fail(msg: str) -> None:
@@ -31,9 +43,7 @@ def strip_css_noise(css: str) -> str:
 
 
 def check_js_syntax() -> None:
-    targets = [ROOT / "lib" / "three.min.js"] + sorted((ROOT / "js").glob("*.js"))
-    if not targets[0].is_file():
-        fail("lib/three.min.js missing")
+    targets = [ROOT / "lib" / "three.min.js", ROOT / "lib" / "RGBELoader.js"] + sorted((ROOT / "js").glob("*.js"))
     for path in targets:
         if not path.is_file():
             fail(f"missing JS file: {path.relative_to(ROOT)}")
@@ -44,24 +54,46 @@ def check_js_syntax() -> None:
 
 
 def check_core_test() -> None:
-    test = ROOT / "tests" / "core-bus.test.js"
-    if not test.is_file():
-        fail("tests/core-bus.test.js missing")
-        return
-    proc = run(["node", str(test)])
-    if proc.returncode != 0:
-        fail(f"tests/core-bus.test.js failed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()}")
+    for name in UNIT_TESTS:
+        test = ROOT / "tests" / name
+        if not test.is_file():
+            fail(f"tests/{name} missing")
+            continue
+        proc = run(["node", str(test)])
+        if proc.returncode != 0:
+            fail(f"tests/{name} failed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()}")
+        else:
+            print(f"PASS: node tests/{name}")
+
+
+def check_assets() -> None:
+    before = len(failures)
+    attrib = ROOT / "assets" / "ATTRIBUTION.md"
+    if not attrib.is_file() or attrib.stat().st_size == 0:
+        fail("assets/ATTRIBUTION.md missing or empty")
+
+    hdri = ROOT / HDRI_REL
+    if not hdri.is_file() or hdri.stat().st_size == 0:
+        fail(f"{HDRI_REL} missing or empty")
     else:
-        print("PASS: node tests/core-bus.test.js")
-    wanted = ROOT / "tests" / "wanted-decay.test.js"
-    if not wanted.is_file():
-        fail("tests/wanted-decay.test.js missing")
-        return
-    proc = run(["node", str(wanted)])
-    if proc.returncode != 0:
-        fail(f"tests/wanted-decay.test.js failed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()}")
-    else:
-        print("PASS: node tests/wanted-decay.test.js")
+        with hdri.open("rb") as f:
+            head = f.read(64)
+        if b"#?RADIANCE" not in head:
+            fail(f"{HDRI_REL} missing #?RADIANCE header in first 64 bytes")
+
+    tex_rels = texture_rel_paths()
+    for rel in tex_rels:
+        path = ROOT / rel
+        if not path.is_file() or path.stat().st_size == 0:
+            fail(f"{rel} missing or empty")
+            continue
+        with path.open("rb") as f:
+            soi = f.read(2)
+        if soi != b"\xff\xd8":
+            fail(f"{rel} does not start with JPEG SOI bytes (0xFFD8)")
+
+    if len(failures) == before:
+        print(f"PASS: assets (ATTRIBUTION.md, 1 HDRI, {len(tex_rels)} PBR JPGs)")
 
 
 def check_css() -> None:
@@ -141,9 +173,12 @@ def check_http() -> None:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        paths = ["/index.html", "/css/style.css", "/lib/three.min.js"] + [
-            f"/js/{p.name}" for p in sorted((ROOT / "js").glob("*.js"))
-        ]
+        paths = (
+            ["/index.html", "/css/style.css", "/lib/three.min.js", "/lib/RGBELoader.js"]
+            + [f"/js/{p.name}" for p in sorted((ROOT / "js").glob("*.js"))]
+            + [f"/{HDRI_REL}"]
+            + [f"/{rel}" for rel in texture_rel_paths()]
+        )
         for path in paths:
             url = f"http://127.0.0.1:{port}{path}"
             try:
@@ -169,6 +204,7 @@ def main() -> int:
     check_core_test()
     check_css()
     check_html()
+    check_assets()
     check_http()
     if failures:
         print(f"\nSMOKE CHECK FAILED ({len(failures)} failure(s)):", file=sys.stderr)
