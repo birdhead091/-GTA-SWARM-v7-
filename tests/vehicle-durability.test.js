@@ -201,7 +201,8 @@ function makeWallWorld(wallZ, opts) {
       }
       return null;
     },
-    groundHeight: function () { return 0; },
+    groundHeight: typeof opts.groundHeight === 'function' ? opts.groundHeight : function () { return 0; },
+    surfaceHeight: typeof opts.surfaceHeight === 'function' ? opts.surfaceHeight : undefined,
     isWater: function () { return false; }
   };
 }
@@ -456,6 +457,98 @@ test('vehicle PBR materials, sRGB-to-linear vertex colors, PMREM sync, shadow fa
   assert.strictEqual(spot.decay, 2, 'headlight decay must be 2');
   for (var k = 0; k < 20; k++) G.modules.vehicle.update(0.1, G);
   assert.ok(spot.intensity > 170, 'night headlight intensity approaches 180 (got ' + spot.intensity.toFixed(1) + ')');
+});
+
+// 8. Local vehicle contact shadow pins to visible road surface (0.112 -> 0.127) and stays pinned on jump with faded opacity
+test('local vehicle contact shadow pins above visible road surface and stays pinned during jumps', function () {
+  var world = makeWallWorld(null, {
+    groundHeight: function () { return 0; },
+    surfaceHeight: function () { return 0.112; }
+  });
+  var h = createHarness({ world: world, shadows: true });
+  var G = h.Game;
+
+  var v = G.vehicle.spawn('sedan', 0, 0, 0);
+  assert.strictEqual(v.info.shadow.renderOrder, 3, 'contact shadow renderOrder must be 3');
+  assert.strictEqual(v.info.shadowMat.polygonOffset, true);
+  assert.strictEqual(v.info.shadowMat.polygonOffsetFactor, -4);
+  assert.strictEqual(v.info.shadowMat.polygonOffsetUnits, -4);
+
+  G.modules.vehicle.update(0.016, G);
+  assert.strictEqual(v.info.shadow.visible, true, 'shadow visible on road');
+  assert.ok(Math.abs((v.pos.y + v.info.shadow.position.y) - 0.127) < 1e-6, 'on-road shadow world Y must be 0.127 (got ' + (v.pos.y + v.info.shadow.position.y) + ')');
+  assert.ok(Math.abs(v.info.shadowMat.opacity - 0.24) < 1e-6, 'on-road shadow opacity with shadows ON must be 0.24');
+
+  // Jump to y = 0.6: world Y stays pinned at 0.127 while opacity fades to (1 - 0.6 / 1.2) * 0.24 = 0.12
+  v.pos.y = 0.6;
+  v.vy = 0;
+  G.modules.vehicle.update(0.0001, G);
+  var worldY = v.pos.y + v.info.shadow.position.y;
+  assert.strictEqual(v.info.shadow.visible, true, 'shadow stays visible at y=0.6');
+  assert.ok(Math.abs(worldY - 0.127) < 1e-6, 'airborne shadow world Y must stay pinned at 0.127 (got ' + worldY + ')');
+  assert.ok(Math.abs(v.info.shadowMat.opacity - 0.24 * (1 - 0.6 / 1.2)) < 1e-4, 'airborne shadow opacity must fade to 0.12 (got ' + v.info.shadowMat.opacity + ')');
+
+  // Clean fallback to groundHeight when surfaceHeight is absent
+  delete world.surfaceHeight;
+  v.pos.y = 0;
+  v.vy = 0;
+  G.modules.vehicle.update(0.016, G);
+  assert.ok(Math.abs((v.pos.y + v.info.shadow.position.y) - 0.015) < 1e-6, 'fallback shadow world Y must be groundHeight + 0.015');
+});
+
+// 9. Remote createVisual() syncs PMREM environmentReady, night envMapIntensity, shadow height fade, and cleans up on dispose()
+test('remote createVisual syncs PMREM env, night envMapIntensity, shadow height hiding, and dispose cleanup', function () {
+  var world = makeWallWorld(null, {
+    envIntensity: 0.7,
+    groundHeight: function () { return 0; },
+    surfaceHeight: function () { return 0.112; }
+  });
+  var h = createHarness({ world: world, shadows: true, timeOfDay: 0.5 });
+  var G = h.Game;
+
+  var vis = G.vehicle.createVisual('sedan', 0x336699);
+  assert.strictEqual(vis.info.shadow.visible, true, 'remote shadow visible on init');
+  assert.ok(Math.abs((vis.mesh.position.y + vis.info.shadow.position.y) - 0.127) < 1e-6, 'remote shadow pinned to 0.127 on init');
+
+  // Simulate fallback cubemap set before HDRI PMREM finishes baking
+  var fallbackEnv = { isCubeTexture: true };
+  vis.info.bodyMat.envMap = fallbackEnv;
+  vis.info.bodyMat.needsUpdate = false;
+
+  G.scene.environment = { isTexture: true };
+  G.emit('environmentReady');
+  assert.strictEqual(vis.info.bodyMat.envMap, null, 'remote bodyMat.envMap must clear to null on environmentReady');
+  assert.strictEqual(vis.info.bodyMat.needsUpdate, true, 'remote bodyMat.needsUpdate must be flagged on environmentReady');
+
+  // Night envIntensity sync + shadow hidden at y = 3.0 even if caller only moves vis.mesh.position
+  world.envIntensity = 0.22;
+  G.state.timeOfDay = 0.02;
+  vis.mesh.position.y = 3.0;
+  G.modules.vehicle.update(0.016, G);
+  var expectedNightEnvi = Math.max(0.25, Math.min(1.15, 0.22 * 1.45)) * 1.15;
+  assert.ok(Math.abs(vis.info.bodyMat.envMapIntensity - expectedNightEnvi) < 1e-4, 'remote bodyMat.envMapIntensity must sync to night intensity (got ' + vis.info.bodyMat.envMapIntensity + ', expected ' + expectedNightEnvi + ')');
+  assert.strictEqual(vis.info.shadow.visible, false, 'remote contact shadow must hide at y = 3.0');
+
+  // vis.update() pins shadow and fades opacity at y = 0.6
+  vis.mesh.position.y = 0.6;
+  vis.update(0.016, { speed: 5, steer: 0.2 });
+  assert.strictEqual(vis.info.shadow.visible, true, 'remote shadow visible at y = 0.6');
+  assert.ok(Math.abs((vis.mesh.position.y + vis.info.shadow.position.y) - 0.127) < 1e-6, 'remote shadow world Y stays pinned at 0.127');
+  assert.ok(Math.abs(vis.info.shadowMat.opacity - 0.12) < 1e-4, 'remote shadow opacity fades to 0.12 at y = 0.6');
+
+  // After dispose(), remote visual is no longer referenced by environmentReady or update()
+  vis.dispose();
+  vis.info.bodyMat.envMap = fallbackEnv;
+  vis.info.bodyMat.needsUpdate = false;
+  vis.info.bodyMat.envMapIntensity = 9.9;
+  vis.info.shadow.visible = true;
+  vis.mesh.position.y = 3.0;
+  G.emit('environmentReady');
+  G.modules.vehicle.update(0.016, G);
+  assert.strictEqual(vis.info.bodyMat.envMap, fallbackEnv, 'disposed remote visual must not be touched by environmentReady');
+  assert.strictEqual(vis.info.bodyMat.needsUpdate, false, 'disposed remote visual must not be flagged by environmentReady');
+  assert.strictEqual(vis.info.bodyMat.envMapIntensity, 9.9, 'disposed remote visual must not be updated by vehicle.update()');
+  assert.strictEqual(vis.info.shadow.visible, true, 'disposed remote visual shadow must not be updated after dispose()');
 });
 
 console.log('ALL ' + passed + ' VEHICLE DURABILITY TESTS PASSED');
