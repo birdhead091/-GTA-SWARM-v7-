@@ -292,7 +292,7 @@
     M.glowTex = glowTexture();
     M.cone = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
     M.shadowTex = shadowTexture();
-    M.shadow = new THREE.MeshBasicMaterial({ color: 0x000000, map: M.shadowTex, transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    M.shadow = new THREE.MeshBasicMaterial({ color: 0x000000, map: M.shadowTex, transparent: true, opacity: 0.38, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   }
 
   // ---------- geometry building helpers ----------
@@ -938,7 +938,7 @@
     if (!s.boat) {
       var shMat = M.shadow.clone();
       var sh = new THREE.Mesh(new THREE.PlaneGeometry(s.W * 1.15, s.L * 1.1), shMat);
-      sh.rotation.x = -PI / 2; sh.position.y = 0.03; root.add(sh); info.shadow = sh; info.shadowMat = shMat;
+      sh.rotation.x = -PI / 2; sh.position.y = 0.03; sh.renderOrder = 3; root.add(sh); info.shadow = sh; info.shadowMat = shMat;
     }
     applyShadows(info);
     return info;
@@ -1085,6 +1085,7 @@
   function pedPos(p) { return p.pos || (p.mesh && p.mesh.position) || null; }
   var plateId = 1;
   var WL = -0.3, HAS_WATER = false, ENVI = 1;
+  var remoteVisuals = [];
   function waterAt(x, z) {
     var w = Game.world; if (!w || typeof w.isWater !== 'function') return false;
     try { return !!w.isWater(x, z); } catch (e) { return false; }
@@ -1093,6 +1094,38 @@
   function groundAt(x, z) {
     var w = Game.world; if (!w || typeof w.groundHeight !== 'function') return 0;
     try { var h = +w.groundHeight(x, z); return h === h ? h : 0; } catch (e) { return 0; }
+  }
+  function surfaceAt(x, z) {
+    var w = Game.world;
+    if (w && typeof w.surfaceHeight === 'function') {
+      try { var h = +w.surfaceHeight(x, z); if (h === h) return h; } catch (e) {}
+    }
+    return groundAt(x, z);
+  }
+  function refreshEnvIntensity() {
+    var tod = (Game.state && Game.state.timeOfDay != null) ? Game.state.timeOfDay : 0.5;
+    var day = clamp((0.27 - abs(tod - 0.5)) / 0.05, 0, 1);
+    ENVI = (Game.world && typeof Game.world.envIntensity === 'number') ? clamp(Game.world.envIntensity * 1.45, 0.25, 1.15) : (0.3 + 0.7 * day);
+    return ENVI;
+  }
+  function syncBodyEnv(info) {
+    if (!info || !info.bodyMat) return;
+    if (Game.scene && Game.scene.environment && info.bodyMat.envMap !== null) {
+      info.bodyMat.envMap = null;
+      info.bodyMat.needsUpdate = true;
+    }
+    var envi = ENVI * (info.envBase || 1);
+    if (abs(info.bodyMat.envMapIntensity - envi) > 0.02) info.bodyMat.envMapIntensity = envi;
+  }
+  function updateContactShadow(info, x, y, z, gY, sunk) {
+    if (!info || !info.shadow) return;
+    var baseY = gY || 0;
+    var shH = max(0, y - baseY);
+    if (sunk || shH >= 1.2) { info.shadow.visible = false; return; }
+    var surfY = max(baseY, surfaceAt(x, z));
+    info.shadow.visible = true;
+    info.shadow.position.y = (surfY + 0.015) - y;
+    if (info.shadowMat) info.shadowMat.opacity = (shadowsOn() ? 0.24 : 0.38) * (1 - shH / 1.2);
   }
   function isBoat(type) { return !!(SPECS[type] && SPECS[type].boat); }
   function isBike(type) { return !!(SPECS[type] && SPECS[type].bike); }
@@ -1694,8 +1727,7 @@
     info.nearVis = near && m.visible;
     var lodD = isLow() ? 26 : 48;
     setLod(v, (!v.dead && d2 > lodD * lodD) ? 1 : 0);
-    var envi = ENVI * (info.envBase || 1);
-    if (abs(info.bodyMat.envMapIntensity - envi) > 0.02) info.bodyMat.envMapIntensity = envi;
+    syncBodyEnv(info);
     if (!near) return;
     var sdt = min(dt, 0.033), alive = !v.dead && !(v.sinkT > 0);
     // body dynamics: spring-damper pitch / roll / heave
@@ -1776,12 +1808,7 @@
     updateLamps(v, tod);
     // beam cone for non-player cars at night
     if (info.cone) info.cone.visible = alive && isDark(tod) && info.headState === 2 && v !== _pv && !isLow() && d2 < 70 * 70;
-    if (info.shadow) {
-      var shH = max(0, v.pos.y - (v.gY || 0));
-      var shVis = shH < 1.2 && !(v.sinkT > 0);
-      info.shadow.visible = shVis;
-      if (shVis && info.shadowMat) info.shadowMat.opacity = (shadowsOn() ? 0.24 : 0.38) * (1 - shH / 1.2);
-    }
+    updateContactShadow(info, v.pos.x, v.pos.y, v.pos.z, v.gY, v.sinkT > 0);
   }
 
   // ---------- effects (fire/smoke/skids/wake) ----------
@@ -1879,6 +1906,10 @@
       var bm = l[i].info && l[i].info.bodyMat;
       if (bm) { bm.envMap = null; bm.needsUpdate = true; }
     }
+    for (var j = 0; j < remoteVisuals.length; j++) {
+      var rbm = remoteVisuals[j] && remoteVisuals[j].info && remoteVisuals[j].info.bodyMat;
+      if (rbm) { rbm.envMap = null; rbm.needsUpdate = true; }
+    }
   }
 
   function disposeVehicle(q) {
@@ -1901,8 +1932,7 @@
     RAIN = (st.weather && st.weather.rain) || 0;
     HAS_WATER = !!(Game.world && typeof Game.world.isWater === 'function');
     WL = waterLevel();
-    var day = clamp((0.27 - abs(tod - 0.5)) / 0.05, 0, 1);
-    ENVI = (Game.world && typeof Game.world.envIntensity === 'number') ? clamp(Game.world.envIntensity * 1.45, 0.25, 1.15) : (0.3 + 0.7 * day);
+    refreshEnvIntensity();
     var trimEnvi = ENVI * 1.18;
     if (M.trim && abs(M.trim.envMapIntensity - trimEnvi) > 0.02) M.trim.envMapIntensity = trimEnvi;
     var glassEnvi = ENVI * 1.35;
@@ -1935,6 +1965,13 @@
         disposeVehicle(q);
         list.splice(k, 1);
       }
+    }
+    for (i = 0; i < remoteVisuals.length; i++) {
+      var rv = remoteVisuals[i];
+      if (!rv || !rv.info) continue;
+      syncBodyEnv(rv.info);
+      var rp = rv.mesh.position;
+      updateContactShadow(rv.info, rp.x, rp.y, rp.z, groundAt(rp.x, rp.z), false);
     }
     writeGlows(list);
     // keep player in sync with vehicle
@@ -1997,10 +2034,10 @@
     var info = buildModel(type, colorHex == null ? 0xcc2222 : colorHex);
     var root = info.group, bg = info.bodyG, ph = Math.random() * 6.28, wr = 0, lean = 0, t = 0;
     if (info.rider) info.rider.visible = true;
-    if (info.shadow) {
-      info.shadow.visible = true;
-      if (info.shadowMat) info.shadowMat.opacity = shadowsOn() ? 0.24 : 0.38;
-    }
+    refreshEnvIntensity();
+    if (Game.scene && Game.scene.environment) { info.bodyMat.envMap = null; info.bodyMat.needsUpdate = true; }
+    syncBodyEnv(info);
+    updateContactShadow(info, root.position.x, root.position.y, root.position.z, groundAt(root.position.x, root.position.z), false);
     var vis = {
       mesh: root, type: type, info: info,
       update: function (dt, pose) {
@@ -2020,9 +2057,14 @@
         if (s.bike) { lean += (ln - lean) * min(1, dt * 8); bg.rotation.z = lean; }
         else if (s.boat) { bg.position.y = sin(t * 2 + ph) * 0.06 * (0.3 + min(1, abs(sp) / 15)); bg.rotation.x = sin(t * 1.6 + ph) * 0.02 - min(0.08, abs(sp) * 0.003); bg.rotation.z = sin(t * 1.3 + ph * 2) * 0.03; }
         else { bg.rotation.z = clamp(-st * sp * 0.0025, -0.06, 0.06); }
+        refreshEnvIntensity();
+        syncBodyEnv(info);
+        updateContactShadow(info, root.position.x, root.position.y, root.position.z, groundAt(root.position.x, root.position.z), false);
       },
       setShadows: function (on) { for (var i = 0; i < info.casters.length; i++) info.casters[i].castShadow = !!on; },
       dispose: function () {
+        var idx = remoteVisuals.indexOf(vis);
+        if (idx >= 0) remoteVisuals.splice(idx, 1);
         if (root.parent) root.parent.remove(root);
         var g = [info.bodyGeo, info.hoodGeo, info.trimGeo, info.lampGeo];
         for (var i = 0; i < g.length; i++) if (g[i] && g[i].dispose) g[i].dispose();
@@ -2032,6 +2074,7 @@
       }
     };
     vis.setShadows(false);
+    remoteVisuals.push(vis);
     return vis;
   }
 
