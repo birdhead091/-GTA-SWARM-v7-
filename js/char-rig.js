@@ -324,16 +324,24 @@
     var origin=o.p || o.origin || [0,0,0];
     var size=style==='afro'?1.35:style==='curly'?1.12:1, shell=[];
     // Horizontal sections follow the skull with clearance for the reduced mesh.
-    var profile=[[98,90,105],[130,89,105],[150,92,110],[164,93,109],[184,91,103],
+    var short=style==='short';
+    var profile=short ? [[96,88,99,0],[119,87,99,-2],[130,86,100,-3],[150,89,107,-5],
+      [164,90,106,-6],[184,89,101,-7],[204,84,95,-7],[222,70,81,-6],
+      [233,54,64,-4],[245,32,39,0],[251,5,7,3]] : [[98,90,105],[130,89,105],[150,92,110],[164,93,109],[184,91,103],
       [204,82,92],[222,63,72],[233,40,49],[237,30,36],[242,5,7]];
     function scalp(a,i,lift) {
       var c=cos(a), edge=132+34*c+10*Math.pow(Math.max(0,c),2);
-      var y=i<4?edge+(184-edge)*i/4:profile[i][0];
+      if (short) {
+        // Clear the ear, dipping into a short sideburn just in front of it.
+        edge+=11*Math.exp(-55*c*c)-9*Math.exp(-110*(c-.25)*(c-.25))+2*sin(5*a)*Math.max(0,c);
+      }
+      var fade=short?5:4, y=i<fade?edge+(184-edge)*i/fade:profile[i][0];
       var k=1;
       while (profile[k][0]<y) k++;
       var lo=profile[k-1], hi=profile[k], f=(y-lo[0])/(hi[0]-lo[0]);
       var w=lo[1]+f*(hi[1]-lo[1]), d=lo[2]+f*(hi[2]-lo[2]);
-      return [(size*w+lift)*sin(a),150+(y-150)*size+lift*i/9,-7+(size*d+lift)*c];
+      var z=short?lo[3]+f*(hi[3]-lo[3]):-7;
+      return [(size*w+lift)*sin(a),150+(y-150)*size+lift*i/9,z+(size*d+lift)*c];
     }
     for (var i=0;i<profile.length;i++) shell.push([0,150+(profile[i][0]-150)*size,-7,profile[i][1],profile[i][2]]);
     tube(2,col,shell,48,0,{shape:function (p,a,i) {
@@ -346,13 +354,17 @@
         var f=j/10, a=angle+.24*(1-f), crown=1-f*f;
         var lift=style==='buzz'?1:5+3*sin(i*7)+(size>1?7*sin(i+f*18):0);
         var width=style==='buzz'?5:15;
-        if (style==='short') {
+        if (short) {
           var front=Math.max(0,cos(angle)), wave=sin(i*7);
-          lift=2+.6*wave+(5+wave)*Math.max(crown,front*f*.8);
+          lift=(6+wave+4*front)*crown;
           a+=.32*crown+.08*front*sin(angle+.5);
-          width=5+7*crown;
+          width=3+10*crown;
         }
-        var v=scalp(a,Math.min(9,10-j),lift);
+        if (style==='pony' && !back) {
+          a+=.13*sin(2*angle)*(1-f);
+          lift*=1-f*f*f;
+        }
+        var v=scalp(a,short?10-j:Math.min(9,10-j),lift);
         if (!j) { v[0]*=.25; v[2]=-7; v[1]+=2; }
         if (style==='long' && back && j>7) v[1]-=(j-7)*(65+7*sin(i));
         if ((style==='pony' || style==='bun') && cos(angle)<.25 && j>7) {
@@ -362,11 +374,7 @@
           v[1]+=(180-v[1])*pull;
           v[2]+=(-118-v[2])*pull;
         }
-        if (style==='pony' && !back && j>7) {
-          v[1]-=(j-7)*(2+5*Math.abs(sin(angle))+sin(i*7));
-          v[2]+=j-7;
-        }
-        if (style==='short' && j===10) v[1]-=3+3*sin(i*5);
+        if (short) v[1]+=front*crown*6;
         path.push([v[0],v[1],v[2],width*(1-.94*Math.pow(f,5)),style==='buzz'?1:2.8-2*f]);
       }
       tube(2,col,path,6);
@@ -384,14 +392,20 @@
     var tube=part(b,o), s=o.side===-1?-1:1, skin=o.skin==null?0xc38a68:o.skin, grip=o.pose==='grip';
     tube(0,skin,[[0,0,0,18,26],[0,-22,2,17,35],[0,-54,1,15,39],[0,-79,0,12,36]],16,0,
       {shape:function (p,t) { p.x+=s*tube.unit*5*sin(t)*sin(t); }});
-    tube.oval(0,skin,-s*10,-41,19,14,30,18);
+    tube.oval(0,skin,-s*10,grip?-36:-41,19,14,grip?24:30,18);
     tube(0,skin,[[-s*8,-26,23,13],[-s*19,-44,37,12],[-s*29,-58,43,10],
-      [-s*35,-70,grip?28:47,9],[-s*36,-79,grip?12:46,5]]);
+      [-s*35,grip?-52:-70,grip?28:47,9],[-s*36,grip?-53:-79,grip?12:46,5]]);
     [69,77,71,56].forEach(function (length,i) {
       var path=[], x=0,y=-71+(i===3?6:0), z=27-18*i;
+      // Leave the handle between the palm and the returning fingertips.
+      var curl=grip && [[0,y],[6,-86],[16,-94],[29,-95],[40,-90],[44,-78],[41,-65+2*i]];
       for (var j=0;j<=6;j++) {
-        var angle=(grip?3.45:.65+i*.09)*j/6;
-        if (j) { x-=s*sin(angle)*length/6; y-=cos(angle)*length/6; }
+        if (grip) {
+          x=-s*curl[j][0]; y=curl[j][1];
+        } else if (j) {
+          var angle=(.65+i*.09)*j/6;
+          x-=s*sin(angle)*length/6; y-=cos(angle)*length/6;
+        }
         path.push([x,y,z+(1.5-i)*j*.45,(8.6-i*.45)*(j===6?.54:1-j*.035)]);
       }
       tube(0,skin,path);
@@ -496,7 +510,7 @@
     var vein=Math.pow(Math.abs(sin(a*21+sin(r*.2))),18)*clamp((r-60)/55,0,1);
     return [204,195-13*vein,184-9*vein];
   }
-  function neutral(img) {
+  function neutral(img,contrast) {
     var w=img.width,h=img.height,ctx=canvas2d(w,h);
     ctx.drawImage(img,0,0);
     var pixels=ctx.getImageData(0,0,w,h), d=pixels.data, sum=0,i;
@@ -505,7 +519,7 @@
       sum+=d[i];
     }
     var mean=sum/(w*h);
-    for (i=0;i<d.length;i+=4) d[i]=d[i+1]=d[i+2]=235+.55*(d[i]-mean);
+    for (i=0;i<d.length;i+=4) d[i]=d[i+1]=d[i+2]=235+contrast*(d[i]-mean);
     ctx.putImageData(pixels,0,0);
     return ctx.canvas;
   }
@@ -541,14 +555,14 @@
         var url=assetUrl('assets/textures/'+name+'/'+file+'.jpg');
         loader.load(url,function (img) {
           try {
-            tex.image=file==='diff'?neutral(img):img;
+            tex.image=file==='diff'?neutral(img,name==='fabric' ? .22 : .55):img;
             tex.needsUpdate=true;
           } catch (e) { /* Cross-origin canvas reads can fail on file://. Keep weave. */ }
         },undefined,function () { /* Offline: keep the procedural maps. */ });
       });
     });
   }
-  var scales=[.08,1,.18,.16,.22,.18,.18,.08], intensities=[.36,.9,.45,1,1,1,1,1];
+  var scales=[.08,1,.18,.16,.22,.18,.07,.08], intensities=[.36,.9,.45,1,1,1,1,1];
   function tune(set) {
     set.forEach(function (m,i) {
       m.normalScale.setScalar(low?0:scales[i]);

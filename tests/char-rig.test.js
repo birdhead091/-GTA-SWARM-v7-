@@ -81,6 +81,8 @@ function part(name, opts) {
   R[name](b, Object.assign({bone:2},opts));
   return validate(b.build());
 }
+const playerSource = fs.readFileSync(require.resolve('../js/player.js'),'utf8');
+const reduceDetail = vm.runInNewContext('('+playerSource.match(/function reduceDetail\(b\) \{[\s\S]*?\n  \}/)[0]+')');
 const head = part('addSculptedHead',{female:true});
 const thin = head.attributes.skinThin.array;
 for (const value of [0,.15,.30,.85]) assert(thin.some(t => Math.abs(t-value)<1e-5));
@@ -107,26 +109,51 @@ for (const y of [.078,.082,.086,.091,.097,.11,.13]) {
   assert(skin && nose.length>=2 && nose[0].distance<skin.distance-.01,'nose root at '+y);
   assert(nose[nose.length-1].distance>skin.distance,'nose tip at '+y);
 }
+const skullBuilder = R.createBuilder(7);
+R.addSculptedHead(skullBuilder,{bone:2});
+reduceDetail(skullBuilder);
+const scalp = new T.Mesh(skullBuilder.build(),doubleSide);
+const shells = {};
 for (const style of ['long','pony','bun','short','buzz','curly','afro']) {
   const b = R.createBuilder(7);
   R.addLayeredHair(b,{bone:2,style,bones:[3,4,5,6]});
+  reduceDetail(b);
   const hair = new T.Mesh(validate(b.build()),doubleSide);
   if (style!=='pony' && style!=='short') continue;
   // Test the continuous shell alone, excluding the end caps and individual locks.
   const rows = b.seams.findIndex(([start],i)=>i && start!==b.seams[i-1][1]+1);
-  hair.geometry.setDrawRange(0,(rows-1)*b.seams[0][1]*6);
-  for (const y of [.112,.139,.158,.181,.202,.22,.231,.236]) {
-    for (let i=0;i<48;i++) {
-      const angle = (i+.3)*Math.PI/24, c = Math.cos(angle);
-      if (y<.138+.034*c+.010*Math.max(0,c)**2) continue;
-      const skull = crossSection(face,y,angle,0,-.007).find(h=>thin[h.face.a]===0);
+  const segments = b.seams[0][1];
+  hair.geometry.setDrawRange(0,(rows-1)*segments*3);
+  shells[style] = hair.geometry.attributes.position.array.slice(0,rows*(segments+1)*3);
+  let min=Infinity, count=0;
+  for (let i=0;i<96;i++) {
+    const angle = (i+.3)*Math.PI/48, c = Math.cos(angle);
+    const edge = .132+.034*c+.010*Math.max(0,c)**2;
+    for (let y=.100;y<.237;y+=.002) {
       const shell = crossSection(hair,y,angle,0,-.007)[0];
-      assert(skull && shell && shell.distance>skull.distance,style+' scalp at '+y+', '+i);
+      if (!shell && y<edge+(style==='short' ? .012 : .003)) continue;
+      const skull = crossSection(scalp,y,angle,0,-.007).find(h=>scalp.geometry.attributes.skinThin.getX(h.face.a)===0);
+      assert(skull && shell,style+' scalp at '+y+', '+i);
+      min=Math.min(min,shell.distance-skull.distance);
+      count++;
     }
   }
+  assert(count>=4606 && min>=(style==='pony' ? .004 : 0),style+' clearance '+min);
+  console.log('PASS: '+style+' minimum clearance '+(min*1000).toFixed(2)+' mm over '+count+' rays');
 }
+assert(shells.pony.some((v,i)=>Math.abs(v-shells.short[i])>.005));
 assert(part('addPonytail',{bones:[3,4,5,6]}).attributes.skinWeight.array.some(w => w>0 && w<1));
 for (const pose of ['relaxed','grip']) part('addArticulatedHand',{pose});
+for (const side of [-1,1]) {
+  const hand = part('addArticulatedHand',{side,pose:'grip'}).attributes.position;
+  let maxX = 0;
+  for (let i=0;i<hand.count;i++) {
+    const x = -side*hand.getX(i), y = hand.getY(i), z = hand.getZ(i);
+    assert(x<.015 || x>.033 || y<-.083 || y>-.061 || Math.abs(z)>.022,'grip core '+[x,y,z]);
+    if (Math.abs(z)<=.022 && y>=-.083 && y<=-.061) maxX = Math.max(maxX,x);
+  }
+  assert(maxX>.035);
+}
 for (const style of ['sneaker','boot','loafer','barefoot']) part('addSculptedFoot',{style});
 
 const original = T.ShaderChunk.lights_physical_pars_fragment;
@@ -151,6 +178,7 @@ for (const skinned of [true,false]) {
   assert.strictEqual(set[1].map.encoding,T.sRGBEncoding);
   assert.strictEqual(set[3].normalMap.encoding,T.LinearEncoding);
   assert(set[0].envMapIntensity<=.40 && set[0].normalScale.x<=.10);
+  assert(set[6].normalScale.x<=.10);
   const {width,data} = set[0].roughnessMap.image;
   assert.strictEqual(width,256);
   let sum = 0;
@@ -185,7 +213,7 @@ Game.scene = new T.Scene();
 Game.state = {player:{pos:new T.Vector3(),hp:100,yaw:0}};
 Game.world = {envIntensity:.7};
 Game.on = () => () => {};
-vm.runInNewContext(fs.readFileSync(require.resolve('../js/player.js'),'utf8'),context);
+vm.runInNewContext(playerSource,context);
 Game.modules.player.init(Game);
 const player = Game.player;
 Game.camera = new T.PerspectiveCamera();
