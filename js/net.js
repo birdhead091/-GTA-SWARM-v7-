@@ -158,8 +158,21 @@
     }
     if (!av) {
       var g = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color: linCol(p.color), roughness: 0.70, metalness: 0.06, envMapIntensity: 0.55 });
-      var body = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 1.35, 8), mat); body.position.y = 0.68; g.add(body);
-      var head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), new THREE.MeshStandardMaterial({ color: linCol(0xe0ac80), roughness: 0.70, metalness: 0.06, envMapIntensity: 0.55 })); head.position.y = 1.55; g.add(head);
+      var skin = new THREE.MeshStandardMaterial({ color: linCol(0xe0ac80), roughness: 0.70, metalness: 0.06, envMapIntensity: 0.55 });
+      function rounded(x, y, w, h, d, material) {
+        var part = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), material);
+        part.scale.set(w, h, d);
+        part.position.set(x, y, 0);
+        g.add(part);
+      }
+      rounded(0, 1.11, .25, .43, .17, mat);
+      rounded(0, 1.37, .32, .13, .16, mat);
+      rounded(0, 1.49, .09, .14, .09, skin);
+      rounded(0, 1.65, .14, .17, .15, skin);
+      for (var side = -1; side <= 1; side += 2) {
+        rounded(side * .115, .46, .105, .46, .12, mat);
+        rounded(side * .27, 1.13, .075, .33, .085, mat);
+      }
       av = { mesh: g, rig: null, look: null, ph: 0, state: 'walk', mode: 0, alive: true, isCop: false, fallback: true };
     }
     av.mesh.frustumCulled = false;
@@ -170,7 +183,8 @@
     if (!o) return;
     if (o.parent) o.parent.remove(o);
     if (o.geometry && o.geometry.dispose) { try { o.geometry.dispose(); } catch (e) {} }
-    if (o.children) for (var i = 0; i < o.children.length; i++) disposeObj(o.children[i]);
+    // Children detach themselves. Character materials and texture maps belong to charRig.
+    if (o.children) for (var i = o.children.length - 1; i >= 0; i--) disposeObj(o.children[i]);
   }
   function removeVisuals(p) {
     if (p._av) { disposeObj(p._av.mesh); p._av = null; }
