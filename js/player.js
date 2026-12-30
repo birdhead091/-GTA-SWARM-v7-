@@ -187,10 +187,10 @@
       D: { hipY: 0.96, hipX: 0.1, thigh: 0.45, shin: 0.422, foot: 0.088, spineY: 0.08, shX: 0.215, shY: 0.46, neckY: 0.53, upArm: 0.29, foreArm: 0.26 },
       base: { skin: 0xd6a47c, hair: 0x2e2218, iris: 0x3d5d70, lips: 0xa87363 },
       outfits: [
-        { name: '島嶼印花襯衫配橄欖工作褲', en: 'Island print shirt & olive cargos', top: 0x2a7c88, pattern: 0xe8d9a0, bottom: 0x5f6044, shoe: 0x5a3a22, sole: 0x2a2a2a, belt: 0x2a1d14 },
+        { name: '島嶼印花襯衫配橄欖工作褲', en: 'Island print shirt & olive cargos', top: 0x2a7c88, bottom: 0x5f6044, shoe: 0x5a3a22, sole: 0x2a2a2a, belt: 0x2a1d14 },
         { name: '灰襯衫配深色工作褲', en: 'Grey shirt & dark cargos', top: 0x7a7e84, bottom: 0x3b4536, shoe: 0x2b2b2b, sole: 0x1e1e1e, belt: 0x1a1a1a },
         { name: '黑襯衫配卡其工作褲', en: 'Black shirt & khaki cargos', top: 0x1f2024, bottom: 0x8a7b58, shoe: 0x6b4a2a, sole: 0x2a2a2a, belt: 0x3a2a1a },
-        { name: '紅格紋襯衫配灰工作褲', en: 'Red flannel & grey cargos', top: 0x8c2626, pattern: 0x2a1414, bottom: 0x55585a, shoe: 0x3a2a1e, sole: 0x1a1a1a, belt: 0x222222 },
+        { name: '紅格紋襯衫配灰工作褲', en: 'Red flannel & grey cargos', top: 0x8c2626, bottom: 0x55585a, shoe: 0x3a2a1e, sole: 0x1a1a1a, belt: 0x222222 },
         { name: '白亞麻襯衫配駝色工作褲', en: 'White linen & tan cargos', top: 0xe9e4d8, bottom: 0xa08860, shoe: 0x4a3020, sole: 0x2a2a2a, belt: 0x3a2414 }
       ]
     }
@@ -244,7 +244,7 @@
         }
       });
       R.loftTube(b,{matSlot:mat,region:region,bone:bone,rings:rings,segments:segments || 12,
-        tile:mat === 'skin' ? 12 : 4,capStart:!open,capEnd:!open,shape:shape});
+        tile:mat === 'skin' ? 12 : 4.5,capStart:!open,capEnd:!open,shape:shape});
       boundaries.forEach(function (edge) {
         var pair = b.seams[edge.row], src = b.regions[edge.from];
         var strip = src.splice(src.indexOf(pair[0]),pair[1]-pair[0]+1);
@@ -266,7 +266,7 @@
       if (Math.abs(b.color[i*3]-lip.r)<1e-6) { b.regions.lips.push(i); return false; }
       if (Math.abs(b.color[i*3]-skinRed)>=1e-6) return false;
       var y = b.position[3*i+1]-Y, z = b.position[3*i+2];
-      if (!F && y<.055 && z>.015) { b.regions.stubble.push(i); return false; }
+      if (!F && y<.068 && z>.015) { b.regions.stubble.push(i); return false; }
       return true;
     });
     [1,-1].forEach(function (s) {
@@ -292,18 +292,19 @@
       ring(0,H+.216,0,width*.92,depth,blend(8,9,.28)),
       ring(0,S-.15,0,width,depth,blend(8,9,.7),[bump(.53,F ? .29:.12,.053,.38),bump(-.53,F ? .29:.12,.053,.38)]),
       ring(0,S-.095,0,width,depth,blend(8,9,.94)),
-      ring(0,S-.055,0,width+.005,depth*.9,blend(8,9,1)),
-      ring(0,S,0,D.shX+.012,.081,blend(9,10,.05)),
-      ring(0,S+.032,0,.128,.067,blend(9,10,.19)),
-      ring(0,S+.048,0,.069,.059,blend(9,10,.42)),
-      ring(0,Y+.009,0,.054,.052,[{b:9,w:J.neck[0]},{b:10,w:J.neck[1]},{b:11,w:J.neck[2]}]),
-      ring(0,Y+.056,0,.055,.053,blend(10,11,.96))
+      ring(0,S-.055,0,D.shX,depth*.91,blend(8,9,1)),
+      ring(0,S,0,D.shX+.003,depth*.76,blend(9,10,.05)),
+      ring(0,S+.032,0,F ? .124 : .15,depth*.6,blend(9,10,.19)),
+      ring(0,S+.048,0,F ? .068 : .079,F ? .057 : .064,blend(9,10,.42)),
+      ring(0,Y+.009,-.004,F ? .05 : .058,F ? .048 : .054,[{b:9,w:J.neck[0]},{b:10,w:J.neck[1]},{b:11,w:J.neck[2]}]),
+      ring(0,Y+.056,-.006,F ? .053 : .061,F ? .05 : .057,blend(10,11,.96))
     ];
     torso.slice(4,9).forEach(function (r) { r.matSlot='cotton'; r.region='top'; });
     torso.slice(9,12).forEach(function (r) { r.matSlot=F?'skin':'cotton'; r.region=F?'skin':'top'; });
     torso.slice(12).forEach(function (r) { r.matSlot='skin'; r.region='skin'; });
     tube(pants,'bottom',1,torso,24,function (p,t,i) {
       var front = Math.max(0,Math.cos(t));
+      if (i===11) p.y-=.011*Math.pow(Math.sin(t),4);
       if (F && i===9) p.y-=front*.035;
       if (!F && i>=9 && i<=12) {
         var opening = Math.pow(front,6);
@@ -311,7 +312,8 @@
         p.z+=opening*(i-9)*.015;
       }
     });
-    band('leather','belt',1,0,H+.068,0,waist+.022,.043,.115,20);
+    tube('leather','belt',1,[ring(0,H+.047,0,waist+.029,.116,blend(1,8,.2)),
+      ring(0,H+.089,0,waist+.016,.111,blend(1,8,.56))],24);
     band('metal','buckle',1,0,H+.068,.115,.034,.036,.008,8);
     if (!F) {
       tube('cotton','topAccent',9,[ring(0,S+.03,0,.104,.081),ring(0,S+.064,0,.075,.066)],16,
@@ -322,7 +324,7 @@
         var y=H+.13+j*.09;
         band('metal','buckle',j<2?8:9,0,y,j===0 ? .115:j===1 ? .131:.14,.005,.009,.005,6);
       }
-      band('cotton','pattern',9,.095,S-.17,.121,.044,.087,.015,8);
+      band('cotton','topAccent',9,.095,S-.17,.121,.044,.087,.015,8);
       band('cotton','topAccent',9,.095,S-.13,.123,.047,.014,.017,8);
     } else {
       tube('cotton','topAccent',9,[ring(0,S-.062,0,.174,.102),ring(0,S-.051,0,.174,.101)],24,
@@ -334,29 +336,33 @@
       var x=s*D.hipX, hip=s>0?2:5, knee=hip+1, ankle=hip+2, K=H-D.thigh;
       var start=b.faces[0].length;
       function leg(y,r,d,w,bumps,z) { return ring(x,y,z||0,r,d,w,bumps); }
-      var legs=[
+      var legs=F ? [
         leg(D.foot-.012,.034,.038,blend(knee,ankle,1)),
         leg(D.foot+.019,.035,.04,blend(knee,ankle,.33)),
         leg(D.foot+.065,.037,.044,blend(knee,ankle,0),[bump(PI,.12,.06,.28)]),
         leg(K-.21,.051,.059,null,[bump(0,.08,.12,.22)],-.009),
         leg(K-.145,.061,.07,null,[bump(PI+s*.55,.14,.07,.46)],-.014),
         leg(K-.105,.059,.064,null,[bump(PI-s*.55,.1,.05,.44)],-.009)
+      ] : [
+        leg(D.foot+.08,.047,.052),leg(K-.21,.059,.065),leg(K-.145,.065,.071),
+        leg(K-.105,.066,.072)
       ];
       J.knee.forEach(function (t,i) {
-        legs.push(leg(K+(i-2)*.033,.055+Math.abs(i-2)*.003,.059,blend(knee,hip,t),
-          i===2?[bump(0,.17,.032,.53),bump(PI,-.14,.027,.53)]:null));
+        legs.push(leg(K+(i-2)*.033,F ? .055+Math.abs(i-2)*.003 : .066+i*.0015,F ? .059 : .072+i*.0015,blend(knee,hip,t),
+          F && i===2?[bump(0,.17,.032,.53),bump(PI,-.14,.027,.53)]:null));
       });
-      legs.push(leg(K+.15,.077,.083,blend(hip,knee,0),[bump(s*.45,.1,.09,.55)]),
-        leg(H-.185,.085,.094,blend(hip,knee,0),[bump(PI,.09,.09,.65)]));
+      legs.push(leg(K+.15,F ? .077 : .079,F ? .083 : .087,blend(hip,knee,0),F?[bump(s*.45,.1,.09,.55)]:null),
+        leg(H-.185,.086,.096,blend(hip,knee,0),F?[bump(PI,.09,.09,.65)]:null));
+      if (F) legs.push(leg(H-.138,.091,.102,blend(1,hip,.85)));
       J.hip.slice().reverse().forEach(function (pair,i) {
         var r=leg(H-.128+i*.074,.094-i*.005,.105-i*.008,blend(1,hip,pair[1]));
         r.matSlot=pants; r.region='bottom'; legs.push(r);
       });
-      tube(F?'skin':pants,'legs',knee,legs,16);
+      tube(F?'skin':pants,'legs',knee,legs,F?24:16);
       if (F) legFaces.push([start,b.faces[0].length]);
       else {
-        band(pants,'bottom',hip,x+s*.082,H-.215,0,.025,.134,.069,8);
-        band(pants,'bottom',hip,x+s*.09,H-.16,0,.025,.028,.073,8);
+        band(pants,'bottom',hip,x+s*.078,H-.215,0,.02,.126,.061,8);
+        band(pants,'bottom',hip,x+s*.082,H-.16,0,.02,.022,.063,8);
         band(pants,'bottom',knee,x,D.foot+.095,0,.049,.035,.052);
       }
       x=s*D.shX;
@@ -368,14 +374,28 @@
         arms.push(arm(E+(i-2)*.024,.036,.04,blend(el,sh,t),i===2?[bump(PI,.16,.031,.44)]:null));
       });
       arms.push(arm(E+.1,.045,.049,blend(sh,el,0),[bump(0,.17,.07,.64),bump(PI,.12,.072,.65)]),
-        arm(S-.115,.049,.054,blend(9,sh,.97)),arm(S-.061,.058,.061,blend(9,sh,.84),[bump(s*PI/2,.14,.048,.7)]),
-        arm(S-.012,.062,.066,[{b:8,w:J.shoulder[0]},{b:9,w:J.shoulder[1]},{b:sh,w:J.shoulder[2]}]),
-        ring(x-s*.015,S+.026,0,.049,.048,blend(9,sh,.22)),ring(x-s*.034,S+.038,0,.026,.029,blend(9,sh,.09)));
+        arm(S-.115,.048,.053,blend(9,sh,.97)),arm(S-.065,.052,.058,blend(9,sh,.82)),
+        arm(S-.027,.051,.056,[{b:8,w:J.shoulder[0]},{b:9,w:J.shoulder[1]},{b:sh,w:J.shoulder[2]}]),
+        arm(S-.003,.042,.045,blend(9,sh,.2)),arm(S+.014,.025,.03,blend(9,sh,.05)));
       if (!F) arms.slice(9).forEach(function (r) { r.matSlot='cotton'; r.region='top'; });
-      tube('skin','skin',el,arms,14);
+      // Offset the cap without tilting the loft rings up at the outer edge.
+      tube('skin','skin',el,arms,14,function (p,t,i) {
+        if (i>=13) {
+          p.x-=s*(i===13 ? .012 : .023)*size;
+          p.y-=s*Math.sin(t)*.009;
+        }
+      });
       if (F) {
-        tube('cotton','top',9,[ring(s*.104,S-.104,.098,.022,.009),ring(s*.114,S,.067,.021,.008),
-          ring(s*.114,S+.039,0,.021,.008),ring(s*.114,S,-.067,.021,.008),ring(s*.104,S-.092,-.092,.022,.009)],8);
+        // Follow the chest slope across the strap width, sharing the collar weights.
+        function strap(y,z,w,i) { return ring(s*.106,S+y,z,w,.004,torso[i].weights); }
+        tube('cotton','top',9,[strap(-.089,.081,.014,8),strap(-.083,.082,.021,9),
+          strap(0,.069,.02,10),strap(.026,.035,.019,11),strap(.029,0,.019,11),
+          strap(.026,-.035,.019,11),strap(0,-.069,.02,10),strap(-.055,-.082,.021,9),
+          strap(-.065,-.08,.014,9)],10,function (p,t,i) {
+          var dx=s*p.x-.106;
+          if (i>=3 && i<=5) p.y-=dx*.37;
+          else p.z-=dx*(i<3 ? .4 : -.4);
+        });
         var hoop=[];
         for (var i=0;i<=16;i++) hoop.push(ring(s*.091,Y+.075+.019*Math.cos(i*TAU/16),.014*Math.sin(i*TAU/16),.002,.002));
         tube('metal','buckle',11,hoop,6);
@@ -431,7 +451,7 @@
 
   // ---------- pose keys ----------
   var KEYS = ['legLx', 'legRx', 'legLz', 'legRz', 'kneeL', 'kneeR', 'armLx', 'armLz', 'elbowL', 'armRx', 'armRz', 'elbowR',
-    'lean', 'twist', 'sideLean', 'headX', 'headY', 'headZ', 'bodyY', 'bodyRx', 'bodyRz', 'hipSway', 'hipYaw', 'hipShift'];
+    'aim', 'lean', 'twist', 'sideLean', 'headX', 'headY', 'headZ', 'bodyY', 'bodyRx', 'bodyRz', 'hipSway', 'hipYaw', 'hipShift'];
   var RATEMAP = { lean: 10, headX: 9, headY: 7, headZ: 7, bodyRx: 7, bodyRz: 6, hipSway: 10, hipYaw: 12, hipShift: 10, sideLean: 8, bodyY: 16,
     armLx: 18, armLz: 18, elbowL: 18, armRx: 18, armRz: 18, elbowR: 18, twist: 16 };
   var RATES = KEYS.map(function (k) { return RATEMAP[k] || 14; });
@@ -509,7 +529,6 @@
       stubble:new THREE.Color(ch.base.skin).lerp(new THREE.Color(ch.base.hair),.24).getHex(),
       legs:ch.female && !o.legsCovered ? ch.base.skin : o.bottom,
       topAccent:new THREE.Color(o.top).multiplyScalar(.82).getHex(),
-      pattern:o.pattern == null ? o.top : o.pattern,
       buckle:ch.female ? 0xd8b04a : 0xa7a9ac, laces:0xe8dfce
     }));
   }
@@ -1241,7 +1260,7 @@
         T.headX = 0.2; T.lean = Math.max(T.lean, 0.1);
       } else if (aimed) {
         var ap = -PI / 2 - P.pitch;
-        T.armRx = ap + kick * 0.12; T.elbowR = -0.05; T.armRz = 0.1;
+        T.aim = 1; T.armRx = ap + kick * 0.12; T.elbowR = -0.05; T.armRz = 0;
         T.armLx = ap + 0.1 + (pumpT > 0 ? Math.sin(pumpT * 14) * 0.25 : 0); T.elbowL = -0.3; T.armLz = -0.42;
         T.lean = 0.03; T.twist = 0.12; T.headX = -P.pitch * 0.5; T.headY = -0.1; T.bodyRz = 0;
         if (!moving) { T.legLx = -0.12; T.legRx = 0.1; T.hipYaw = 0.1; }
@@ -1280,11 +1299,19 @@
   function applyPose(ch, dt) {
     var C = ch.C, T = ch.T, pr = ch.parts, D = ch.D, i, k;
     for (i = 0; i < KEYS.length; i++) { k = KEYS[i]; C[k] += (T[k] - C[k]) * (1 - Math.exp(-dt * RATES[i])); }
+    // Standing shoes stay level while the legs stagger into an aiming stance.
+    var planted = ch.grounded && !ch.moving;
+    pr.ankleL.rotation.set(planted ? -C.legLx-C.kneeL : 0, 0, planted ? -C.legLz : 0, 'ZYX');
+    pr.ankleR.rotation.set(planted ? -C.legRx-C.kneeR : 0, 0, planted ? -C.legRz : 0, 'ZYX');
     var drop = 0;
     if (ch.grounded) {
-      var tl = D.thigh, sl = D.shin + D.foot;
+      var tl = D.thigh, sl = D.shin + (planted ? 0 : D.foot);
       var hl = tl * Math.cos(C.legLx) + sl * Math.cos(C.legLx + C.kneeL);
       var hr = tl * Math.cos(C.legRx) + sl * Math.cos(C.legRx + C.kneeR);
+      if (planted) {
+        hl = hl * Math.cos(C.legLz) - D.hipX * Math.sin(C.hipSway);
+        hr = hr * Math.cos(C.legRz) + D.hipX * Math.sin(C.hipSway);
+      }
       drop = (Math.max(hl, hr) - (tl + sl)) * (ch.moving ? 0.45 : 1);
     }
     pr.hipL.rotation.set(C.legLx, 0, C.legLz - C.hipSway);
@@ -1333,6 +1360,8 @@
   }
   function placeRoot(ch, x, y, z, yaw) {
     var lift = ch.rag ? 0.12 * (ch.rag.ang / (PI / 2)) : 0;
+    var ground = groundAt(x, z);
+    lift += Math.max(0, surfaceAt(x, z) - ground) * clamp(1 - Math.max(0, y - ground) / .25, 0, 1);
     ch.root.position.set(x, y + lift, z); ch.root.rotation.y = yaw;
   }
   function updateBlob(ch, x, y, z, gy, visible) {
@@ -1627,6 +1656,14 @@
     if (wheel.open) refreshWheelSlots();
 
     updateCamera(dt);
+    // Swing the arm in chest space so the grip and muzzle stay rigid on handR.
+    if (act.T.aim && !st.vehicle) {
+      var pr = act.parts;
+      G.camera.getWorldDirection(aimDir).applyQuaternion(pr.chest.getWorldQuaternion(_q).invert());
+      v1.set(0,-1,0).applyQuaternion(pr.elR.quaternion).applyQuaternion(pr.shR.quaternion);
+      _q.setFromUnitVectors(v1,aimDir).multiply(pr.shR.quaternion);
+      pr.shR.quaternion.slerp(_q,act.C.aim);
+    }
     updateFx(dt);
   }
 
