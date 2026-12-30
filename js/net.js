@@ -183,6 +183,9 @@
     if (!o) return;
     if (o.parent) o.parent.remove(o);
     if (o.geometry && o.geometry.dispose) { try { o.geometry.dispose(); } catch (e) {} }
+    if (o.isSkinnedMesh && o.skeleton && typeof o.skeleton.dispose === 'function') {
+      try { o.skeleton.dispose(); } catch (e) {}
+    }
     // Children detach themselves. Character materials and texture maps belong to charRig.
     if (o.children) for (var i = o.children.length - 1; i >= 0; i--) disposeObj(o.children[i]);
   }
