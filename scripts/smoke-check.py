@@ -54,12 +54,14 @@ def check_core_test() -> None:
     else:
         print("PASS: node tests/core-bus.test.js")
     wanted = ROOT / "tests" / "wanted-decay.test.js"
-    if wanted.is_file():
-        proc = run(["node", str(wanted)])
-        if proc.returncode != 0:
-            fail(f"tests/wanted-decay.test.js failed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()}")
-        else:
-            print("PASS: node tests/wanted-decay.test.js")
+    if not wanted.is_file():
+        fail("tests/wanted-decay.test.js missing")
+        return
+    proc = run(["node", str(wanted)])
+    if proc.returncode != 0:
+        fail(f"tests/wanted-decay.test.js failed (exit {proc.returncode}): {(proc.stderr or proc.stdout).strip()}")
+    else:
+        print("PASS: node tests/wanted-decay.test.js")
 
 
 def check_css() -> None:
