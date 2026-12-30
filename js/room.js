@@ -1,194 +1,244 @@
-/* js/room.js */
-/* room.js v6 "Rooms" - serverless multiplayer: the HOST's browser is the server.
-   - RoomRelay: transport-agnostic port of server.js game logic (also usable from plain node: module.exports).
-   - Broker signaling client (PeerJS-compatible wss broker, used ONLY to swap SDP/ICE) + RTCPeerConnection data channels.
-   - Game.room = { supported, normalizeCode, genCode, host(relay), join(code), RoomRelay, makeTransport, ERR }.
-   See ARCHITECTURE.md v6 ADDENDUM. No libraries, no downloads. */
+/* js/room.js - serverless multiplayer rooms: host browser runs RoomRelay over WebRTC. */
 (function () {
   'use strict';
   var inBrowser = typeof window !== 'undefined' && window.Game;
-
-  var BROKER = 'wss://0.peerjs.com/peerjs';
-  var KEY = 'peerjs';
-  var PREFIX = 'gtaswarm-v6-';
+  var BROKER = 'wss://0.peerjs.com/peerjs', KEY = 'peerjs', PREFIX = 'gtaswarm-v6-';
   var CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   var ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
   var SIGNAL_TIMEOUT = 8000, JOIN_TIMEOUT = 15000, HOST_HANDSHAKE_TIMEOUT = 20000;
   var MAX_MSG = 4096, IDLE_MS = 20000, TICK_HZ = 15, JOIN_GRACE_MS = 5000;
-
+  var DETACH_KEYS = ['onopen','onmessage','onerror','onclose','onicecandidate','onconnectionstatechange','ondatachannel'];
+  var NAME_STRIP = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g;
   var ERR = {
-    notFound: '找不到這個房間，請確認房號',
-    full: '房間已滿（最多 8 人）',
+    notFound: '找不到這個房間，請確認房號', full: '房間已滿（最多 8 人）',
     broker: '無法連上配對服務，請檢查網路',
     timeout: '連線逾時，雙方網路可能無法直連（可改用同一個 Wi-Fi 或手機熱點）',
-    hostClosed: '房主已關閉房間',
-    lost: '與房主的連線中斷',
-    unsupported: '這個瀏覽器不支援多人連線',
-    badCode: '房號格式不正確'
+    hostClosed: '房主已關閉房間', lost: '與房主的連線中斷',
+    unsupported: '這個瀏覽器不支援多人連線', badCode: '房號格式不正確'
   };
-  function mkErr(msg) { var e = new Error(msg); e.zh = msg; return e; }
 
-  // ------------------------------------------------------------------ helpers
-  function perfNow() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); }
+  function mkErr(msg) { var e = new Error(msg); e.zh = msg; return e; }
+  function perfNow() { return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now(); }
+  function clearT(id) { if (id) clearTimeout(id); return null; }
+  function noop() {}
+  function sendJson(target, obj) { target.send(JSON.stringify(obj)); }
   function rndStr(n, chars) {
     chars = chars || 'abcdefghijklmnopqrstuvwxyz0123456789';
     var out = '', i, buf = null;
-    try {
-      var c = (typeof crypto !== 'undefined' && crypto.getRandomValues) ? crypto : null;
-      if (c) { buf = new Uint32Array(n); c.getRandomValues(buf); }
-    } catch (e) { buf = null; }
+    try { if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(buf = new Uint32Array(n)); } catch (e) {}
     for (i = 0; i < n; i++) out += chars.charAt((buf ? buf[i] : Math.floor(Math.random() * 4294967296)) % chars.length);
     return out;
   }
   function genCode() { return rndStr(5, CODE_CHARS); }
   function normalizeCode(s) {
-    s = String(s === undefined || s === null ? '' : s).trim().toUpperCase();
+    s = String(s == null ? '' : s).trim().toUpperCase();
     return /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/.test(s) ? s : null;
   }
-  function supported() {
-    return typeof RTCPeerConnection !== 'undefined' && typeof WebSocket !== 'undefined';
-  }
-  var defer = (typeof queueMicrotask === 'function') ? queueMicrotask : function (f) { Promise.resolve().then(f); };
+  function supported() { return typeof RTCPeerConnection !== 'undefined' && typeof WebSocket !== 'undefined'; }
+  var defer = typeof queueMicrotask === 'function' ? queueMicrotask : function (f) { Promise.resolve().then(f); };
 
-  // A timer that is not throttled in background tabs (Web Worker), falls back to setInterval.
+  function detach(obj, shouldClose) {
+    if (!obj) return;
+    for (var i = 0; i < DETACH_KEYS.length; i++) {
+      if (DETACH_KEYS[i] in obj) try { obj[DETACH_KEYS[i]] = null; } catch (e) {}
+    }
+    if (shouldClose) try { obj.close(); } catch (e) {}
+  }
+
+  // Background-safe timer using Web Worker with setInterval fallback.
   function makeTicker(ms, fn) {
     var w = null, iv = null, stopped = false, url = null;
     function killWorker() {
-      if (w) { try { w.onmessage = w.onerror = null; w.terminate(); } catch (e) { } w = null; }
-      if (url) { try { URL.revokeObjectURL(url); } catch (e) { } url = null; }
+      if (w) try { w.onmessage = w.onerror = null; w.terminate(); } catch (e) {}
+      if (url) try { URL.revokeObjectURL(url); } catch (e) {}
+      w = url = null;
     }
-    function fallback() { if (!iv && !stopped) iv = setInterval(function () { try { fn(); } catch (e) { console.error('[room] tick', e); } }, ms); }
+    function runTick() { if (!stopped) try { fn(); } catch (e) { console.error('[room] tick', e); } }
+    function fallback() { if (!iv && !stopped) iv = setInterval(runTick, ms); }
     try {
       if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
         url = URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},' + Math.round(ms) + ')'], { type: 'text/javascript' }));
         w = new Worker(url);
-        w.onmessage = function () { if (!stopped) { try { fn(); } catch (e) { console.error('[room] tick', e); } } };
+        w.onmessage = runTick;
         w.onerror = function () { killWorker(); fallback(); };
       } else fallback();
     } catch (e) { killWorker(); fallback(); }
-    return {
-      stop: function () {
-        stopped = true;
-        if (iv) { clearInterval(iv); iv = null; }
-        killWorker();
-      }
-    };
+    return { stop: function () { stopped = true; if (iv) clearInterval(iv); iv = null; killWorker(); } };
   }
 
-  // WebSocket-like transport object used by Net (guest data channel, host loopback)
+  // WebSocket-like transport used by Net (guest data channel, host loopback).
   function makeTransport(hooks) {
     hooks = hooks || {};
     var t = { readyState: 0, onopen: null, onerror: null, onclose: null, _om: null, _buf: [] };
+    function fire(fn, arg, label) { if (fn) try { fn(arg); } catch (e) { console.error(label || '[room]', e); } }
     Object.defineProperty(t, 'onmessage', {
       get: function () { return t._om; },
-      set: function (f) { t._om = f; if (f) while (t._buf.length) { var s = t._buf.shift(); try { f({ data: s }); } catch (e) { console.error('[room] onmessage', e); } } }
+      set: function (f) { t._om = f; while (f && t._buf.length) fire(f, { data: t._buf.shift() }, '[room] onmessage'); }
     });
     t._deliver = function (s) {
-      if (t._om) { try { t._om({ data: s }); } catch (e) { console.error('[room] onmessage', e); } }
+      if (t._om) fire(t._om, { data: s }, '[room] onmessage');
       else if (t._buf.length < 200) t._buf.push(s);
     };
-    t._opened = function () { if (t.readyState !== 0) return; t.readyState = 1; if (t.onopen) { try { t.onopen({}); } catch (e) { console.error(e); } } };
+    t._opened = function () { if (t.readyState === 0) { t.readyState = 1; fire(t.onopen, {}); } };
     t._closed = function (code) {
       if (t.readyState === 3) return;
       t.readyState = 3;
       t._buf.length = 0;
-      if (t.onclose) { try { t.onclose({ code: code || 1000 }); } catch (e) { console.error(e); } }
+      fire(t.onclose, { code: code || 1000 });
     };
     t.send = function (s) { if (t.readyState === 1 && hooks.send) hooks.send(s); };
-    t.close = function () { if (t.readyState === 3) return; if (hooks.close) { try { hooks.close(); } catch (e) { } } t._closed(1000); };
+    t.close = function () {
+      if (t.readyState === 3) return;
+      if (hooks.close) try { hooks.close(); } catch (e) {}
+      t._closed(1000);
+    };
     return t;
   }
 
-  // ------------------------------------------------------------------ RoomRelay (port of server.js)
-  var NAME_STRIP = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g;
-  function sanitizeName(raw) {
+  // ------------------------------------------------------------------ RoomRelay
+  function cleanStr(raw, isName) {
     if (typeof raw !== 'string') return '';
-    var s = raw.normalize('NFKC').replace(NAME_STRIP, '').replace(/[<>&"'`\\\/]/g, '').replace(/\s+/g, ' ').trim();
-    return Array.from(s).slice(0, 16).join('').trim();
+    var s = (isName ? raw.normalize('NFKC') : raw)
+      .replace(NAME_STRIP, isName ? '' : ' ')
+      .replace(isName ? /[<>&"'`\\\/]/g : /[<>]/g, '')
+      .replace(/\s+/g, ' ').trim();
+    s = Array.from(s).slice(0, isName ? 16 : 120).join('');
+    return isName ? s.trim() : s;
   }
-  function sanitizeText(raw) {
-    if (typeof raw !== 'string') return '';
-    var s = raw.replace(NAME_STRIP, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
-    return Array.from(s).slice(0, 120).join('');
-  }
-  function num(v, lo, hi, d) { return (typeof v === 'number' && isFinite(v)) ? Math.min(hi, Math.max(lo, v)) : d; }
+  function num(v, lo, hi, d) { return typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; }
   function r2(v) { return Math.round(v * 100) / 100; }
+  function r2n(v, lo, hi, d) { return r2(num(v, lo, hi, d)); }
+  function intn(v, lo, hi, d) { return Math.floor(num(v, lo, hi, d)); }
   function vec3(a, lim) {
     if (!Array.isArray(a) || a.length < 3) return null;
-    var x = a[0], y = a[1], z = a[2];
-    if (![x, y, z].every(function (n) { return typeof n === 'number' && isFinite(n); })) return null;
-    return [r2(Math.min(lim, Math.max(-lim, x))), r2(Math.min(lim, Math.max(-lim, y))), r2(Math.min(lim, Math.max(-lim, z)))];
+    for (var i = 0; i < 3; i++) if (typeof a[i] !== 'number' || !isFinite(a[i])) return null;
+    return [r2n(a[0], -lim, lim, 0), r2n(a[1], -lim, lim, 0), r2n(a[2], -lim, lim, 0)];
   }
   function wpStr(w) { return typeof w === 'string' ? w.replace(/[^\w\-]/g, '').slice(0, 16) : ''; }
+
+  var MSG_RL = { s:[30,1000], chat:[1,700], shoot:[20,1000], hit:[12,1000], ping:[10,1000] };
+  var MSG_HANDLERS = {
+    s: function (relay, p, m) {
+      var pos = vec3(m.p, 20000);
+      if (!pos) return;
+      var s = {
+        p:pos, yaw:r2n(m.yaw,-1000,1000,0), an:intn(m.an,0,5,0),
+        wp:wpStr(m.wp), hp:r2n(m.hp,0,100,100), sw:!!m.sw, veh:null
+      };
+      var v = m.veh;
+      if (v && typeof v === 'object') {
+        s.veh = {
+          ty:wpStr(v.ty) || 'car', c:intn(v.c,0,0xffffff,0), y:r2n(v.y,-1000,1000,s.yaw),
+          sp:r2n(v.sp,-500,500,0), ln:r2n(v.ln,-10,10,0), st:r2n(v.st,-1,1,0)
+        };
+      }
+      p.state = s;
+      p.dirty = true;
+      if (p.dead && s.hp > 0 && s.an !== 5 && relay.now() - p.deadAt > 500) p.dead = false;
+    },
+    chat: function (relay, p, m) {
+      var tx = cleanStr(m.text, false);
+      if (tx) relay._broadcast({ t:'chat', id:p.id, name:p.name, text:tx });
+    },
+    shoot: function (relay, p, m) {
+      var sp = vec3(m.p, 20000), sd = vec3(m.d, 10);
+      if (sp && sd) relay._broadcast({ t:'shoot', id:p.id, p:sp, d:sd, wp:wpStr(m.wp) }, p);
+    },
+    hit: function (relay, p, m) {
+      var dmg = m.dmg, victim = relay.players.get(m.to);
+      if (typeof dmg !== 'number' || !isFinite(dmg) || dmg <= 0 || dmg > 100 || !victim || !victim.joined || victim.dead) return;
+      var wp = wpStr(m.wp), from = p.id;
+      if (wp === 'vehicle' && m.by !== undefined) {
+        var by = relay.players.get(m.by);
+        if (victim !== p || !by || by === p || !by.joined) return;
+        from = by.id;
+      } else {
+        if (victim === p || p.dead) return;
+        if (p.state && victim.state && Math.hypot(p.state.p[0]-victim.state.p[0], p.state.p[1]-victim.state.p[1], p.state.p[2]-victim.state.p[2]) > 600) return;
+      }
+      sendJson(victim, { t:'hit', from:from, dmg:r2(dmg), wp:wp });
+    },
+    died: function (relay, p, m) {
+      var now = relay.now();
+      if (p.dead && now - p.deadAt < 1500) return;
+      p.dead = true;
+      p.deadAt = now;
+      var k = m.by != null ? relay.players.get(m.by) : null;
+      var killer = k && k.joined && k !== p ? k : null;
+      p.d++;
+      if (killer) killer.k++;
+      relay._broadcast({ t:'kill', killer:killer ? killer.id : 0, victim:p.id, kn:killer ? killer.name : '', vn:p.name, wp:wpStr(m.wp) });
+      relay.scoreDirty = true;
+    },
+    ping: function (relay, p, m) {
+      if (typeof m.ms === 'number' && isFinite(m.ms)) p.ping = intn(m.ms, 0, 9999, 0);
+      sendJson(p, { t:'pong', ts:typeof m.ts === 'number' ? m.ts : 0 });
+    }
+  };
 
   function RoomRelay(opts) {
     opts = opts || {};
     this.max = opts.max || 8;
-    this.getEnv = opts.getEnv || function () { return { tod: 0.35, rain: 0 }; };
+    this.getEnv = opts.getEnv || function () { return { tod:0.35, rain:0 }; };
     this.now = opts.now || perfNow;
-    this.log = opts.log || function () { };
+    this.log = opts.log || noop;
     this.players = new Map();
     this.clients = new Set();
     this.nextId = 1;
-    this.scoreDirty = false;
+    this.scoreDirty = this.closed = false;
     var t = this.now();
-    this.lastSnap = t; this.lastEnv = t; this.lastScore = t; this.lastScoreChk = t; this.lastIdle = t;
+    this.last = { snap:t, env:t, score:t, scoreChk:t, idle:t };
     this.ticker = null;
-    this.closed = false;
   }
   RoomRelay.prototype = {
     constructor: RoomRelay,
-
-    // sendFn(str): deliver to the peer. closeFn(): ask the transport to close. opts.local: no idle timeout.
+    get size() { return this.players.size; },
+    get count() { return this.players.size; },
     addClient: function (sendFn, closeFn, o) {
       var self = this, now = this.now();
       var p = {
-        id: 0, name: '', ch: 'luna', outfit: 0, k: 0, d: 0, ping: 0, joined: false, state: null, dirty: false,
-        dead: false, deadAt: 0, rl: {}, lastSeen: now, created: now, local: !!(o && o.local), dropped: false, closeFn: closeFn,
-        send: null
+        id:0, name:'', ch:'luna', outfit:0, k:0, d:0, ping:0, joined:false, state:null, dirty:false,
+        dead:false, deadAt:0, rl:{}, lastSeen:now, created:now, local:!!(o && o.local), dropped:this.closed,
+        closeFn:closeFn, send:function (s) { if (!p.dropped) try { sendFn(s); } catch (e) {} }
       };
-      p.send = function (s) { if (p.dropped) return; try { sendFn(s); } catch (e) { } };
-      if (this.closed) { p.dropped = true; return { receive: function () { }, close: function () { }, get id() { return 0; } }; }
+      if (this.closed) return { receive:noop, close:noop, get id() { return 0; } };
       this.clients.add(p);
-      return {
-        receive: function (str) { self._recv(p, str); },
-        close: function () { self._drop(p); },
-        get id() { return p.id; }
-      };
+      return { receive:function (str) { self._recv(p, str); }, close:function () { self._drop(p); }, get id() { return p.id; } };
     },
-
-    // local player (host): in-memory transport, no RTC
     loopback: function () {
-      var self = this, client = null;
+      var client = null;
       var t = makeTransport({
-        send: function (s) { if (client) client.receive(s); },
-        close: function () { if (client) client.close(); }
+        send:function (s) { if (client) client.receive(s); },
+        close:function () { if (client) client.close(); }
       });
-      client = this.addClient(function (s) { defer(function () { if (t.readyState === 1) t._deliver(s); }); },
-        function () { defer(function () { t._closed(1000); }); }, { local: true });
+      client = this.addClient(
+        function (s) { defer(function () { if (t.readyState === 1) t._deliver(s); }); },
+        function () { defer(function () { t._closed(1000); }); },
+        { local:true }
+      );
       t.readyState = 1;
       return t;
     },
-
-    get size() { return this.players.size; },
-    get count() { return this.players.size; },
-
-    _bucket: function (p, name, max, windowMs) {
-      var now = this.now();
-      var b = p.rl[name];
-      if (!b || now - b.t >= windowMs) b = p.rl[name] = { t: now, n: 0 };
+    _due: function (key, ms, now) {
+      if (now - this.last[key] < ms) return false;
+      this.last[key] = now;
+      return true;
+    },
+    _bucket: function (p, name, max, win) {
+      var now = this.now(), b = p.rl[name];
+      if (!b || now - b.t >= win) b = p.rl[name] = { t:now, n:0 };
       return ++b.n <= max;
     },
     _broadcast: function (obj, except) {
       var s = typeof obj === 'string' ? obj : JSON.stringify(obj);
       this.players.forEach(function (p) { if (p !== except && p.joined) p.send(s); });
     },
-    _pub: function (p) { return { id: p.id, name: p.name, ch: p.ch, outfit: p.outfit, k: p.k, d: p.d }; },
-    _scoreList: function () {
-      return Array.from(this.players.values()).filter(function (p) { return p.joined; }).map(function (p) { return { id: p.id, name: p.name, k: p.k, d: p.d, ping: p.ping }; });
-    },
+    _pub: function (p) { return { id:p.id, name:p.name, ch:p.ch, outfit:p.outfit, k:p.k, d:p.d }; },
+    _joined: function () { return Array.from(this.players.values()).filter(function (p) { return p.joined; }); },
+    _scoreList: function () { return this._joined().map(function (p) { return { id:p.id, name:p.name, k:p.k, d:p.d, ping:p.ping }; }); },
     _uniqueName: function (base) {
-      var taken = new Set(); this.players.forEach(function (p) { taken.add(p.name.toLowerCase()); });
+      var taken = new Set();
+      this.players.forEach(function (p) { taken.add(p.name.toLowerCase()); });
       if (!taken.has(base.toLowerCase())) return base;
       for (var i = 2; i < 100; i++) {
         var suf = String(i), cand = Array.from(base).slice(0, 16 - suf.length).join('') + suf;
@@ -196,365 +246,317 @@
       }
       return base.slice(0, 12) + (Math.random() * 9999 | 0);
     },
-    _system: function (text) { this._broadcast({ t: 'chat', id: 0, name: '', text: text }); },
-
+    _system: function (text) { this._broadcast({ t:'chat', id:0, name:'', text:text }); },
     _kick: function (p, errMsg) {
-      if (errMsg) p.send(JSON.stringify({ t: 'err', msg: errMsg }));
+      if (errMsg) sendJson(p, { t:'err', msg:errMsg });
       var f = p.closeFn;
       this._drop(p);
-      if (f) { try { f(); } catch (e) { } }
+      if (f) try { f(); } catch (e) {}
     },
     _drop: function (p) {
       if (p.dropped) return;
       p.dropped = true;
       this.clients.delete(p);
-      if (p.joined && this.players.get(p.id) === p) {
-        this.players.delete(p.id);
-        if (!this.closing) { this._broadcast({ t: 'leave', id: p.id }); this._system(p.name + ' 離開了房間'); }
-        this.scoreDirty = true;
-        this.log('- leave #' + p.id + ' ' + p.name);
+      if (!p.joined || this.players.get(p.id) !== p) return;
+      this.players.delete(p.id);
+      if (!this.closing) {
+        this._broadcast({ t:'leave', id:p.id });
+        this._system(p.name + ' 離開了房間');
       }
+      this.scoreDirty = true;
+      this.log('- leave #' + p.id + ' ' + p.name);
     },
-
+    _onJoin: function (p, m) {
+      if (m.t !== 'join') return;
+      if (this.players.size >= this.max) return this._kick(p, 'server full');
+      var base = cleanStr(m.name, true);
+      if (!base) return this._kick(p, 'bad name');
+      p.name = this._uniqueName(base);
+      p.ch = m.ch === 'jace' ? 'jace' : 'luna';
+      p.outfit = intn(m.outfit, 0, 99, 0);
+      p.id = this.nextId++;
+      p.joined = true;
+      this.players.set(p.id, p);
+      var env = this.getEnv() || {};
+      sendJson(p, {
+        t:'welcome', id:p.id, tick:TICK_HZ, max:this.max, players:this._joined().map(this._pub),
+        env:{ tod:num(env.tod,0,1,0.35), rain:num(env.rain,0,1,0) }
+      });
+      this._broadcast({ t:'join', player:this._pub(p) }, p);
+      this._system(p.name + ' 加入了房間');
+      this.scoreDirty = true;
+      this.log('+ join #' + p.id + ' ' + p.name + ' (' + this.players.size + '/' + this.max + ')');
+    },
     _recv: function (p, text) {
       if (p.dropped || typeof text !== 'string' || text.length > MAX_MSG) return;
       p.lastSeen = this.now();
       var m;
       try { m = JSON.parse(text); } catch (e) { return; }
       if (!m || typeof m !== 'object' || typeof m.t !== 'string') return;
-      var self = this, players = this.players;
-
-      if (!p.joined) {
-        if (m.t !== 'join') return;
-        if (players.size >= this.max) { this._kick(p, 'server full'); return; }
-        var base = sanitizeName(m.name);
-        if (!base) { this._kick(p, 'bad name'); return; }
-        p.name = this._uniqueName(base);
-        p.ch = m.ch === 'jace' ? 'jace' : 'luna';
-        p.outfit = Math.floor(num(m.outfit, 0, 99, 0));
-        p.id = this.nextId++;
-        p.joined = true;
-        players.set(p.id, p);
-        var env = this.getEnv() || {};
-        p.send(JSON.stringify({
-          t: 'welcome', id: p.id, tick: TICK_HZ, max: this.max,
-          players: Array.from(players.values()).filter(function (q) { return q.joined; }).map(this._pub),
-          env: { tod: num(env.tod, 0, 1, 0.35), rain: num(env.rain, 0, 1, 0) }
-        }));
-        this._broadcast({ t: 'join', player: this._pub(p) }, p);
-        this._system(p.name + ' 加入了房間');
-        this.scoreDirty = true;
-        this.log('+ join #' + p.id + ' ' + p.name + ' (' + players.size + '/' + this.max + ')');
-        return;
-      }
-
-      switch (m.t) {
-        case 's': {
-          if (!this._bucket(p, 's', 30, 1000)) return;
-          var pos = vec3(m.p, 20000); if (!pos) return;
-          var s = {
-            p: pos, yaw: r2(num(m.yaw, -1000, 1000, 0)), an: Math.floor(num(m.an, 0, 5, 0)),
-            wp: wpStr(m.wp), hp: r2(num(m.hp, 0, 100, 100)), sw: !!m.sw, veh: null
-          };
-          var v = m.veh;
-          if (v && typeof v === 'object') {
-            s.veh = {
-              ty: wpStr(v.ty) || 'car', c: Math.floor(num(v.c, 0, 0xffffff, 0)), y: r2(num(v.y, -1000, 1000, s.yaw)),
-              sp: r2(num(v.sp, -500, 500, 0)), ln: r2(num(v.ln, -10, 10, 0)), st: r2(num(v.st, -1, 1, 0))
-            };
-          }
-          p.state = s; p.dirty = true;
-          if (p.dead && s.hp > 0 && s.an !== 5 && this.now() - p.deadAt > 500) p.dead = false;
-          break;
-        }
-        case 'chat': {
-          if (!this._bucket(p, 'chat', 1, 700)) return;
-          var tx = sanitizeText(m.text); if (!tx) return;
-          this._broadcast({ t: 'chat', id: p.id, name: p.name, text: tx });
-          break;
-        }
-        case 'shoot': {
-          if (!this._bucket(p, 'shoot', 20, 1000)) return;
-          var sp = vec3(m.p, 20000), sd = vec3(m.d, 10); if (!sp || !sd) return;
-          this._broadcast({ t: 'shoot', id: p.id, p: sp, d: sd, wp: wpStr(m.wp) }, p);
-          break;
-        }
-        case 'hit': {
-          if (!this._bucket(p, 'hit', 12, 1000)) return;
-          var dmg = m.dmg;
-          if (typeof dmg !== 'number' || !isFinite(dmg) || dmg <= 0 || dmg > 100) return;
-          var victim = players.get(m.to);
-          if (!victim || !victim.joined || victim.dead) return;
-          var wp = wpStr(m.wp), from = p.id;
-          if (wp === 'vehicle' && m.by !== undefined) {
-            if (victim !== p) return;
-            var by = players.get(m.by);
-            if (!by || by === p || !by.joined) return;
-            from = by.id;
-          } else {
-            if (victim === p || p.dead) return;
-            if (p.state && victim.state) {
-              var a = p.state.p, b = victim.state.p;
-              if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 600) return;
-            }
-          }
-          victim.send(JSON.stringify({ t: 'hit', from: from, dmg: r2(dmg), wp: wp }));
-          break;
-        }
-        case 'died': {
-          var now = this.now();
-          if (p.dead && now - p.deadAt < 1500) return;
-          p.dead = true; p.deadAt = now;
-          var killer = null;
-          if (m.by !== null && m.by !== undefined) { var k = players.get(m.by); if (k && k.joined && k !== p) killer = k; }
-          p.d++;
-          if (killer) killer.k++;
-          this._broadcast({ t: 'kill', killer: killer ? killer.id : 0, victim: p.id, kn: killer ? killer.name : '', vn: p.name, wp: wpStr(m.wp) });
-          this.scoreDirty = true;
-          break;
-        }
-        case 'ping': {
-          if (!this._bucket(p, 'ping', 10, 1000)) return;
-          if (typeof m.ms === 'number' && isFinite(m.ms)) p.ping = Math.floor(num(m.ms, 0, 9999, 0));
-          p.send(JSON.stringify({ t: 'pong', ts: typeof m.ts === 'number' ? m.ts : 0 }));
-          break;
-        }
-        default: break;
-      }
+      if (!p.joined) return this._onJoin(p, m);
+      var handler = MSG_HANDLERS[m.t], rl = MSG_RL[m.t];
+      if (handler && (!rl || this._bucket(p, m.t, rl[0], rl[1]))) handler(this, p, m);
     },
-
     _snapshot: function () {
-      var players = this.players;
-      if (players.size < 2) { players.forEach(function (p) { p.dirty = false; }); return; }
-      var dirty = [];
+      var players = this.players, dirty = [];
+      if (players.size < 2) return players.forEach(function (p) { p.dirty = false; });
       players.forEach(function (p) {
-        if (p.joined && p.dirty && p.state) { p.dirty = false; dirty.push({ p: p, js: JSON.stringify(Object.assign({ id: p.id }, p.state)) }); }
+        if (p.joined && p.dirty && p.state) {
+          p.dirty = false;
+          dirty.push({ p:p, js:JSON.stringify(Object.assign({ id:p.id }, p.state)) });
+        }
       });
       if (!dirty.length) return;
       players.forEach(function (q) {
         if (!q.joined) return;
-        var parts = [];
-        for (var i = 0; i < dirty.length; i++) if (dirty[i].p !== q) parts.push(dirty[i].js);
+        var parts = dirty.filter(function (d) { return d.p !== q; }).map(function (d) { return d.js; });
         if (parts.length) q.send('{"t":"st","n":[' + parts.join(',') + ']}');
       });
     },
-
-    // Periodic work, driven by wall-clock deltas so a throttled timer (hidden tab) just produces one catch-up round.
     step: function (now) {
       if (this.closed) return;
       if (now === undefined) now = this.now();
-      if (now - this.lastSnap >= 1000 / TICK_HZ - 12) { this.lastSnap = now; this._snapshot(); }
-      if (now - this.lastEnv >= 3000) {
-        this.lastEnv = now;
+      if (this._due('snap', 1000 / TICK_HZ - 12, now)) this._snapshot();
+      if (this._due('env', 3000, now)) {
         var e = this.getEnv() || {};
-        this._broadcast({ t: 'env', tod: Math.round(num(e.tod, 0, 1, 0.35) * 10000) / 10000, rain: Math.round(num(e.rain, 0, 1, 0) * 100) / 100 });
+        this._broadcast({ t:'env', tod:Math.round(num(e.tod,0,1,0.35)*10000)/10000, rain:r2n(e.rain,0,1,0) });
       }
-      if (now - this.lastScoreChk >= 500) {
-        this.lastScoreChk = now;
-        if (this.scoreDirty || now - this.lastScore >= 2000) {
-          this.scoreDirty = false; this.lastScore = now;
-          if (this.players.size) this._broadcast({ t: 'score', list: this._scoreList() });
-        }
+      if (this._due('scoreChk', 500, now) && (this.scoreDirty || now - this.last.score >= 2000)) {
+        this.scoreDirty = false;
+        this.last.score = now;
+        if (this.players.size) this._broadcast({ t:'score', list:this._scoreList() });
       }
-      if (now - this.lastIdle >= 5000) {
-        this.lastIdle = now;
-        var self = this, list = Array.from(this.clients);
-        list.forEach(function (p) {
+      if (this._due('idle', 5000, now)) {
+        var self = this;
+        Array.from(this.clients).forEach(function (p) {
           if (p.local) return;
-          if (!p.joined && now - p.created > JOIN_GRACE_MS) { self._kick(p); }
+          if (!p.joined && now - p.created > JOIN_GRACE_MS) self._kick(p);
           else if (p.joined && now - p.lastSeen > IDLE_MS) { self.log('~ timeout #' + p.id + ' ' + p.name); self._kick(p); }
         });
       }
     },
-
     start: function () {
       if (this.ticker || this.closed) return;
       var self = this;
       this.ticker = makeTicker(1000 / TICK_HZ, function () { self.step(self.now()); });
     },
-    stop: function () { if (this.ticker) { this.ticker.stop(); this.ticker = null; } },
-
-    // tell everyone the room is gone, then close all
+    stop: function () { if (this.ticker) this.ticker.stop(); this.ticker = null; },
     shutdown: function (msg) {
       if (this.closed) return;
       this.stop();
-      var self = this, list = Array.from(this.clients);
+      var self = this;
       this.closing = true;
-      list.forEach(function (p) { self._kick(p, msg || 'room closed'); });
+      Array.from(this.clients).forEach(function (p) { self._kick(p, msg || 'room closed'); });
       this.closed = true;
     }
   };
 
-  function detachSocket(w) {
-    if (!w) return;
-    try { w.onopen = w.onmessage = w.onerror = w.onclose = null; } catch (e) { }
-  }
-  function detachChannel(ch) {
-    if (!ch) return;
-    try { ch.onopen = ch.onmessage = ch.onerror = ch.onclose = null; } catch (e) { }
-    try { ch.close(); } catch (e) { }
-  }
-  function detachPeer(pc) {
-    if (!pc) return;
-    try { pc.onicecandidate = pc.onconnectionstatechange = pc.ondatachannel = null; } catch (e) { }
-    try { pc.close(); } catch (e) { }
-  }
-
-  // ------------------------------------------------------------------ broker signaling client
-  // cb: { open(), idTaken(), error(why), message(m), close() }
+  // ------------------------------------------------------------------ broker + WebRTC peer
   function broker(peerId, cb) {
-    var ws = null, hb = null, opened = false, ended = false, timer = null, token = rndStr(10);
-    var self = { send: function (o) { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); } catch (e) { } }, close: close };
-    function stopAll() {
-      if (timer) { clearTimeout(timer); timer = null; }
-      if (hb) { hb.stop(); hb = null; }
+    var ws = null, hb = null, opened = false, ended = false, timer = null;
+    function finish(shouldClose) {
+      ended = true;
+      timer = clearT(timer);
+      if (hb) hb.stop();
+      hb = null;
+      var w = ws;
+      ws = null;
+      detach(w, shouldClose);
     }
-    function closeWs() {
-      if (!ws) return;
-      var w = ws; ws = null;
-      detachSocket(w);
-      try { w.close(); } catch (e) { }
-    }
-    function close() { ended = true; stopAll(); closeWs(); }
-    function fail(why) { if (ended) return; ended = true; stopAll(); closeWs(); cb.error && cb.error(why); }
-    try {
-      ws = new WebSocket(BROKER + '?key=' + KEY + '&id=' + encodeURIComponent(peerId) + '&token=' + token);
-    } catch (e) { defer(function () { fail('ctor'); }); return self; }
+    function fail(why) { if (!ended) { finish(true); if (cb.error) cb.error(why); } }
+    var self = {
+      send: function (o) { try { if (ws && ws.readyState === 1) sendJson(ws, o); } catch (e) {} },
+      close: function () { finish(true); }
+    };
+    try { ws = new WebSocket(BROKER + '?key=' + KEY + '&id=' + encodeURIComponent(peerId) + '&token=' + rndStr(10)); }
+    catch (e) { defer(function () { fail('ctor'); }); return self; }
     timer = setTimeout(function () { fail('timeout'); }, SIGNAL_TIMEOUT);
     ws.onmessage = function (ev) {
-      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      var m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (!m || typeof m.type !== 'string') return;
       if (!opened) {
         if (m.type === 'OPEN') {
-          opened = true; clearTimeout(timer); timer = null;
-          hb = makeTicker(5000, function () { self.send({ type: 'HEARTBEAT' }); });
-          cb.open && cb.open();
-        } else if (m.type === 'ID-TAKEN') { ended = true; stopAll(); closeWs(); cb.idTaken && cb.idTaken(); }
+          opened = true;
+          timer = clearT(timer);
+          hb = makeTicker(5000, function () { self.send({ type:'HEARTBEAT' }); });
+          if (cb.open) cb.open();
+        } else if (m.type === 'ID-TAKEN') { finish(true); if (cb.idTaken) cb.idTaken(); }
         else if (m.type === 'INVALID-KEY' || m.type === 'ERROR' || m.type === 'INVALID-PASSWORD') fail(m.type);
         return;
       }
-      if (cb.message) { try { cb.message(m); } catch (e) { console.error('[room] broker msg', e); } }
+      if (cb.message) try { cb.message(m); } catch (e) { console.error('[room] broker msg', e); }
     };
-    ws.onerror = function () { };
-    ws.onclose = function () { if (ended) return; ended = true; var wasOpen = opened; stopAll(); var w = ws; ws = null; detachSocket(w); if (wasOpen) cb.close && cb.close(); else cb.error && cb.error('closed'); };
+    ws.onerror = noop;
+    ws.onclose = function () {
+      if (ended) return;
+      var wasOpen = opened;
+      finish(false);
+      if (wasOpen && cb.close) cb.close();
+      else if (!wasOpen && cb.error) cb.error('closed');
+    };
     return self;
   }
 
-  function candJSON(c) {
-    if (!c) return null;
-    return { candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex };
+  // Shared RTCPeerConnection + ICE + data-channel lifecycle for host and guest.
+  function wirePeer(opts) {
+    var pc = new RTCPeerConnection({ iceServers:ICE });
+    var game = null, fast = null, pend = [], outCands = [], remoteSet = false, readyOut = !opts.queueOut, disc = null;
+    var onFail = opts.onFail || noop, onClose = opts.onClose || noop, onOpen = opts.onOpen || noop;
+    var onMsg = function (ev) { if (typeof ev.data === 'string' && opts.onMsg) opts.onMsg(ev.data); };
+    function bindGame(ch) {
+      game = ch;
+      ch.onmessage = onMsg;
+      ch.onclose = onClose;
+      if (opts.isHost && ch.readyState === 'open') onOpen();
+      else ch.onopen = onOpen;
+    }
+    if (opts.isHost) {
+      pc.ondatachannel = function (e) {
+        if (e.channel.label === 'fast') { fast = e.channel; fast.onmessage = onMsg; }
+        else if (e.channel.label === 'game') bindGame(e.channel);
+      };
+    } else {
+      bindGame(pc.createDataChannel('game'));
+      fast = pc.createDataChannel('fast', { ordered:false, maxRetransmits:0 });
+      fast.onmessage = onMsg;
+    }
+    pc.onicecandidate = function (e) {
+      if (!e.candidate) return;
+      var c = e.candidate;
+      var msg = { type:'CANDIDATE', dst:opts.dst, payload:{ candidate:{ candidate:c.candidate, sdpMid:c.sdpMid, sdpMLineIndex:c.sdpMLineIndex }, type:'data', connectionId:opts.cid } };
+      if (readyOut) opts.sendSig(msg);
+      else outCands.push(msg);
+    };
+    pc.onconnectionstatechange = function () {
+      if (!pc) return;
+      var st = pc.connectionState;
+      if (st === 'failed') onFail();
+      else if (st === 'closed') onClose();
+      else if (st === 'disconnected' && !disc) disc = setTimeout(function () { disc = null; if (pc && pc.connectionState !== 'connected') onFail(); }, opts.discMs);
+      else if (st === 'connected') disc = clearT(disc);
+    };
+    function sendDesc(type, desc, extra) {
+      return pc.setLocalDescription(desc).then(function () {
+        var d = pc.localDescription;
+        opts.sendSig({ type:type, dst:opts.dst, payload:Object.assign({ sdp:{ type:d.type, sdp:d.sdp }, type:'data', connectionId:opts.cid }, extra) });
+      });
+    }
+    function setRemote(sdp) {
+      return pc.setRemoteDescription(sdp).then(function () {
+        remoteSet = true;
+        pend.forEach(function (c) { pc.addIceCandidate(c).catch(noop); });
+        pend = [];
+      });
+    }
+    return {
+      setRemote: setRemote,
+      answer: function (sdp) { return setRemote(sdp).then(function () { return pc.createAnswer(); }).then(function (a) { return sendDesc('ANSWER', a); }); },
+      offer: function (extra) {
+        return pc.createOffer().then(function (o) { return sendDesc('OFFER', o, extra); }).then(function () {
+          readyOut = true;
+          outCands.forEach(opts.sendSig);
+          outCands = [];
+        });
+      },
+      addCand: function (cand) {
+        var ic;
+        try { ic = new RTCIceCandidate(cand); } catch (e) { return; }
+        if (remoteSet) pc.addIceCandidate(ic).catch(noop);
+        else pend.push(ic);
+      },
+      send: function (s, fastPrefix, maxBuf) {
+        if (fast && fast.readyState === 'open' && s.indexOf(fastPrefix) === 0 && (!maxBuf || fast.bufferedAmount < maxBuf)) {
+          try { fast.send(s); return; } catch (e) {}
+        }
+        if (game && game.readyState === 'open') try { game.send(s); } catch (e) {}
+      },
+      close: function () {
+        disc = clearT(disc);
+        pend.length = outCands.length = 0;
+        detach(game, true);
+        detach(fast, true);
+        detach(pc, true);
+        game = fast = pc = null;
+      }
+    };
   }
-  function descJSON(d) { return { type: d.type, sdp: d.sdp }; }
 
-  // ------------------------------------------------------------------ host side
-  // host(relay) -> Promise<handle>. handle: { code, start(), close(), count() }
-  // Offers that arrive before handle.start() are queued (so the host's own player can take id 1 first).
-  function host(relay, opts) {
-    opts = opts || {};
+  // ------------------------------------------------------------------ host & guest
+  function host(relay) {
     return new Promise(function (resolve, reject) {
-      if (!supported()) { reject(mkErr(ERR.unsupported)); return; }
+      if (!supported()) return reject(mkErr(ERR.unsupported));
       var tries = 0, closed = false, accepting = false, queue = [], peers = {}, br = null, closeTimer = null;
       var h = {
-        code: '', peerId: '',
+        code:'', peerId:'', brokerAlive:true,
         start: function () { accepting = true; var q = queue; queue = []; q.forEach(handleSig); },
-        close: function () {
-          if (closed) return; closed = true;
-          queue.length = 0;
-          try { relay.shutdown('room closed'); } catch (e) { }
-          if (br) { br.close(); br = null; }
-          if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
-          var keys = Object.keys(peers);
-          if (keys.length) {
-            closeTimer = setTimeout(function () {
-              closeTimer = null;
-              keys.forEach(function (k) { drop(peers[k]); });
-            }, 400);
-          }
-        },
         count: function () { return Object.keys(peers).length; },
-        brokerAlive: true
+        close: function () {
+          if (closed) return;
+          closed = true;
+          queue.length = 0;
+          try { relay.shutdown('room closed'); } catch (e) {}
+          if (br) br.close();
+          br = null;
+          closeTimer = clearT(closeTimer);
+          var keys = Object.keys(peers);
+          if (keys.length) closeTimer = setTimeout(function () { closeTimer = null; keys.forEach(function (k) { drop(peers[k]); }); }, 400);
+        }
       };
-
       function sendSig(o) { if (br) br.send(o); }
       function drop(rec) {
         if (!rec || rec.dead) return;
         rec.dead = true;
-        if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
-        if (rec.disc) { clearTimeout(rec.disc); rec.disc = null; }
-        if (rec.kickTimer) { clearTimeout(rec.kickTimer); rec.kickTimer = null; }
+        rec.timer = clearT(rec.timer);
+        rec.kickTimer = clearT(rec.kickTimer);
         delete peers[rec.key];
-        if (rec.client) { var cl = rec.client; rec.client = null; try { cl.close(); } catch (e) { } }
-        detachChannel(rec.game); rec.game = null;
-        detachChannel(rec.fast); rec.fast = null;
-        detachPeer(rec.pc); rec.pc = null;
+        if (rec.client) try { rec.client.close(); } catch (e) {}
+        if (rec.peer) rec.peer.close();
+        rec.client = rec.peer = null;
       }
       function handleSig(m) {
         if (closed || !m || !m.type) return;
-        var pl = m.payload || {};
-        var key = String(m.src) + '|' + String(pl.connectionId || '');
+        var pl = m.payload || {}, key = String(m.src) + '|' + String(pl.connectionId || '');
         if (m.type === 'OFFER') {
-          if (!pl.sdp || peers[key] || typeof m.src !== 'string') return;
-          if (Object.keys(peers).length >= 24) return; // cheap flood guard
-          var pc;
-          try { pc = new RTCPeerConnection({ iceServers: ICE }); } catch (e) { return; }
-          var rec = peers[key] = { key: key, pc: pc, src: m.src, cid: pl.connectionId, pend: [], remoteSet: false, client: null, game: null, fast: null, dead: false, timer: null, disc: null, kickTimer: null };
-          rec.timer = setTimeout(function () { rec.timer = null; if (!rec.client) drop(rec); }, HOST_HANDSHAKE_TIMEOUT);
-          pc.onicecandidate = function (e) {
-            if (e.candidate) sendSig({ type: 'CANDIDATE', dst: rec.src, payload: { candidate: candJSON(e.candidate), type: 'data', connectionId: rec.cid } });
-          };
-          pc.onconnectionstatechange = function () {
-            var st = pc.connectionState;
-            if (st === 'failed' || st === 'closed') drop(rec);
-            else if (st === 'disconnected') { if (!rec.disc) rec.disc = setTimeout(function () { rec.disc = null; if (pc.connectionState !== 'connected') drop(rec); }, 8000); }
-            else if (st === 'connected' && rec.disc) { clearTimeout(rec.disc); rec.disc = null; }
-          };
-          var recv = function (ev) { if (rec.client && typeof ev.data === 'string') rec.client.receive(ev.data); };
-          pc.ondatachannel = function (e) {
-            var ch = e.channel;
-            if (ch.label === 'fast') { rec.fast = ch; ch.onmessage = recv; }
-            else if (ch.label === 'game') {
-              rec.game = ch; ch.onmessage = recv;
-              ch.onclose = function () { drop(rec); };
-              var onOpen = function () {
+          if (!pl.sdp || peers[key] || typeof m.src !== 'string' || Object.keys(peers).length >= 24) return;
+          var rec = { key:key, peer:null, client:null, dead:false, timer:null, kickTimer:null };
+          var onDrop = function () { drop(rec); };
+          try {
+            rec.peer = wirePeer({
+              isHost:true, dst:m.src, cid:pl.connectionId, discMs:8000, sendSig:sendSig,
+              onMsg:function (data) { if (rec.client) rec.client.receive(data); },
+              onFail:onDrop, onClose:onDrop,
+              onOpen:function () {
                 if (rec.client || rec.dead) return;
-                if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
-                rec.client = relay.addClient(function (s) {
-                  var fastOk = rec.fast && rec.fast.readyState === 'open' && s.indexOf('{"t":"st"') === 0 && rec.fast.bufferedAmount < 262144;
-                  if (fastOk) rec.fast.send(s);
-                  else if (rec.game && rec.game.readyState === 'open') rec.game.send(s);
-                }, function () {
-                  if (!rec.kickTimer && !rec.dead) rec.kickTimer = setTimeout(function () { rec.kickTimer = null; drop(rec); }, 300);
-                });
-              };
-              if (ch.readyState === 'open') onOpen(); else ch.onopen = onOpen;
-            }
-          };
-          pc.setRemoteDescription(pl.sdp).then(function () {
-            rec.remoteSet = true;
-            rec.pend.forEach(function (c) { pc.addIceCandidate(c).catch(function () { }); });
-            rec.pend = [];
-            return pc.createAnswer();
-          }).then(function (ans) { return pc.setLocalDescription(ans); }).then(function () {
-            sendSig({ type: 'ANSWER', dst: rec.src, payload: { sdp: descJSON(pc.localDescription), type: 'data', connectionId: rec.cid } });
-          }).catch(function (e) { console.warn('[room] host handshake failed', e && e.message); drop(rec); });
+                rec.timer = clearT(rec.timer);
+                rec.client = relay.addClient(
+                  function (s) { if (rec.peer) rec.peer.send(s, '{"t":"st"', 262144); },
+                  function () { if (!rec.kickTimer && !rec.dead) rec.kickTimer = setTimeout(onDrop, 300); }
+                );
+              }
+            });
+          } catch (e) { return; }
+          peers[key] = rec;
+          rec.timer = setTimeout(function () { rec.timer = null; if (!rec.client) drop(rec); }, HOST_HANDSHAKE_TIMEOUT);
+          rec.peer.answer(pl.sdp).catch(function (e) { console.warn('[room] host handshake failed', e && e.message); drop(rec); });
         } else if (m.type === 'CANDIDATE') {
-          var r = peers[key]; if (!r || !pl.candidate) return;
-          var ic; try { ic = new RTCIceCandidate(pl.candidate); } catch (e) { return; }
-          if (r.remoteSet) r.pc.addIceCandidate(ic).catch(function () { }); else r.pend.push(ic);
-        } else if (m.type === 'LEAVE') {
-          var rr = peers[key]; if (rr && !rr.client) drop(rr);
-        }
+          if (peers[key] && peers[key].peer && pl.candidate) peers[key].peer.addCand(pl.candidate);
+        } else if (m.type === 'LEAVE' && peers[key] && !peers[key].client) drop(peers[key]);
       }
-
       function attempt() {
         if (closed) return;
-        if (++tries > 8) { reject(mkErr(ERR.broker)); return; }
+        if (++tries > 8) return reject(mkErr(ERR.broker));
         var code = genCode(), id = PREFIX + code, settled = false;
         br = broker(id, {
           open: function () { settled = true; h.code = code; h.peerId = id; resolve(h); },
           idTaken: function () { settled = true; attempt(); },
-          error: function () { if (settled) return; settled = true; br = null; reject(mkErr(ERR.broker)); },
-          message: function (m) { if (m.type === 'OFFER' || m.type === 'CANDIDATE' || m.type === 'LEAVE') { if (accepting) handleSig(m); else queue.push(m); } },
+          error: function () { if (!settled) { settled = true; br = null; reject(mkErr(ERR.broker)); } },
+          message: function (m) {
+            if (m.type === 'OFFER' || m.type === 'CANDIDATE' || m.type === 'LEAVE') {
+              if (accepting) handleSig(m);
+              else queue.push(m);
+            }
+          },
           close: function () { h.brokerAlive = false; }
         });
       }
@@ -562,99 +564,67 @@
     });
   }
 
-  // ------------------------------------------------------------------ guest side
-  // join(code) -> Promise<transport> (open, WebSocket-like). promise.cancel() aborts.
-  function join(codeRaw, opts) {
-    var cancel = function () { };
+  function join(codeRaw) {
+    var cancel = noop;
     var p = new Promise(function (resolve, reject) {
       var code = normalizeCode(codeRaw);
-      if (!supported()) { reject(mkErr(ERR.unsupported)); return; }
-      if (!code) { reject(mkErr(ERR.badCode)); return; }
+      if (!supported()) return reject(mkErr(ERR.unsupported));
+      if (!code) return reject(mkErr(ERR.badCode));
       var hostId = PREFIX + code, myId = PREFIX + 'g-' + rndStr(8), cid = 'c' + rndStr(10);
-      var done = false, br = null, pc = null, game = null, fast = null, remoteSet = false, cands = [], offerSent = false, outCands = [], joinTimer = null, disc = null;
+      var done = false, br = null, peer = null, joinTimer = null;
       var transport = makeTransport({
-        send: function (s) {
-          if (fast && fast.readyState === 'open' && s.indexOf('{"t":"s",') === 0) { try { fast.send(s); return; } catch (e) { } }
-          if (game && game.readyState === 'open') { try { game.send(s); } catch (e) { } }
-        },
-        close: function () { teardown(); }
+        send:function (s) { if (peer) peer.send(s, '{"t":"s",', 0); },
+        close:function () { teardown(); }
       });
       function teardown() {
-        if (joinTimer) { clearTimeout(joinTimer); joinTimer = null; }
-        if (disc) { clearTimeout(disc); disc = null; }
-        if (br) { br.close(); br = null; }
-        cands.length = 0; outCands.length = 0;
-        var g = game; game = null; detachChannel(g);
-        var f = fast; fast = null; detachChannel(f);
-        var c = pc; pc = null; detachPeer(c);
+        joinTimer = clearT(joinTimer);
+        if (br) br.close();
+        if (peer) peer.close();
+        br = peer = null;
       }
       function fail(msg) {
-        if (done) return; done = true;
+        if (done) return;
+        done = true;
         teardown();
         reject(mkErr(msg));
       }
-      cancel = function () { if (done) { return; } done = true; teardown(); reject(mkErr('cancelled')); };
+      var failBroker = function () { fail(ERR.broker); };
+      cancel = function () { fail('cancelled'); };
       joinTimer = setTimeout(function () { fail(ERR.timeout); }, JOIN_TIMEOUT);
-
-      function sendOut(o) { if (br) br.send(o); }
-      function startOffer() {
-        try {
-          pc = new RTCPeerConnection({ iceServers: ICE });
-          game = pc.createDataChannel('game');
-          fast = pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 });
-        } catch (e) { fail(ERR.unsupported); return; }
-        pc.onicecandidate = function (e) {
-          if (!e.candidate) return;
-          var msg = { type: 'CANDIDATE', dst: hostId, payload: { candidate: candJSON(e.candidate), type: 'data', connectionId: cid } };
-          if (offerSent) sendOut(msg); else outCands.push(msg);
-        };
-        pc.onconnectionstatechange = function () {
-          if (!pc) return;
-          var st = pc.connectionState;
-          if (st === 'failed') { if (!done) fail(ERR.timeout); else transport._closed(1006); }
-          else if (st === 'closed') { if (done) transport._closed(1006); }
-          else if (st === 'disconnected') { if (!disc) disc = setTimeout(function () { disc = null; if (pc && pc.connectionState !== 'connected') { if (!done) fail(ERR.timeout); else transport._closed(1006); } }, 10000); }
-          else if (st === 'connected' && disc) { clearTimeout(disc); disc = null; }
-        };
-        var onmsg = function (ev) { if (typeof ev.data === 'string') transport._deliver(ev.data); };
-        game.onmessage = onmsg; fast.onmessage = onmsg;
-        game.onopen = function () {
-          if (done) return;
-          done = true;
-          if (joinTimer) { clearTimeout(joinTimer); joinTimer = null; }
-          if (br) { br.close(); br = null; }   // signaling no longer needed
-          transport._opened();
-          resolve(transport);
-        };
-        game.onclose = function () { transport._closed(1006); };
-        pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () {
-          sendOut({ type: 'OFFER', dst: hostId, payload: { sdp: descJSON(pc.localDescription), type: 'data', connectionId: cid, label: 'game', serialization: 'none', reliable: true, browser: 'chrome' } });
-          offerSent = true;
-          outCands.forEach(sendOut); outCands = [];
-        }).catch(function () { fail(ERR.broker); });
-      }
-      function onSig(m) {
-        if (done) return;
-        if (m.type === 'EXPIRE') { if (m.src === hostId) fail(ERR.notFound); return; }
-        if (m.src !== hostId) return;
-        var pl = m.payload || {};
-        if (pl.connectionId && pl.connectionId !== cid) return;
-        if (m.type === 'ANSWER' && pl.sdp && pc) {
-          pc.setRemoteDescription(pl.sdp).then(function () {
-            remoteSet = true;
-            cands.forEach(function (c) { pc.addIceCandidate(c).catch(function () { }); }); cands = [];
-          }).catch(function () { fail(ERR.timeout); });
-        } else if (m.type === 'CANDIDATE' && pl.candidate && pc) {
-          var ic; try { ic = new RTCIceCandidate(pl.candidate); } catch (e) { return; }
-          if (remoteSet) pc.addIceCandidate(ic).catch(function () { }); else cands.push(ic);
-        } else if (m.type === 'LEAVE') { fail(ERR.notFound); }
-      }
       br = broker(myId, {
-        open: startOffer,
-        idTaken: function () { fail(ERR.broker); },
-        error: function () { fail(ERR.broker); },
-        message: onSig,
-        close: function () { if (!done) fail(ERR.broker); }
+        open: function () {
+          try {
+            peer = wirePeer({
+              isHost:false, queueOut:true, dst:hostId, cid:cid, discMs:10000,
+              sendSig:function (o) { if (br) br.send(o); },
+              onMsg:function (data) { transport._deliver(data); },
+              onFail:function () { if (!done) fail(ERR.timeout); else transport._closed(1006); },
+              onClose:function () { if (done) transport._closed(1006); },
+              onOpen:function () {
+                if (done) return;
+                done = true;
+                joinTimer = clearT(joinTimer);
+                if (br) br.close();
+                br = null;
+                transport._opened();
+                resolve(transport);
+              }
+            });
+          } catch (e) { return fail(ERR.unsupported); }
+          peer.offer({ label:'game', serialization:'none', reliable:true, browser:'chrome' }).catch(failBroker);
+        },
+        idTaken: failBroker, error: failBroker,
+        close: function () { if (!done) fail(ERR.broker); },
+        message: function (m) {
+          if (done) return;
+          if (m.type === 'EXPIRE') { if (m.src === hostId) fail(ERR.notFound); return; }
+          if (m.src !== hostId) return;
+          var pl = m.payload || {};
+          if (pl.connectionId && pl.connectionId !== cid) return;
+          if (m.type === 'ANSWER' && pl.sdp && peer) peer.setRemote(pl.sdp).catch(function () { fail(ERR.timeout); });
+          else if (m.type === 'CANDIDATE' && pl.candidate && peer) peer.addCand(pl.candidate);
+          else if (m.type === 'LEAVE') fail(ERR.notFound);
+        }
       });
     });
     p.cancel = function () { cancel(); };
@@ -662,10 +632,13 @@
   }
 
   var api = {
-    version: 6, BROKER: BROKER, PREFIX: PREFIX, ERR: ERR, supported: supported, genCode: genCode, normalizeCode: normalizeCode,
-    host: host, join: join, RoomRelay: RoomRelay, makeTransport: makeTransport, makeTicker: makeTicker
+    version:6, BROKER:BROKER, PREFIX:PREFIX, ERR:ERR, supported:supported,
+    genCode:genCode, normalizeCode:normalizeCode, host:host, join:join,
+    RoomRelay:RoomRelay, makeTransport:makeTransport, makeTicker:makeTicker
   };
-  if (inBrowser) { var R = window.Game.room = window.Game.room || {}; for (var k in api) R[k] = api[k]; }
+  if (inBrowser) {
+    var R = window.Game.room = window.Game.room || {};
+    for (var k in api) R[k] = api[k];
+  }
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
-
