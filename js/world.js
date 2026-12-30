@@ -714,6 +714,51 @@
     return sy;
   }
 
+  // Walkable mesh tops, excluding paint, grout and blob-shadow clearance.
+  function visualSurfaceHeight(x, z) {
+    var h = groundHeight(x, z), i, k;
+    if (h >= 0.1 || isWater(x, z)) return h;
+    if (x >= 318 && x <= 326 && z >= -360 && z <= 445) return Math.max(h, 0.09);
+    for (i = 0; i < stations.length; i++) if (inR(stations[i].Q, x, z)) return Math.max(h, 0.068);
+    if (z >= 260) for (i = 0; i < houses.length; i++) {
+      var yard = houses[i].yard;
+      if (!yard || !inR(yard, x, z)) continue;
+      if (houses[i].pool) {
+        var dx = Math.abs(x - (yard.x0 + yard.x1) / 2), dz = Math.abs(z - (yard.z0 + yard.z1) / 2);
+        if (dx < 3.5 && dz < 2) { h = Math.max(h, 0.05); break; }
+        if (dx <= 4 && dz <= 2.5) return Math.max(h, 0.1);
+      }
+      return Math.max(h, 0.065);
+    }
+    for (i = 0; i < blocks.length; i++) {
+      var B = blocks[i], bx = Math.abs(x - B.cx), bz = Math.abs(z - B.cz);
+      if (bx <= HALF && bz <= HALF) return Math.max(h, B.park && (bx <= 2.5 || bz <= 2.5) ? 0.09 : 0.06);
+    }
+    if (x >= 260 && x <= 290) {
+      for (i = 0; i < VSEG.length; i++) if (z >= VSEG[i][0] && z <= VSEG[i][1]) return Math.max(h, 0.06);
+    }
+    if ((x >= 310 && x <= 318 && z >= -360 && z <= 445) ||
+        (x >= 260 && x <= 310 && z >= 360 && z <= 368) ||
+        (x >= 300 && x <= SHORE_X && z >= -368 && z <= -360) ||
+        (x >= -345 && x <= 300 && z >= -425 && z <= -411)) return Math.max(h, 0.06);
+    if (x >= 255 && x <= 300 && z >= -425 && z <= -360) return Math.max(h, 0.055);
+    if (z >= NS_Z0 && z <= NS_Z1) {
+      for (i = 0; i < XL.length; i++) if (Math.abs(x - XL[i]) <= RH) return Math.max(h, 0.05);
+    }
+    if (x >= EW_X0 && x <= EW_X1) {
+      for (i = 0; i < ZL.length; i++) if (Math.abs(z - ZL[i]) <= RH) return Math.max(h, 0.05);
+    }
+    for (i = 0; i < localRoads.length; i++) {
+      var LR = localRoads[i], hw = LR.hw;
+      for (k = 1; k < LR.pl.length; k++) {
+        var a = LR.pl[k - 1], b = LR.pl[k];
+        if (x >= Math.min(a.x, b.x) - hw && x <= Math.max(a.x, b.x) + hw &&
+            z >= Math.min(a.z, b.z) - hw && z <= Math.max(a.z, b.z) + hw) return Math.max(h, 0.045);
+      }
+    }
+    return h;
+  }
+
   // ---------- traffic light logic (visual only) ----------
   var TL_CYC = 17;
   var tlOut = { ns: 2, ew: 2 };
@@ -764,6 +809,7 @@
     randomSidewalkPoint: randomSidewalkPoint,
     groundHeight: groundHeight,
     surfaceHeight: surfaceHeight,
+    visualSurfaceHeight: visualSurfaceHeight,
     trafficState: trafficState,
     nightFactor: 0,
     sunDir: { x: 0, y: 1, z: 0 },

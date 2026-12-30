@@ -74,10 +74,11 @@
   }
   function placeHuman(o) {
     var p = o.pos, w = Game.world, y = p.y || 0;
-    if (w && typeof w.surfaceHeight === 'function') {
+    if (w && (w.visualSurfaceHeight || typeof w.surfaceHeight === 'function')) {
       try {
-        var ground = groundY(p.x, p.z), lift = w.surfaceHeight(p.x, p.z) - ground;
-        if (isFinite(lift) && lift > 0) y += lift * clamp(1 - (y - ground) / 0.3, 0, 1);
+        var ground = groundY(p.x, p.z);
+        var lift = (w.visualSurfaceHeight ? w.visualSurfaceHeight(p.x, p.z) : w.surfaceHeight(p.x, p.z)) - ground;
+        if (isFinite(lift) && lift > 0) y += lift * clamp(1 - Math.max(0, y - ground) / 0.25, 0, 1);
       } catch (e) {}
     }
     o.mesh.position.set(p.x, y, p.z);
