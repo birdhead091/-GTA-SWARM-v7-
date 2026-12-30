@@ -1,7 +1,7 @@
 /* js/player.js */
 (function () {
   'use strict';
-  // v4 "Solara" Player: two protagonists (Luna / Jace), detailed merged-segment characters,
+  // v4 "Solara" Player: two protagonists (Luna / Jace), skinned characters,
   // swimming, weapon wheel (hold Q), character switch (C) with sky swoop, vaulting, ragdoll-ish death.
   var G = window.Game;
   if (!G) { console.warn('player.js: Game missing'); return; }
@@ -17,7 +17,7 @@
     { id: 'fists', name: '拳頭', melee: true, clip: 0, max: 0, auto: false, delay: 0.32, reload: 0, dmg: 18, vdmg: 0, pellets: 0, spread: 0, recoil: 0, shake: 0, mz: 0, tracer: 0 },
     { id: 'pistol', name: '手槍', clip: 12, max: 12, auto: false, delay: 0.2, reload: 1.2, dmg: 25, vdmg: 15, pellets: 1, spread: 0.004, recoil: 0.02, shake: 0.10, mz: -0.22, tracer: 0xffe080, flash: 0.9 },
     { id: 'smg', name: '衝鋒槍', clip: 30, max: 30, auto: true, delay: 0.075, reload: 1.7, dmg: 13, vdmg: 8, pellets: 1, spread: 0.02, recoil: 0.009, shake: 0.07, mz: -0.46, tracer: 0xffd070, flash: 0.75 },
-    { id: 'shotgun', name: '霰彈槍', clip: 6, max: 6, auto: false, delay: 0.95, reload: 2.3, dmg: 14, vdmg: 10, pellets: 6, spread: 0.07, recoil: 0.07, shake: 0.32, mz: -0.72, tracer: 0xffb060, flash: 1.5 }
+    { id: 'shotgun', name: '霰彈槍', clip: 6, max: 6, auto: false, delay: 0.95, reload: 2.3, dmg: 14, vdmg: 10, pellets: 6, spread: 0.07, recoil: 0.07, shake: 0.32, mz: -0.67, tracer: 0xffb060, flash: 1.5 }
   ];
   var wIndex = 1;
 
@@ -67,7 +67,7 @@
   function shadowsOn() { return !G.settings || G.settings.shadows !== false; }
   function isAlive(o) { return !(o.alive === false || o.dead || o.state === 'dead' || (typeof o.hp === 'number' && o.hp <= 0)); }
   function emit(e, d) { if (G.emit) G.emit(e, d); }
-  function hash3(x, y, z) { var h = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return h - Math.floor(h); }
+
 
   // ---------- world queries (guarded) ----------
   var _wq = { x: 0, y: 0, z: 0 };
@@ -94,10 +94,8 @@
   function groundUnder(x, z) { return waterAt(x, z) ? waterLevel() - 3 : groundAt(x, z); }
 
   // =====================================================================
-  //  GEOMETRY BUILDER: primitives merged per bone segment, vertex-colored by slot
-  // =====================================================================
-  var SK = 0, HR = 1, TP = 2, BT = 3, SH = 4, SO = 5, EW = 6, IR = 7, LP = 8, BR = 9, GD = 10, BL = 11, TA = 12, BA = 13, LL = 14, ST = 15, LC = 16, PT = 17, MT = 18, NSLOT = 19;
-  var LOWQ = false, CHAR_MAT = null;
+  // Static weapon and phone geometry
+  var LOWQ = false, propMaterials;
   var _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _eu = new THREE.Euler(), _vp = new V3(), _vs = new V3();
   function MX(x, y, z, rx, ry, rz, sx, sy, sz) {
     _eu.set(rx || 0, ry || 0, rz || 0); _q.setFromEuler(_eu);
@@ -112,18 +110,12 @@
   Builder.prototype.add = function (geo, slot, m) {
     var g = geo.index ? geo.toNonIndexed() : geo.clone();
     if (m) g.applyMatrix4(m);
-    var pa = g.attributes.position.array, na = g.attributes.normal.array, fn = typeof slot === 'function';
+    var pa = g.attributes.position.array, na = g.attributes.normal.array;
     for (var i = 0; i < pa.length; i += 3) {
       this.p.push(pa[i], pa[i + 1], pa[i + 2]); this.n.push(na[i], na[i + 1], na[i + 2]);
-      this.s.push(fn ? slot(pa[i], pa[i + 1], pa[i + 2]) : slot);
+      this.s.push(slot);
     }
     g.dispose(); return this;
-  };
-  // sphere radius r scaled (sx,sy,sz), optional theta range for caps
-  Builder.prototype.sph = function (slot, r, x, y, z, sx, sy, sz, rx, ry, rz, ws, hs, t0, tl) {
-    ws = sg(ws || 12); hs = sg(hs || 9); t0 = t0 || 0; tl = tl || PI;
-    var g = tpl('s' + ws + '_' + hs + '_' + t0.toFixed(3) + '_' + tl.toFixed(3), function () { return new THREE.SphereGeometry(1, ws, hs, 0, TAU, t0, tl); });
-    return this.add(g, slot, MX(x, y, z, rx, ry, rz, r * (sx || 1), r * (sy || 1), r * (sz || 1)));
   };
   Builder.prototype.box = function (slot, w, h, d, x, y, z, rx, ry, rz) {
     var g = tpl('box', function () { return new THREE.BoxGeometry(1, 1, 1); });
@@ -134,32 +126,20 @@
     var g = tpl('c' + n + '_' + k.toFixed(3) + (open ? 'o' : ''), function () { return new THREE.CylinderGeometry(k, 1, 1, n, 1, !!open); });
     return this.add(g, slot, MX(x, y, z, rx, ry, rz, rb, h, rb * (zs || 1)));
   };
-  Builder.prototype.lathe = function (slot, pts, x, y, z, sx, sz, n) {
-    n = sg(n || 12);
-    var arr = [];
-    for (var i = 0; i < pts.length; i++) arr.push(new THREE.Vector2(pts[i][0], pts[i][1]));
-    if (arr[0].y > arr[arr.length - 1].y) arr.reverse();
-    var g = new THREE.LatheGeometry(arr, n);
-    this.add(g, slot, MX(x, y, z, 0, 0, 0, sx || 1, 1, sz || 1));
-    g.dispose(); return this;
-  };
-  // horizontal ring (torus around the Y axis), elliptical via sx/sz
-  Builder.prototype.ring = function (slot, R, r, x, y, z, sx, sz, tilt) {
-    var rs = sg(4), ts = sg(16), k = (r / R).toFixed(3);
-    var g = tpl('r' + k + '_' + rs + '_' + ts, function () { return new THREE.TorusGeometry(1, parseFloat(k), rs, ts); });
-    return this.add(g, slot, MX(x, y, z, PI / 2 + (tilt || 0), 0, 0, R * (sx || 1), R * (sz || 1), R));
-  };
-  Builder.prototype.torus = function (slot, R, r, x, y, z, rx, ry, rz) {
-    var rs = sg(4), ts = sg(14), k = (r / R).toFixed(3);
-    var g = tpl('r' + k + '_' + rs + '_' + ts, function () { return new THREE.TorusGeometry(1, parseFloat(k), rs, ts); });
-    return this.add(g, slot, MX(x, y, z, rx, ry, rz, R, R, R));
-  };
   Builder.prototype.build = function () {
     var g = new THREE.BufferGeometry(), nV = this.p.length / 3;
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(nV * 3), 3));
     g.userData.slots = new Uint8Array(this.s);
+    var groups = [[], [], []];
+    this.s.forEach(function (slot,i) { groups[slot===3?0:slot].push(i); });
+    var indices = [];
+    groups.forEach(function (group,i) {
+      if (group.length) g.addGroup(indices.length,group.length,i);
+      indices.push.apply(indices,group);
+    });
+    g.setIndex(indices);
     g.computeBoundingSphere();
     return g;
   };
@@ -192,7 +172,7 @@
   var CDEF = {
     lucia: {
       id: 'lucia', name: '露娜', female: true,
-      D: { hipY: 0.91, hipX: 0.092, thigh: 0.43, shin: 0.425, foot: 0.055, spineY: 0.08, shX: 0.175, shY: 0.415, neckY: 0.48, upArm: 0.27, foreArm: 0.245 },
+      D: { hipY: 0.91, hipX: 0.092, thigh: 0.43, shin: 0.392, foot: 0.088, spineY: 0.08, shX: 0.175, shY: 0.415, neckY: 0.48, upArm: 0.27, foreArm: 0.245 },
       base: { skin: 0xc68c62, hair: 0x17100c, iris: 0x4a2c18, lips: 0x9c4a4a },
       outfits: [
         { name: '白背心配牛仔短褲', en: 'White tank & denim shorts', top: 0xf0efe9, bottom: 0x5277b0, legsCovered: false, shoe: 0xf5f5f5, sole: 0xd8d8d8, belt: 0x6a4a2a },
@@ -204,7 +184,7 @@
     },
     jason: {
       id: 'jason', name: '傑斯', female: false,
-      D: { hipY: 0.96, hipX: 0.1, thigh: 0.45, shin: 0.45, foot: 0.06, spineY: 0.08, shX: 0.215, shY: 0.46, neckY: 0.53, upArm: 0.29, foreArm: 0.26 },
+      D: { hipY: 0.96, hipX: 0.1, thigh: 0.45, shin: 0.422, foot: 0.088, spineY: 0.08, shX: 0.215, shY: 0.46, neckY: 0.53, upArm: 0.29, foreArm: 0.26 },
       base: { skin: 0xd6a47c, hair: 0x2e2218, iris: 0x3d5d70, lips: 0xa87363 },
       outfits: [
         { name: '島嶼印花襯衫配橄欖工作褲', en: 'Island print shirt & olive cargos', top: 0x2a7c88, pattern: 0xe8d9a0, bottom: 0x5f6044, shoe: 0x5a3a22, sole: 0x2a2a2a, belt: 0x2a1d14 },
@@ -216,193 +196,208 @@
     }
   };
 
-  // ---------- segment builders (L side = +x = side +1, R side = -x = side -1; character faces +z) ----------
-  function buildPelvis(F) {
-    var b = new Builder();
-    if (F) {
-      b.lathe(BT, [[0.001, -0.13], [0.08, -0.135], [0.15, -0.09], [0.172, -0.02], [0.16, 0.05], [0.13, 0.1], [0.001, 0.105]], 0, 0, 0, 1, 0.72);
-      b.ring(BL, 0.134, 0.012, 0, 0.075, 0, 1, 0.72);
-      b.box(GD, 0.032, 0.026, 0.012, 0, 0.075, 0.098);
-      b.box(BA, 0.06, 0.07, 0.012, 0.06, -0.02, -0.114, 0.12, 0, 0);
-      b.box(BA, 0.06, 0.07, 0.012, -0.06, -0.02, -0.114, 0.12, 0, 0);
-      b.box(BA, 0.006, 0.09, 0.01, 0, -0.05, 0.116);
-    } else {
-      b.lathe(BT, [[0.001, -0.14], [0.07, -0.142], [0.135, -0.1], [0.158, -0.03], [0.155, 0.05], [0.15, 0.11], [0.001, 0.115]], 0, 0, 0, 1.05, 0.66);
-      b.ring(BL, 0.153, 0.02, 0, 0.085, 0, 1.05, 0.66);
-      b.box(MT, 0.05, 0.036, 0.012, 0, 0.085, 0.106);
-      b.box(BA, 0.075, 0.085, 0.012, 0.065, -0.02, -0.098, 0.1, 0, 0);
-      b.box(BA, 0.075, 0.085, 0.012, -0.065, -0.02, -0.098, 0.1, 0, 0);
-      b.box(BA, 0.006, 0.1, 0.01, 0, -0.05, 0.104);
-    }
-    return b;
-  }
-  function buildThigh(F, D, side) {
-    var b = new Builder(), L = D.thigh;
-    if (F) {
-      var hem = -0.16;
-      b.lathe(function (x, y) { return y > hem ? BT : LL; }, [[0.001, -0.44], [0.05, -0.435], [0.056, -0.38], [0.075, -0.24], [0.092, -0.08], [0.095, 0.02], [0.001, 0.06]]);
-      b.ring(BT, 0.086, 0.011, 0, hem, 0);
-      b.ring(BA, 0.091, 0.004, 0, hem + 0.04, 0);
-      b.sph(LL, 0.05, 0, -L, 0.012);
-    } else {
-      b.lathe(BT, [[0.001, -0.46], [0.062, -0.455], [0.066, -0.4], [0.08, -0.25], [0.09, -0.08], [0.088, 0.03], [0.001, 0.06]]);
-      b.box(BA, 0.034, 0.13, 0.11, side * 0.082, -0.22, 0);
-      b.box(BA, 0.04, 0.022, 0.116, side * 0.086, -0.15, 0);
-      b.ring(BA, 0.071, 0.006, 0, -0.36, 0);
-      b.ring(BA, 0.068, 0.005, 0, -0.405, 0);
-      b.sph(BT, 0.056, 0, -L, 0.01);
-    }
-    return b;
-  }
-  function buildShin(F, D) {
-    var b = new Builder(), L = D.shin, sb = -(D.shin + D.foot);
-    if (F) {
-      b.lathe(LL, [[0.001, -L], [0.032, -L + 0.005], [0.036, -0.36], [0.05, -0.22], [0.058, -0.11], [0.05, 0.0], [0.001, 0.025]]);
-      b.ring(LC, 0.036, 0.008, 0, -L + 0.025, 0);
-      b.box(SH, 0.085, 0.06, 0.16, 0, sb + 0.045, 0.03);
-      b.sph(SH, 0.045, 0, sb + 0.04, 0.105, 1, 0.75, 1.2);
-      b.box(SH, 0.08, 0.075, 0.06, 0, sb + 0.06, -0.04);
-      b.box(SO, 0.095, 0.022, 0.25, 0, sb + 0.011, 0.04);
-      b.box(SO, 0.088, 0.012, 0.09, 0, sb + 0.05, 0.03);
-      b.box(LC, 0.036, 0.008, 0.07, 0, sb + 0.078, 0.06, -0.3, 0, 0);
-    } else {
-      b.lathe(BT, [[0.001, -0.43], [0.06, -0.43], [0.063, -0.32], [0.068, -0.16], [0.066, -0.02], [0.062, 0.02], [0.001, 0.035]]);
-      b.ring(BA, 0.064, 0.008, 0, -0.41, 0);
-      b.ring(BA, 0.067, 0.007, 0, -0.37, 0);
-      b.cyl(SH, 0.052, 0.058, 0.1, 0, -0.44, 0);
-      b.box(SH, 0.1, 0.07, 0.17, 0, sb + 0.05, 0.035);
-      b.sph(SH, 0.05, 0, sb + 0.045, 0.12, 1, 0.75, 1.15);
-      b.box(SO, 0.112, 0.026, 0.28, 0, sb + 0.013, 0.045);
-      b.box(LC, 0.03, 0.008, 0.09, 0, sb + 0.09, 0.07, -0.35, 0, 0);
-    }
-    return b;
-  }
-  function buildTorso(F, D) {
-    var b = new Builder(), s;
-    if (F) {
-      var tank = function (x, y, z) {
-        if (y < -0.005) return BT;
-        if (y > 0.415) return SK;
-        if (y > 0.345 && z > 0.02 && Math.abs(x) < 0.085) return SK;
-        return TP;
-      };
-      b.lathe(tank, [[0.001, -0.03], [0.125, -0.03], [0.118, 0.05], [0.122, 0.13], [0.14, 0.22], [0.152, 0.3], [0.155, 0.36], [0.145, 0.41], [0.11, 0.455], [0.06, 0.47], [0.001, 0.475]], 0, 0, 0, 1, 0.66);
-      for (s = -1; s <= 1; s += 2) {
-        b.sph(TP, 0.062, s * 0.052, 0.29, 0.07, 1, 0.88, 0.85);
-        b.box(TP, 0.026, 0.075, 0.2, s * 0.078, 0.44, 0);
-        b.box(SK, 0.08, 0.01, 0.014, s * 0.05, 0.43, 0.078, 0, 0, -s * 0.12);
+  // Shared parts are authored for close-ups. Use alternate radial samples on
+  // dense rings, including their cap rims, before the builder computes normals.
+  function reduceDetail(b) {
+    var remap = b.skinThin.map(function (_, i) { return i; });
+    b.seams.forEach(function (pair, i) {
+      var start = pair[0], end = pair[1], n = end - start;
+      if (n < 8 || n % 2) return;
+      var last = !b.seams[i + 1] || b.seams[i + 1][0] !== end + 1;
+      for (var j = 1; j < n; j += 2) {
+        remap[start + j]--;
+        if (last) {
+          remap[end + 2 + j]--;
+          remap[end + 3 + n + j]--;
+        }
       }
-      b.ring(TA, 0.122, 0.006, 0, 0.0, 0, 1, 0.66);
-      b.ring(TA, 0.121, 0.004, 0, 0.09, 0, 1, 0.66);
-      b.ring(TA, 0.132, 0.004, 0, 0.17, 0, 1, 0.66);
-      b.cyl(SK, 0.04, 0.046, 0.13, 0, D.neckY - 0.035, 0.004);
-      b.ring(GD, 0.05, 0.0025, 0, D.neckY - 0.06, 0.012, 1, 1, 0.35);
-    } else {
-      var shirt = function (x, y, z) { if (y > 0.5) return SK; return hash3(x, y, z) > 0.7 ? PT : TP; };
-      b.lathe(shirt, [[0.001, -0.035], [0.152, -0.035], [0.15, 0.04], [0.155, 0.13], [0.172, 0.24], [0.19, 0.33], [0.195, 0.4], [0.185, 0.45], [0.14, 0.5], [0.07, 0.52], [0.001, 0.525]], 0, 0, 0, 1.08, 0.6);
-      for (s = -1; s <= 1; s += 2) {
-        b.sph(TP, 0.075, s * 0.075, 0.36, 0.06, 1.1, 0.75, 0.75);
-        b.box(TA, 0.045, 0.01, 0.04, s * 0.03, 0.485, 0.085, 0.6, 0, s * 0.5);
+    });
+    b.faces.forEach(function (faces) {
+      var count = 0;
+      for (var i = 0; i < faces.length; i += 3) {
+        var a = remap[faces[i]], c = remap[faces[i + 1]], d = remap[faces[i + 2]];
+        if (a === c || c === d || d === a) continue;
+        faces[count++] = a; faces[count++] = c; faces[count++] = d;
       }
-      b.ring(TA, 0.072, 0.016, 0, 0.5, 0.01, 1, 0.9);
-      b.box(TA, 0.028, 0.44, 0.012, 0, 0.25, 0.106);
-      for (var k = 0; k < 4; k++) b.sph(LC, 0.007, 0, 0.1 + k * 0.1, 0.113, 1, 1, 0.6, 0, 0, 0, 6, 4);
-      b.box(TA, 0.075, 0.085, 0.012, 0.09, 0.35, 0.104);
-      b.box(TA, 0.078, 0.018, 0.016, 0.09, 0.39, 0.106);
-      b.ring(TA, 0.153, 0.011, 0, -0.025, 0, 1.08, 0.6);
-      b.ring(TA, 0.153, 0.004, 0, 0.07, 0, 1.08, 0.6);
-      b.ring(TA, 0.157, 0.004, 0, 0.15, 0, 1.08, 0.6);
-      b.box(TA, 0.3, 0.008, 0.012, 0, 0.42, -0.105);
-      b.cyl(SK, 0.05, 0.056, 0.13, 0, D.neckY - 0.035, 0.004);
-      b.sph(SK, 0.012, 0, D.neckY - 0.05, 0.048);
-    }
-    return b;
+      faces.length = count;
+    });
   }
-  function buildUpperArm(F, D) {
-    var b = new Builder();
-    if (F) {
-      b.sph(SK, 0.05, 0, -0.01, 0, 1, 1.05, 1);
-      b.lathe(SK, [[0.001, -0.27], [0.033, -0.265], [0.037, -0.22], [0.044, -0.12], [0.046, -0.04], [0.04, 0.02], [0.001, 0.03]]);
-    } else {
-      b.sph(TP, 0.066, 0, -0.01, 0, 1, 1.05, 1);
-      b.lathe(function (x, y) { return y > -0.15 ? TP : SK; }, [[0.001, -0.29], [0.04, -0.285], [0.044, -0.24], [0.052, -0.12], [0.056, -0.04], [0.05, 0.02], [0.001, 0.03]]);
-      b.cyl(TP, 0.066, 0.064, 0.15, 0, -0.08, 0, 0, 0, 0, 12, 1, true);
-      b.ring(TA, 0.064, 0.008, 0, -0.155, 0);
-      b.ring(TA, 0.067, 0.004, 0, -0.09, 0);
+
+  function buildBody(ch, bones) {
+    var R = G.charRig, J = R.JOINT_PROFILES, b = R.createBuilder(bones.length - 1);
+    var F = ch.female, D = ch.D, base = ch.base, H = D.hipY, S = H + D.spineY + D.shY;
+    var Y = H + D.spineY + D.neckY, W = S - D.upArm - D.foreArm;
+    var head = [0, Y, 0], width = F ? .165 : .198, depth = F ? .11 : .129;
+    var pants = F ? 'denim' : 'fabric';
+    function blend(a, c, t) { return [{b:a,w:1-t},{b:c,w:t}]; }
+    function bump(theta, amp, length, spread) { return {theta:theta,amp:amp,sigS:length,sigTheta:spread}; }
+    function ring(x,y,z,rx,rz,weights,bumps,matSlot,region) {
+      return {p:[x,y,z],rx:rx,rz:rz,weights:weights,bumps:bumps,matSlot:matSlot,region:region};
     }
-    return b;
-  }
-  function buildForeArm(F, D, side) {
-    var b = new Builder(), L = D.foreArm, inw = -side;
-    if (F) {
-      b.sph(SK, 0.034, 0, 0, 0);
-      b.lathe(SK, [[0.001, -L], [0.025, -L + 0.007], [0.028, -L + 0.055], [0.037, -0.08], [0.036, -0.02], [0.001, 0.02]]);
-      b.box(SK, 0.028, 0.078, 0.068, 0, -L - 0.042, 0.004);
-      b.box(SK, 0.022, 0.07, 0.062, inw * 0.006, -L - 0.112, 0.006, 0, 0, inw * 0.28);
-      b.box(SK, 0.02, 0.05, 0.02, inw * 0.01, -L - 0.05, 0.04, -0.45, 0, inw * 0.2);
-      if (side < 0) b.ring(GD, 0.031, 0.004, 0, -L + 0.012, 0);
-      else b.ring(BL, 0.03, 0.005, 0, -L + 0.015, 0);
-    } else {
-      b.sph(SK, 0.042, 0, 0, 0);
-      b.lathe(SK, [[0.001, -L], [0.03, -L + 0.007], [0.034, -L + 0.06], [0.045, -0.08], [0.044, -0.02], [0.001, 0.02]]);
-      b.box(SK, 0.033, 0.088, 0.078, 0, -L - 0.046, 0.004);
-      b.box(SK, 0.027, 0.078, 0.072, inw * 0.007, -L - 0.12, 0.006, 0, 0, inw * 0.28);
-      b.box(SK, 0.024, 0.056, 0.024, inw * 0.012, -L - 0.054, 0.046, -0.45, 0, inw * 0.2);
-      if (side > 0) { b.ring(BL, 0.037, 0.008, 0, -L + 0.02, 0); b.box(MT, 0.01, 0.026, 0.024, side * 0.04, -L + 0.02, 0); }
+    function tube(mat, region, bone, rings, segments, shape, open) {
+      // Split UV rows at clothing edges so the previous strip ends in its own color.
+      var row = b.seams.length, boundaries = [];
+      rings.forEach(function (r,i) {
+        r.seamGroup = r.region || region;
+        if (i && r.seamGroup !== rings[i-1].seamGroup) {
+          boundaries.push({row:row+i+boundaries.length,from:r.seamGroup,to:rings[i-1].seamGroup});
+        }
+      });
+      R.loftTube(b,{matSlot:mat,region:region,bone:bone,rings:rings,segments:segments || 12,
+        tile:mat === 'skin' ? 12 : 4,capStart:!open,capEnd:!open,shape:shape});
+      boundaries.forEach(function (edge) {
+        var pair = b.seams[edge.row], src = b.regions[edge.from];
+        var strip = src.splice(src.indexOf(pair[0]),pair[1]-pair[0]+1);
+        b.regions[edge.to].push.apply(b.regions[edge.to],strip);
+      });
     }
-    return b;
-  }
-  function buildHead(F) {
-    var b = new Builder(), s;
+    function band(mat,region,bone,x,y,z,w,h,d,n) {
+      tube(mat,region,bone,[ring(x,y-h/2,z,w,d),ring(x,y+h/2,z,w,d)],n);
+    }
+
+    R.addSculptedHead(b,{p:head,bone:11,skin:base.skin,hair:base.hair,lip:base.lips,
+      female:F,expression:F ? 'neutral' : 'stern'});
+    R.addLayeredHair(b,{p:head,bone:11,hair:base.hair,style:F ? 'pony' : 'short',bones:F ? [18,19,20] : undefined});
+    // Preserve the sculpt's painted skin details (nostrils, ear folds and lip line).
+    b.regions.lips = []; b.regions.stubble = [];
+    var skinRed = new THREE.Color(base.skin).convertSRGBToLinear().r;
+    var lip = new THREE.Color(base.lips).convertSRGBToLinear();
+    b.regions.skin = b.regions.skin.filter(function (i) {
+      if (Math.abs(b.color[i*3]-lip.r)<1e-6) { b.regions.lips.push(i); return false; }
+      if (Math.abs(b.color[i*3]-skinRed)>=1e-6) return false;
+      var y = b.position[3*i+1]-Y, z = b.position[3*i+2];
+      if (!F && y<.055 && z>.015) { b.regions.stubble.push(i); return false; }
+      return true;
+    });
+    [1,-1].forEach(function (s) {
+      R.addArticulatedHand(b,{p:[s*D.shX,W,0],bone:s>0?14:17,side:s,skin:base.skin,pose:s>0?'relaxed':'grip'});
+      // Primary colors identify shoe and midsole independently of their shared leather slot.
+      R.addSculptedFoot(b,{p:[s*D.hipX,D.foot,0],bone:s>0?4:7,side:s,style:F?'sneaker':'boot',
+        skin:base.skin,col:0xff0000,sole:0x00ff00});
+    });
+    var footwear = (b.regions.fabric || []).concat(b.regions.leather);
+    b.regions.shoe = footwear.filter(function (i) { return b.color[i*3] === 1; });
+    b.regions.sole = footwear.filter(function (i) { return b.color[i*3+1] === 1; });
+    b.regions.laces = b.regions.cotton;
+    delete b.regions.fabric; delete b.regions.leather; delete b.regions.cotton;
+    reduceDetail(b);
+
+    var waist = F ? .139 : .171;
+    var torso = [
+      ring(0,H-.104,0,.112,.073),ring(0,H-.065,-.005,.177,.113,null,[bump(PI-.55,.13,.05,.42),bump(PI+.55,.13,.05,.42)]),
+      ring(0,H,0,.185,.12,null,[bump(PI/2,.04,.045,.5),bump(-PI/2,.04,.045,.5)]),
+      ring(0,H+.06,0,waist+.018,.109,blend(1,8,.25)),
+      ring(0,H+.08,0,waist+.012,.106,blend(1,8,.5)),
+      ring(0,H+.148,-.004,waist,depth*.9,blend(1,8,.93),[bump(PI,-.08,.065,.5)]),
+      ring(0,H+.216,0,width*.92,depth,blend(8,9,.28)),
+      ring(0,S-.15,0,width,depth,blend(8,9,.7),[bump(.53,F ? .29:.12,.053,.38),bump(-.53,F ? .29:.12,.053,.38)]),
+      ring(0,S-.095,0,width,depth,blend(8,9,.94)),
+      ring(0,S-.055,0,width+.005,depth*.9,blend(8,9,1)),
+      ring(0,S,0,D.shX+.012,.081,blend(9,10,.05)),
+      ring(0,S+.032,0,.128,.067,blend(9,10,.19)),
+      ring(0,S+.048,0,.069,.059,blend(9,10,.42)),
+      ring(0,Y+.009,0,.054,.052,[{b:9,w:J.neck[0]},{b:10,w:J.neck[1]},{b:11,w:J.neck[2]}]),
+      ring(0,Y+.056,0,.055,.053,blend(10,11,.96))
+    ];
+    torso.slice(4,9).forEach(function (r) { r.matSlot='cotton'; r.region='top'; });
+    torso.slice(9,12).forEach(function (r) { r.matSlot=F?'skin':'cotton'; r.region=F?'skin':'top'; });
+    torso.slice(12).forEach(function (r) { r.matSlot='skin'; r.region='skin'; });
+    tube(pants,'bottom',1,torso,24,function (p,t,i) {
+      var front = Math.max(0,Math.cos(t));
+      if (F && i===9) p.y-=front*.035;
+      if (!F && i>=9 && i<=12) {
+        var opening = Math.pow(front,6);
+        p.y-=opening*[.025,.06,.082,.09][i-9];
+        p.z+=opening*(i-9)*.015;
+      }
+    });
+    band('leather','belt',1,0,H+.068,0,waist+.022,.043,.115,20);
+    band('metal','buckle',1,0,H+.068,.115,.034,.036,.008,8);
     if (!F) {
-      b.sph(SK, 0.105, 0, 0.13, 0, 0.9, 1, 1, 0, 0, 0, 16, 12);
-      b.sph(SK, 0.09, 0, 0.06, 0.018, 0.84, 0.62, 0.92, 0, 0, 0, 14, 10);
-      b.sph(SK, 0.03, 0, 0.03, 0.07, 1.3, 0.9, 0.9);
-      for (s = -1; s <= 1; s += 2) {
-        b.sph(SK, 0.028, s * 0.048, 0.098, 0.07, 1, 0.8, 0.8);
-        b.sph(EW, 0.016, s * 0.036, 0.13, 0.093, 1.15, 0.75, 0.6, 0, 0, 0, 10, 8);
-        b.sph(IR, 0.0085, s * 0.036, 0.13, 0.1, 1, 1, 0.5, 0, 0, 0, 8, 6);
-        b.box(SK, 0.036, 0.008, 0.012, s * 0.036, 0.143, 0.095);
-        b.box(BR, 0.042, 0.011, 0.012, s * 0.037, 0.158, 0.096, 0, 0, -s * 0.1);
-        b.sph(SK, 0.026, s * 0.094, 0.115, -0.005, 0.35, 0.75, 0.55);
-        b.box(HR, 0.012, 0.045, 0.022, s * 0.092, 0.118, 0.03);
+      tube('cotton','topAccent',9,[ring(0,S+.03,0,.104,.081),ring(0,S+.064,0,.075,.066)],16,
+        function (p,t) { var front=Math.pow(Math.max(0,Math.cos(t)),5); p.y-=front*.09; p.z+=front*.039; },true);
+      tube('cotton','topAccent',8,[ring(0,H+.08,.103,.012,.006,blend(1,8,.5)),
+        ring(0,H+.17,.117,.012,.006),ring(0,S-.16,.134,.012,.006,blend(8,9,.7)),ring(0,S-.068,.124,.012,.006,blend(8,9,1))],8);
+      for (var j=0;j<4;j++) {
+        var y=H+.13+j*.09;
+        band('metal','buckle',j<2?8:9,0,y,j===0 ? .115:j===1 ? .131:.14,.005,.009,.005,6);
       }
-      b.box(SK, 0.022, 0.052, 0.03, 0, 0.108, 0.098, -0.22, 0, 0);
-      b.sph(SK, 0.015, 0, 0.086, 0.112, 1.15, 0.9, 1);
-      b.sph(ST, 0.09, 0, 0.06, 0.018, 0.84 * 1.045, 0.62 * 1.045, 0.92 * 1.045, 0, 0, 0, 14, 10, PI * 0.42, PI * 0.58);
-      b.box(ST, 0.042, 0.01, 0.01, 0, 0.079, 0.104);
-      b.box(LP, 0.036, 0.009, 0.012, 0, 0.067, 0.104);
-      b.sph(HR, 0.111, 0, 0.136, -0.006, 0.92, 1, 1.02, -0.28, 0, 0, 16, 8, 0, PI * 0.48);
+      band('cotton','pattern',9,.095,S-.17,.121,.044,.087,.015,8);
+      band('cotton','topAccent',9,.095,S-.13,.123,.047,.014,.017,8);
     } else {
-      b.sph(SK, 0.1, 0, 0.128, 0, 0.9, 1, 1, 0, 0, 0, 16, 12);
-      b.sph(SK, 0.085, 0, 0.062, 0.016, 0.76, 0.6, 0.9, 0, 0, 0, 14, 10);
-      b.sph(SK, 0.022, 0, 0.034, 0.064, 1.1, 0.9, 0.9);
-      for (s = -1; s <= 1; s += 2) {
-        b.sph(SK, 0.026, s * 0.045, 0.1, 0.066, 1, 0.8, 0.8);
-        b.sph(EW, 0.0165, s * 0.034, 0.128, 0.088, 1.2, 0.8, 0.6, 0, 0, 0, 10, 8);
-        b.sph(IR, 0.009, s * 0.034, 0.128, 0.095, 1, 1, 0.5, 0, 0, 0, 8, 6);
-        b.box(BR, 0.036, 0.004, 0.008, s * 0.034, 0.139, 0.093, 0, 0, -s * 0.08);
-        b.box(BR, 0.022, 0.006, 0.01, s * 0.026, 0.154, 0.092, 0, 0, s * 0.12);
-        b.box(BR, 0.022, 0.005, 0.01, s * 0.046, 0.155, 0.086, 0, -s * 0.3, -s * 0.35);
-        b.sph(SK, 0.024, s * 0.09, 0.115, -0.005, 0.35, 0.75, 0.55);
-        b.torus(GD, 0.017, 0.0028, s * 0.094, 0.08, 0.0, 0, PI / 2, 0);
-        b.box(HR, 0.014, 0.11, 0.03, s * 0.086, 0.1, 0.05, 0, 0, s * 0.05);
-      }
-      b.box(SK, 0.017, 0.045, 0.024, 0, 0.108, 0.093, -0.25, 0, 0);
-      b.sph(SK, 0.012, 0, 0.088, 0.104, 1.15, 0.9, 1);
-      b.box(LP, 0.034, 0.008, 0.012, 0, 0.073, 0.092);
-      b.box(LP, 0.03, 0.01, 0.012, 0, 0.064, 0.091);
-      b.sph(HR, 0.107, 0, 0.134, -0.006, 0.93, 1, 1.04, -0.32, 0, 0, 16, 8, 0, PI * 0.55);
-      b.sph(HR, 0.097, 0, 0.118, -0.03, 0.95, 1.02, 0.85);
+      tube('cotton','topAccent',9,[ring(0,S-.062,0,.174,.102),ring(0,S-.051,0,.174,.101)],24,
+        function (p,t) { p.y-=Math.max(0,Math.cos(t))*.035; },true);
     }
-    return b;
-  }
-  function buildPony() {
-    var b = new Builder();
-    b.ring(BL, 0.022, 0.008, 0, -0.012, 0);
-    b.sph(HR, 0.03, 0, -0.03, 0, 1, 1.1, 0.9);
-    b.lathe(HR, [[0.001, -0.36], [0.008, -0.34], [0.022, -0.27], [0.033, -0.16], [0.036, -0.07], [0.026, -0.01], [0.001, 0.01]], 0, 0, 0, 1, 0.8);
-    return b;
+
+    var legFaces = [];
+    [1,-1].forEach(function (s) {
+      var x=s*D.hipX, hip=s>0?2:5, knee=hip+1, ankle=hip+2, K=H-D.thigh;
+      var start=b.faces[0].length;
+      function leg(y,r,d,w,bumps,z) { return ring(x,y,z||0,r,d,w,bumps); }
+      var legs=[
+        leg(D.foot-.012,.034,.038,blend(knee,ankle,1)),
+        leg(D.foot+.019,.035,.04,blend(knee,ankle,.33)),
+        leg(D.foot+.065,.037,.044,blend(knee,ankle,0),[bump(PI,.12,.06,.28)]),
+        leg(K-.21,.051,.059,null,[bump(0,.08,.12,.22)],-.009),
+        leg(K-.145,.061,.07,null,[bump(PI+s*.55,.14,.07,.46)],-.014),
+        leg(K-.105,.059,.064,null,[bump(PI-s*.55,.1,.05,.44)],-.009)
+      ];
+      J.knee.forEach(function (t,i) {
+        legs.push(leg(K+(i-2)*.033,.055+Math.abs(i-2)*.003,.059,blend(knee,hip,t),
+          i===2?[bump(0,.17,.032,.53),bump(PI,-.14,.027,.53)]:null));
+      });
+      legs.push(leg(K+.15,.077,.083,blend(hip,knee,0),[bump(s*.45,.1,.09,.55)]),
+        leg(H-.185,.085,.094,blend(hip,knee,0),[bump(PI,.09,.09,.65)]));
+      J.hip.slice().reverse().forEach(function (pair,i) {
+        var r=leg(H-.128+i*.074,.094-i*.005,.105-i*.008,blend(1,hip,pair[1]));
+        r.matSlot=pants; r.region='bottom'; legs.push(r);
+      });
+      tube(F?'skin':pants,'legs',knee,legs,16);
+      if (F) legFaces.push([start,b.faces[0].length]);
+      else {
+        band(pants,'bottom',hip,x+s*.082,H-.215,0,.025,.134,.069,8);
+        band(pants,'bottom',hip,x+s*.09,H-.16,0,.025,.028,.073,8);
+        band(pants,'bottom',knee,x,D.foot+.095,0,.049,.035,.052);
+      }
+      x=s*D.shX;
+      var sh=s>0?12:15, el=sh+1, hand=sh+2, E=S-D.upArm, size=F?1:1.19;
+      function arm(y,r,d,w,bumps) { return ring(x,y,0,r*size,d*size,w,bumps); }
+      var arms=[arm(W-.007,.019,.027,blend(el,hand,1)),arm(W+.008,.023,.029,blend(el,hand,J.wrist[1])),
+        arm(W+.065,.031,.036),arm(E-.091,.043,.047,null,[bump(s*1.3,.1,.065,.6)])];
+      J.elbow.forEach(function (t,i) {
+        arms.push(arm(E+(i-2)*.024,.036,.04,blend(el,sh,t),i===2?[bump(PI,.16,.031,.44)]:null));
+      });
+      arms.push(arm(E+.1,.045,.049,blend(sh,el,0),[bump(0,.17,.07,.64),bump(PI,.12,.072,.65)]),
+        arm(S-.115,.049,.054,blend(9,sh,.97)),arm(S-.061,.058,.061,blend(9,sh,.84),[bump(s*PI/2,.14,.048,.7)]),
+        arm(S-.012,.062,.066,[{b:8,w:J.shoulder[0]},{b:9,w:J.shoulder[1]},{b:sh,w:J.shoulder[2]}]),
+        ring(x-s*.015,S+.026,0,.049,.048,blend(9,sh,.22)),ring(x-s*.034,S+.038,0,.026,.029,blend(9,sh,.09)));
+      if (!F) arms.slice(9).forEach(function (r) { r.matSlot='cotton'; r.region='top'; });
+      tube('skin','skin',el,arms,14);
+      if (F) {
+        tube('cotton','top',9,[ring(s*.104,S-.104,.098,.022,.009),ring(s*.114,S,.067,.021,.008),
+          ring(s*.114,S+.039,0,.021,.008),ring(s*.114,S,-.067,.021,.008),ring(s*.104,S-.092,-.092,.022,.009)],8);
+        var hoop=[];
+        for (var i=0;i<=16;i++) hoop.push(ring(s*.091,Y+.075+.019*Math.cos(i*TAU/16),.014*Math.sin(i*TAU/16),.002,.002));
+        tube('metal','buckle',11,hoop,6);
+      }
+      if (F || s>0) band(s>0?'leather':'metal',s>0?'belt':'buckle',el,x,W+.043,0,.034*size,F ? .016:.03,.039*size);
+      if (!F && s>0) band('metal','buckle',el,x+.036,W+.043,0,.011,.04,.022);
+    });
+    // Only the leg triangles change material. Share every vertex buffer except color.
+    ch.geoShort=b.build();
+    if (F) {
+      legFaces.reverse().forEach(function (range) {
+        b.faces[4].push.apply(b.faces[4],b.faces[0].splice(range[0],range[1]-range[0]));
+      });
+      ch.geoLong=R.ensureUniqueColors(ch.geoShort);
+      ch.geoLong.clearGroups();
+      var indices=[];
+      b.faces.forEach(function (faces,slot) {
+        if (faces.length) ch.geoLong.addGroup(indices.length,faces.length,slot);
+        indices.push.apply(indices,faces);
+      });
+      ch.geoLong.setIndex(indices);
+    }
   }
 
   // weapons & phone: shared geometries, static palettes
@@ -444,43 +439,61 @@
   function zeroPose(o) { for (var i = 0; i < KEYS.length; i++) o[KEYS[i]] = 0; }
   function copyPose(dst, src) { for (var i = 0; i < KEYS.length; i++) dst[KEYS[i]] = src[KEYS[i]]; }
 
-  function pivot(parent, x, y, z) { var g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; }
-
   function buildCharacter(def) {
     var F = def.female, D = def.D;
     var ch = {
       id: def.id, name: def.name, female: F, D: D, base: def.base, outfits: def.outfits, outfit: 0, outfitSeed: 0,
-      pos: new V3(), yaw: 0, camYaw: 0, wIndex: 1, C: newPose(), T: newPose(), meshes: [], geos: [], weapons: [], parts: {},
+      pos: new V3(), yaw: 0, camYaw: 0, wIndex: 1, C: newPose(), T: newPose(), weapons: [], parts: {},
       phase: 0, lastStep: 0, idleKind: 0, idleT: 4 + Math.random() * 3, landT: 0, landDur: 0.25, prevYaw: 0, prevSpeed: 0,
-      runAmt: 0, pony: { a: 0.3, v: 0, z: 0, vz: 0 }, turnPh: 0, rag: null, phoneKind: 0, phoneT: 3 + Math.random() * 4,
-      seed: Math.random() * 10, grounded: true, moving: false, pal: []
+      runAmt: 0, pony: [], turnPh: 0, rag: null, phoneKind: 0, phoneT: 3 + Math.random() * 4,
+      seed: Math.random() * 10, grounded: true, moving: false
     };
-    for (var i = 0; i < NSLOT; i++) ch.pal.push(new THREE.Color());
-    var root = new THREE.Group(); root.rotation.order = 'YXZ'; ch.root = root;
-    function addMesh(parent, b) {
-      var geo = b.build(), m = new THREE.Mesh(geo, CHAR_MAT);
-      parent.add(m); ch.meshes.push(m); ch.geos.push(geo); return m;
+    var root = ch.root = new THREE.Group(), pr = ch.parts, bones = [];
+    root.rotation.order = 'YXZ';
+    function bone(name,parent,x,y,z) {
+      var joint = pr[name] = new THREE.Bone();
+      joint.name = name; joint.position.set(x,y,z || 0);
+      if (parent) pr[parent].add(joint);
+      bones.push(joint);
     }
-    var pr = ch.parts;
-    pr.pelvis = pivot(root, 0, D.hipY, 0); addMesh(pr.pelvis, buildPelvis(F));
-    pr.hipL = pivot(pr.pelvis, D.hipX, 0, 0); addMesh(pr.hipL, buildThigh(F, D, 1));
-    pr.hipR = pivot(pr.pelvis, -D.hipX, 0, 0); addMesh(pr.hipR, buildThigh(F, D, -1));
-    pr.kneeL = pivot(pr.hipL, 0, -D.thigh, 0); addMesh(pr.kneeL, buildShin(F, D));
-    pr.kneeR = pivot(pr.hipR, 0, -D.thigh, 0); addMesh(pr.kneeR, buildShin(F, D));
-    pr.spine = pivot(pr.pelvis, 0, D.spineY, 0); addMesh(pr.spine, buildTorso(F, D));
-    pr.head = pivot(pr.spine, 0, D.neckY, 0); addMesh(pr.head, buildHead(F));
-    if (F) { pr.pony = pivot(pr.head, 0, 0.19, -0.1); addMesh(pr.pony, buildPony()); }
-    pr.shL = pivot(pr.spine, D.shX, D.shY, 0); addMesh(pr.shL, buildUpperArm(F, D));
-    pr.shR = pivot(pr.spine, -D.shX, D.shY, 0); addMesh(pr.shR, buildUpperArm(F, D));
-    pr.elL = pivot(pr.shL, 0, -D.upArm, 0); addMesh(pr.elL, buildForeArm(F, D, 1));
-    pr.elR = pivot(pr.shR, 0, -D.upArm, 0); addMesh(pr.elR, buildForeArm(F, D, -1));
-    pr.handL = pivot(pr.elL, 0, -D.foreArm - 0.06, 0.01);
-    pr.handR = pivot(pr.elR, 0, -D.foreArm - 0.06, 0.01);
-    for (i = 0; i < WDEFS.length; i++) {
-      var wm = WGEO[i] ? new THREE.Mesh(WGEO[i], CHAR_MAT) : new THREE.Group();
+    bone('root',null,0,0);
+    bone('pelvis','root',0,D.hipY);
+    ['L','R'].forEach(function (side,i) {
+      bone('hip'+side,'pelvis',i?-D.hipX:D.hipX,0);
+      bone('knee'+side,'hip'+side,0,-D.thigh);
+      bone('ankle'+side,'knee'+side,0,-D.shin);
+    });
+    bone('spine','pelvis',0,D.spineY);
+    bone('chest','spine',0,.19);
+    bone('neck','chest',0,D.shY-.19);
+    bone('head','neck',0,D.neckY-D.shY);
+    ['L','R'].forEach(function (side,i) {
+      bone('sh'+side,'chest',i?-D.shX:D.shX,D.shY-.19);
+      bone('el'+side,'sh'+side,0,-D.upArm);
+      bone('hand'+side,'el'+side,0,-D.foreArm);
+    });
+    if (F) {
+      bone('pony','head',0,.18,-.123);
+      bone('pony2','pony',.008,-.074,-.042);
+      bone('pony3','pony2',-.01,-.074,-.024);
+      ch.pony = bones.slice(18).map(function (joint) { return {joint:joint,a:0,v:0,z:0,vz:0}; });
+    }
+    buildBody(ch,bones);
+    ch.mesh = new THREE.SkinnedMesh(ch.geoShort,G.charRig.getMaterials(true));
+    ch.mesh.name = def.id;
+    ch.mesh.frustumCulled = false;
+    root.add(ch.mesh); ch.mesh.add(pr.root);
+    root.updateMatrixWorld(true);
+    ch.mesh.bind(new THREE.Skeleton(bones));
+    // Local -Y follows the forearm and becomes +Z when raised to aim.
+    for (var i = 0; i < WDEFS.length; i++) {
+      var wm = WGEO[i] ? new THREE.Mesh(WGEO[i], propMaterials) : new THREE.Group();
+      wm.position.set(.024,-.042,.06);
       wm.visible = false; pr.handR.add(wm); ch.weapons.push(wm);
     }
-    ch.phone = new THREE.Mesh(PHONE_GEO, CHAR_MAT); ch.phone.visible = false; pr.handR.add(ch.phone);
+    ch.phone = new THREE.Mesh(PHONE_GEO, propMaterials);
+    ch.phone.position.set(.023,-.026,-.02);
+    ch.phone.visible = false; pr.handR.add(ch.phone);
     var blobOpts = { color: 0x000000, transparent: true, opacity: 0.36, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
     var blobTex = getBlobTex();
     if (blobTex) blobOpts.map = blobTex;
@@ -490,22 +503,22 @@
     return ch;
   }
   function paintCharacter(ch) {
-    var o = ch.outfits[ch.outfit] || ch.outfits[0], b = ch.base, p = ch.pal;
-    p[SK].setHex(b.skin); p[HR].setHex(b.hair); p[TP].setHex(o.top); p[BT].setHex(o.bottom);
-    p[SH].setHex(o.shoe); p[SO].setHex(o.sole); p[EW].setHex(0xf1ede4); p[IR].setHex(b.iris); p[LP].setHex(b.lips);
-    p[BR].setHex(b.hair).multiplyScalar(0.85); p[GD].setHex(0xd8b04a); p[BL].setHex(o.belt || 0x2a1d14);
-    p[TA].setHex(o.top).multiplyScalar(0.72); p[BA].setHex(o.bottom).multiplyScalar(0.78);
-    p[LL].setHex(o.legsCovered ? o.bottom : b.skin);
-    p[ST].setHex(b.skin).lerp(new THREE.Color(b.hair), 0.42);
-    p[LC].setHex(0xeeeeee); p[PT].setHex(o.pattern != null ? o.pattern : o.top); p[MT].setHex(0x9a9ca0);
-    for (var i = 0; i < ch.geos.length; i++) paint(ch.geos[i], p);
+    var o = ch.outfits[ch.outfit] || ch.outfits[0];
+    ch.mesh.geometry = o.legsCovered ? ch.geoLong : ch.geoShort;
+    G.charRig.paintSlots(ch.mesh.geometry,Object.assign({},ch.base,o,{
+      stubble:new THREE.Color(ch.base.skin).lerp(new THREE.Color(ch.base.hair),.24).getHex(),
+      legs:ch.female && !o.legsCovered ? ch.base.skin : o.bottom,
+      topAccent:new THREE.Color(o.top).multiplyScalar(.82).getHex(),
+      pattern:o.pattern == null ? o.top : o.pattern,
+      buckle:ch.female ? 0xd8b04a : 0xa7a9ac, laces:0xe8dfce
+    }));
   }
 
   function applyShadowSettings() {
     var on = shadowsOn();
     for (var c = 0; c < CHL.length; c++) {
       var ch = CHL[c], i;
-      for (i = 0; i < ch.meshes.length; i++) { ch.meshes[i].castShadow = on; ch.meshes[i].receiveShadow = false; }
+      ch.mesh.castShadow = on; ch.mesh.receiveShadow = false;
       for (i = 0; i < ch.weapons.length; i++) ch.weapons[i].castShadow = on;
       ch.phone.castShadow = on;
     }
@@ -525,7 +538,11 @@
     if (i === wIndex && !silent) return;
     wIndex = i; if (act) act.wIndex = i;
     P.reloading = false; pumpT = 0;
-    if (muzzle) muzzle.position.y = WDEFS[i].mz || -0.3;
+    if (muzzle) {
+      muzzle.position.copy(act.weapons[i].position);
+      muzzle.position.y += WDEFS[i].mz || -.3;
+      muzzle.position.z += i===1 ? .005 : .01;
+    }
     fireCd = Math.max(fireCd, 0.25);
     syncWeapon();
     if (!silent) emit('weaponChanged', { weapon: P.weapon });
@@ -1275,7 +1292,10 @@
     pr.kneeL.rotation.x = C.kneeL; pr.kneeR.rotation.x = C.kneeR;
     pr.pelvis.position.set(C.hipShift, D.hipY + C.bodyY + drop, 0);
     pr.pelvis.rotation.set(0, C.hipYaw, C.hipSway);
-    pr.spine.rotation.set(C.lean, C.twist - C.hipYaw, C.sideLean - C.hipSway * 0.7);
+    var twist = C.twist - C.hipYaw, side = C.sideLean - C.hipSway * .7;
+    pr.spine.rotation.set(.35*C.lean,.35*twist,.35*side);
+    pr.chest.rotation.set(.45*C.lean,.45*twist,.45*side);
+    pr.neck.rotation.set(.2*C.lean,.2*twist,.2*side);
     pr.head.rotation.set(C.headX, C.headY, C.headZ);
     pr.shL.rotation.set(C.armLx, 0, C.armLz); pr.shR.rotation.set(C.armRx, 0, C.armRz);
     pr.elL.rotation.x = C.elbowL; pr.elR.rotation.x = C.elbowR;
@@ -1285,13 +1305,16 @@
       ch.root.rotation.z = r.side * (r.ang / (PI / 2));
     } else { ch.root.rotation.x = C.bodyRx; ch.root.rotation.z = C.bodyRz; }
     if (pr.pony) {
-      var p = ch.pony, sdt = Math.min(dt, 0.033);
-      var parentPitch = ch.root.rotation.x + C.lean + C.headX;
-      var tgt = Math.max(0.12, 0.22 + ch.runAmt * 0.55 - parentPitch) + Math.sin(ch.phase * 2) * 0.1 * ch.runAmt;
-      p.v += ((tgt - p.a) * 60 - p.v * 7) * sdt; p.a += p.v * sdt;
-      var tz = -C.hipSway * 1.5 - ch.root.rotation.z - C.headZ;
-      p.vz += ((tz - p.z) * 50 - p.vz * 6) * sdt; p.z += p.vz * sdt;
-      pr.pony.rotation.set(p.a, 0, p.z);
+      var sdt = Math.min(dt,.033), pitch = ch.root.rotation.x + C.lean + C.headX;
+      var sway = -C.hipSway*1.5 - ch.root.rotation.z - C.headZ;
+      for (i=0;i<3;i++) {
+        var p = ch.pony[i], ph = ch.phase - i*.55;
+        var tgt = Math.max(.04,.12 + ch.runAmt*.29 - pitch*.45) + Math.sin(ph*2)*.07*ch.runAmt;
+        var tz = sway*.45 + Math.sin(ph)*.1*ch.runAmt;
+        p.v += ((tgt-p.a)*(72-i*11)-p.v*10)*sdt; p.a += p.v*sdt;
+        p.vz += ((tz-p.z)*(60-i*9)-p.vz*9)*sdt; p.z += p.vz*sdt;
+        p.joint.rotation.set(p.a,0,p.z);
+      }
     }
   }
   function updateRagdoll(ch, dt) {
@@ -1342,6 +1365,7 @@
   //  MAIN UPDATE
   // =====================================================================
   function update(dt, game) {
+    if (G.charRig && G.world && typeof G.world.envIntensity === 'number') G.charRig.syncEnvIntensity(G.world.envIntensity);
     var st = S();
     if (!st || !G.state.running || !G.camera || !act) return;
     var inp = G.input || { keys: {}, mouseDX: 0, mouseDY: 0 };
@@ -1687,7 +1711,9 @@
     initialized = true;
     var st = S();
     LOWQ = !!(G.settings && G.settings.quality === 'low');
-    CHAR_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.04, envMapIntensity: 0.55 });
+    propMaterials = [[.31,.82],[.68,.06],[.55,.02]].map(function (pair) {
+      return new THREE.MeshStandardMaterial({vertexColors:true,roughness:pair[0],metalness:pair[1]});
+    });
     buildWeaponGeos();
     CH.lucia = buildCharacter(CDEF.lucia); CH.jason = buildCharacter(CDEF.jason);
     CHL = [CH.lucia, CH.jason];

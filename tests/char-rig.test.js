@@ -134,3 +134,85 @@ assert.strictEqual(copy.attributes.color.getX(0),1);
 assert.strictEqual(copy.attributes.color.getZ(0),a.color.getX(0));
 assert.strictEqual(palette.shirt,0x808080);
 console.log('PASS: char-rig r128 geometry, skinning, parts, shaders, materials and isolated colors');
+
+context.THREE = T;
+context.document = {};
+Game.scene = new T.Scene();
+Game.state = {player:{pos:new T.Vector3(),hp:100,yaw:0}};
+Game.world = {envIntensity:.7};
+Game.on = () => () => {};
+vm.runInNewContext(fs.readFileSync(require.resolve('../js/player.js'),'utf8'),context);
+Game.modules.player.init(Game);
+const player = Game.player;
+Game.camera = new T.PerspectiveCamera();
+Game.state.running = true;
+Game.input = {keys:{},rightDown:true};
+const meshes = [];
+Game.scene.traverse(obj => { if (obj.isSkinnedMesh) meshes.push(obj); });
+assert.strictEqual(meshes.length,2);
+for (const mesh of meshes) {
+  const id = mesh.name, bones = mesh.skeleton.bones, luna = id==='lucia';
+  assert.strictEqual(id,player.current);
+  assert.strictEqual(bones.length,luna?21:18);
+  assert(bones.every(b => b instanceof T.Bone));
+  assert.strictEqual(mesh.frustumCulled,false);
+  assert.strictEqual(mesh.material,R.getMaterials(true));
+  assert.strictEqual(mesh.castShadow,true);
+  const variants = new Set(), names = player.outfitNames(id);
+  assert.strictEqual(names.length,5);
+  assert(mesh.geometry.index.count/3 <= 18000);
+  const first = mesh.geometry.attributes.color.array.slice();
+  for (const name of names) {
+    assert(player.setOutfit(name,id));
+    const geo = mesh.geometry;
+    const regions = geo.userData.colorRegions;
+    for (const key of ['skin','hair','lips','top','bottom','legs','shoe','sole','laces','belt']) {
+      assert(regions[key].length>0,key);
+    }
+    const leg = regions.legs[0];
+    const material = geo.groups.find(group => geo.index.array.subarray(group.start,group.start+group.count).includes(leg));
+    const jeans = luna && [1,3].includes(names.indexOf(name));
+    assert.strictEqual(material.materialIndex,luna ? (jeans?4:0) : 6);
+    const expected = regions[luna && !jeans ? 'skin' : 'bottom'][0];
+    const colors = geo.attributes.color.array;
+    assert.deepStrictEqual(colors.slice(leg*3,leg*3+3),colors.slice(expected*3,expected*3+3));
+    if (!variants.has(geo)) {
+      validate(geo,bones.length-1);
+      geo.computeBoundingBox();
+      assert(Math.abs(geo.boundingBox.min.y)<.001);
+      const {skinIndex,position} = geo.attributes;
+      for (let i=0;i<position.count;i++) {
+        const indices = skinIndex.array.subarray(4*i,4*i+4);
+        assert(!(indices.some(v=>v>=2 && v<=4) && indices.some(v=>v>=5 && v<=7)));
+      }
+      for (const group of geo.groups) assert(mesh.material[group.materialIndex]);
+      variants.add(geo);
+    }
+    if (name!==names[0]) assert(!geo.attributes.color.array.every((v,i)=>v===first[i]));
+  }
+  assert.strictEqual(variants.size,luna?2:1);
+  player.setOutfit(names[0],id);
+  assert.deepStrictEqual(mesh.geometry.attributes.color.array,first);
+  const hand = bones[17], muzzle = hand.children.find(obj=>obj.type==='Object3D');
+  for (const weapon of [1,2,3]) {
+    player.selectWeapon(weapon);
+    const gun = hand.children[weapon];
+    gun.geometry.computeBoundingBox();
+    assert(Math.abs(muzzle.position.y-gun.position.y-gun.geometry.boundingBox.min.y)<.006);
+    assert(gun.material.every(m=>m.isMeshStandardMaterial));
+  }
+  player.pitch = 0;
+  for (let i=0;i<60;i++) {
+    Game.state.time = i/60;
+    Game.modules.player.update(1/60,Game);
+  }
+  Game.scene.updateMatrixWorld(true);
+  const forward = new T.Vector3(0,0,1).transformDirection(player.mesh.matrixWorld);
+  const barrel = new T.Vector3(0,-1,0).transformDirection(muzzle.matrixWorld);
+  assert(barrel.dot(forward)>.95);
+  assert(bones.every(b=>b.matrixWorld.elements.every(Number.isFinite)));
+  console.log('PASS: '+id+' '+mesh.geometry.index.count/3+' triangles, '+bones.length+' bones, 5 outfits');
+  if (luna) assert(player.switchTo('jason',{instant:true,force:true}));
+}
+Game.modules.player.update(1/60,Game);
+assert(Math.abs(R.getMaterials(true)[0].envMapIntensity-.385)<1e-6);
