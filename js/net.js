@@ -21,10 +21,10 @@
   let sendT, rainT, envTod, envRain, meleeCd, locSpeed, prevInit;
   const nowS = () => (globalThis.performance?.now?.() ?? Date.now()) / 1000;
   const emit = (name, data) => G.emit(name, data);
-  const colorOf = id => COLORS[(id | 0) & 7];
+  const colorOf = id => COLORS[((id | 0) % COLORS.length + COLORS.length) % COLORS.length];
   const character = name => name === 'jason' || name === 'jace' ? 'jace' : 'luna';
-  const rounded = v => [r2(v.x), r2(v.y), r2(v.z)];
-  const readVec = a => new V3(num(+a[0]), num(+a[1]), num(+a[2]));
+  const rounded = v => [r2(v.x), r2(v.y || 0), r2(v.z)];
+  const readVec = (a, z = 0) => new V3(num(+a[0]), num(+a[1]), num(+a[2], z));
   const isHost = () => session?.role === 'host';
   const wsProto = () => globalThis.location?.protocol === 'https:' ? 'wss://' : 'ws://';
   function defaultUrl() {
@@ -235,11 +235,12 @@
       }
       return;
     }
-    const av = p._av ||= buildAvatar(p), m = av.mesh;
+    const av = (p._av ||= buildAvatar(p)), m = av.mesh;
     m.position.copy(p.pos);
     m.rotation.y = p.yaw;
     if (p.dist >= 90) return;
-    m.castShadow = shadows && G.settings?.quality !== 'low';
+    const cast = shadows && G.settings?.quality !== 'low';
+    if (cast !== !!p._avSh) m.castShadow = p._avSh = cast;
     m.rotation.x = lerp(m.rotation.x, dead ? -1.5 : p.sw ? 1.15 : 0, min(1, dt * (dead || p.sw ? 8 : 10)));
     if (dead) {
       m.position.y += 0.18;
@@ -446,7 +447,8 @@
       ping();
       if (role) {
         emit('netRoom', { code, role });
-        current.resolve({ code, role });
+        current.resolve?.({ code, role });
+        current.resolve = current.reject = null;
       }
     },
     join({ player }) {
@@ -473,7 +475,7 @@
     shoot({ id, p, d, wp }) {
       if (!p || !d || (id | 0) === S.id) return;
       if (players[id | 0]) players[id | 0]._aimT = 1.2;
-      const pos = readVec(p), dir = new V3(num(+d[0]), num(+d[1]), num(+d[2], 1));
+      const pos = readVec(p), dir = readVec(d, 1);
       addTracer(pos, dir);
       emit('shoot', { pos, dir, weapon: String(wp || 'pistol'), fromAI: true, fromNet: true });
     },
@@ -517,8 +519,10 @@
     clearInterval(old.ping);
     try { old.request?.cancel?.(); } catch {}
     if (old.host) close(old.host);
-    else old.relay?.shutdown('room closed');
-    old.relay?.stop();
+    else if (old.relay) {
+      try { old.relay.shutdown('room closed'); } catch {}
+    }
+    try { old.relay?.stop(); } catch {}
     if (old.sock) {
       old.sock.onopen = old.sock.onmessage = old.sock.onerror = old.sock.onclose = null;
       close(old.sock);
@@ -537,7 +541,7 @@
     Object.assign(S, { id: 0, ping: 0, count: 0, room: null });
     setStatus(status, error);
     if (old?.reject) {
-      const zh = error || (status === 'offline' ? '已取消' : G.room.ERR.lost);
+      const zh = error || (status === 'offline' ? '已取消' : G.room?.ERR?.lost || '連線失敗');
       old.reject(Object.assign(new Error(zh), { zh }));
     }
   }
@@ -574,7 +578,7 @@
       current.lastRx = Date.now();
       let m;
       try { m = JSON.parse(ev.data); } catch { return; }
-      if (!m || !Object.hasOwn(messages, m.t)) return;
+      if (typeof m?.t !== 'string' || !Object.hasOwn(messages, m.t)) return;
       try { messages[m.t](m, nowS()); } catch (e) { console.error('[net] message error', e); }
     };
     if (sock.readyState === 1) sock.onopen();
@@ -630,7 +634,7 @@
   }
   function onDeath() {
     if (!S.connected) return;
-    const by = lastAtk && clock - lastAtk.t < 6 && lastAtk.id || null;
+    const by = lastAtk && clock - lastAtk.t < 6 && lastAtk.id ? lastAtk.id : null;
     sendRaw({ t: 'died', by, wp: by ? lastAtk.wp : '' });
     lastAtk = null;
   }
