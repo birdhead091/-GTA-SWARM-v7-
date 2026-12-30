@@ -1,150 +1,110 @@
 /* js/main.js */
-// Orchestrator: wires all swarm modules together (see ARCHITECTURE.md)
 (function () {
-  var G = window.Game;
-  var canvas = document.getElementById('game-canvas');
-  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.outputEncoding = THREE.sRGBEncoding;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
-  renderer.physicallyCorrectLights = true;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  var scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x87b8e8);
-  var camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 900);
-  camera.position.set(0, 8, 20);
-
-  G.renderer = renderer; G.scene = scene; G.camera = camera;
-  G.input = { keys: {}, mouseDX: 0, mouseDY: 0, mouseDown: false, rightDown: false, locked: false };
-
-  // IMPORTANT: modules may have captured Game.state at load time, so merge defaults into the SAME object.
-  var defaults = {
-    running: false, time: 0, timeOfDay: 0.35,
-    player: { pos: new THREE.Vector3(0, 0, 0), yaw: 0, hp: 100, maxHp: 100, money: 0, wanted: 0, vehicle: null, alive: true },
-    vehicles: [], peds: [], cops: []
+  const win = window, doc = document, T = THREE, G = win.Game, st = G.state;
+  const cv = doc.getElementById('game-canvas');
+  const ren = Object.assign(new T.WebGLRenderer({ canvas: cv, antialias: true }), { outputEncoding: T.sRGBEncoding, toneMapping: T.ACESFilmicToneMapping, toneMappingExposure: 1, physicallyCorrectLights: true });
+  Object.assign(ren.shadowMap, { enabled: true, type: T.PCFSoftShadowMap });
+  const scene = Object.assign(new T.Scene(), { background: new T.Color(0x87b8e8) });
+  const cam = new T.PerspectiveCamera(65, 1, 0.1, 900);
+  cam.position.set(0, 8, 20);
+  const resize = () => {
+    ren.setSize(win.innerWidth, win.innerHeight);
+    cam.aspect = win.innerWidth / win.innerHeight;
+    cam.updateProjectionMatrix();
   };
-  Object.keys(defaults).forEach(function (k) { if (G.state[k] === undefined) G.state[k] = defaults[k]; });
-
-  G.addMoney = function (n) { G.state.player.money = Math.max(0, G.state.player.money + n); G.emit('moneyChanged', { money: G.state.player.money }); };
-  G.damagePlayer = function (n, src) {
-    var p = G.state.player; if (!p.alive || !G.state.running) return;
-    p.hp = Math.max(0, p.hp - n);
-    G.emit('playerHurt', { amount: n, source: src });
+  ren.setPixelRatio(Math.min(win.devicePixelRatio || 1, 2));
+  resize();
+  const inp = { keys: {}, mouseDX: 0, mouseDY: 0, mouseDown: false, rightDown: false, locked: false };
+  const defs = {
+    running: false, time: 0, timeOfDay: 0.35, objective: null, weather: { rain: 0 }, radio: { station: 0, name: '' },
+    story: { activeMission: null }, helis: [], vehicles: [], peds: [], cops: [],
+    player: { pos: new T.Vector3(), yaw: 0, hp: 100, maxHp: 100, money: 0, wanted: 0, vehicle: null, alive: true }
   };
-  G.setWanted = function (lvl) {
-    lvl = Math.max(0, Math.min(5, Math.round(lvl)));
-    if (lvl !== G.state.player.wanted) { G.state.player.wanted = lvl; G.emit('wantedChanged', { level: lvl }); }
-  };
-  // v2: settings, shadows, pause
-  G.settings = { shadows: true, quality: 'high' };
-  G.state.paused = false;
-  G.state.weather = G.state.weather || { rain: 0 };
-  G.state.radio = G.state.radio || { station: 0, name: '' };
-  G.state.helis = G.state.helis || [];
-  G.pause = function (p) {
-    p = !!p; if (G.state.paused === p || !G.state.running) return;
-    G.state.paused = p; G.emit('pause', { paused: p });
-    if (p && document.exitPointerLock) try { document.exitPointerLock(); } catch (e) {}
-  };
-  G.setQuality = function (q) {
-    G.settings.quality = q; G.settings.shadows = (q === 'high');
-    renderer.shadowMap.enabled = G.settings.shadows;
-    renderer.setPixelRatio(q === 'high' ? Math.min(window.devicePixelRatio || 1, 2) : 1);
-    scene.traverse(function (o) { if (o.material) { var m = Array.isArray(o.material) ? o.material : [o.material]; m.forEach(function (x) { x.needsUpdate = true; }); } });
-    G.emit('settingsChanged', G.settings);
-  };
-  window.addEventListener('keydown', function (e) {
-    if (e.repeat) return;
-    if (e.code === 'F4') G.setQuality(G.settings.quality === 'high' ? 'low' : 'high');
-    if (e.code === 'F9' && G.setDebug) { e.preventDefault(); G.setDebug(!G.debug); }
-    if (e.code === 'KeyT' && G.state.running && !G.state.paused && !(G.state.net && G.state.net.status === 'online')) {
-      G.state.timeOfDay = (G.state.timeOfDay + 0.08) % 1; G.emit('timeSkipped', { timeOfDay: G.state.timeOfDay });
-    }
-    if (e.code === 'Escape' || e.code === 'KeyP') G.pause(!G.state.paused);
-  });
-  G.start = function () {
-    if (G.state.running) return;
-    G.state.running = true;
-    try { canvas.requestPointerLock(); } catch (e) {}
-    G.emit('start');
-  };
-
-  // input
-  window.addEventListener('keydown', function (e) {
-    G.input.keys[e.code] = true;
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'F3'].indexOf(e.code) >= 0) e.preventDefault();
-  });
-  window.addEventListener('keyup', function (e) { G.input.keys[e.code] = false; });
-  window.addEventListener('blur', function () { G.input.keys = {}; G.input.mouseDown = false; G.input.rightDown = false; });
-  document.addEventListener('pointerlockchange', function () { G.input.locked = document.pointerLockElement === canvas; });
-  window.addEventListener('mousemove', function (e) {
-    if (G.input.locked || G.input.mouseDown) { G.input.mouseDX += e.movementX || 0; G.input.mouseDY += e.movementY || 0; }
-  });
-  window.addEventListener('mousedown', function (e) {
-    if (e.target !== canvas && e.target.id !== 'ui-root') return;
-    if (e.button === 0) G.input.mouseDown = true;
-    if (e.button === 2) G.input.rightDown = true;
-    if (G.state.running && !G.input.locked) { try { canvas.requestPointerLock(); } catch (err) {} }
-  });
-  window.addEventListener('mouseup', function (e) {
-    if (e.button === 0) G.input.mouseDown = false;
-    if (e.button === 2) G.input.rightDown = false;
-  });
-  window.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-  window.addEventListener('resize', function () {
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
-  });
-
-  // v4: requestPointerLock() returns a promise in newer browsers; a refused lock is harmless
-  window.addEventListener('unhandledrejection', function (e) { if (e.reason && /pointer ?lock/i.test(String(e.reason.message || e.reason))) e.preventDefault(); });
-  var ORDER = ['world', 'vehicle', 'player', 'ai', 'story', 'net', 'ui', 'audio'];
-  G.state.timeScale = 1;          // v4: weapon wheel slow-motion etc.
-  G.state.search = null; G.state.objective = G.state.objective || null;
-  G.state.story = G.state.story || { activeMission: null };
-  ORDER.forEach(function (n) {
-    var m = G.modules[n];
-    if (!m) { console.warn('[main] module missing:', n); return; }
-    try { m.init && m.init(G); } catch (e) {
-      if (G.reportError) G.reportError('init:' + n, e);
-      else console.error('[main] init ' + n + ' failed', e);
+  for (const k in defs) if (st[k] === undefined) st[k] = defs[k];
+  Object.assign(st, { paused: false, timeScale: 1, search: null });
+  const pl = st.player;
+  const tryLock = (exit) => { try { exit ? doc.exitPointerLock() : cv.requestPointerLock(); } catch (e) {} };
+  Object.assign(G, {
+    renderer: ren, scene, camera: cam, input: inp, settings: { shadows: true, quality: 'high' },
+    addMoney: (n) => G.emit('moneyChanged', { money: (pl.money = Math.max(0, pl.money + n)) }),
+    damagePlayer(n, src) {
+      if (!pl.alive || !st.running) return;
+      pl.hp = Math.max(0, pl.hp - n);
+      G.emit('playerHurt', { amount: n, source: src });
+    },
+    setWanted: (lvl) => (lvl = G.u.clamp(Math.round(lvl), 0, 5)) !== pl.wanted && G.emit('wantedChanged', { level: (pl.wanted = lvl) }),
+    pause(p) {
+      if (st.paused === (p = !!p) || !st.running) return;
+      G.emit('pause', { paused: (st.paused = p) });
+      if (p) tryLock(true);
+    },
+    setQuality(q) {
+      const hi = q === 'high';
+      ren.shadowMap.enabled = hi;
+      ren.setPixelRatio(hi ? Math.min(win.devicePixelRatio || 1, 2) : 1);
+      scene.traverse((o) => o.material && [].concat(o.material).forEach((m) => (m.needsUpdate = true)));
+      G.emit('settingsChanged', Object.assign(G.settings, { quality: q, shadows: hi }));
+    },
+    start() {
+      if (st.running) return;
+      st.running = true;
+      tryLock();
+      G.emit('start');
     }
   });
-
-  var last = performance.now();
+  const togPause = () => G.pause(!st.paused);
+  const HOTKEYS = {
+    F4: () => G.setQuality(G.settings.quality === 'high' ? 'low' : 'high'),
+    F9: (e) => G.setDebug && (e.preventDefault(), G.setDebug(!G.debug)),
+    KeyT: () => st.running && !st.paused && st.net?.status !== 'online' && G.emit('timeSkipped', { timeOfDay: (st.timeOfDay = (st.timeOfDay + 0.08) % 1) }),
+    Escape: togPause, KeyP: togPause
+  };
+  const onMouse = (down) => (e) => {
+    if (down && e.target !== cv && e.target.id !== 'ui-root') return;
+    if (e.button === 0 || e.button === 2) inp[e.button ? 'rightDown' : 'mouseDown'] = down;
+    if (down && st.running && !inp.locked) tryLock();
+  };
+  const winEv = {
+    keydown: (e) => {
+      inp.keys[e.code] = true;
+      if (/^(Space|Arrow|F3$)/.test(e.code)) e.preventDefault();
+      if (!e.repeat) HOTKEYS[e.code]?.(e);
+    },
+    keyup: (e) => { inp.keys[e.code] = false; },
+    blur: () => Object.assign(inp, { keys: {}, mouseDown: false, rightDown: false }),
+    mousemove: (e) => (inp.locked || inp.mouseDown) && (inp.mouseDX += e.movementX || 0, inp.mouseDY += e.movementY || 0),
+    mousedown: onMouse(true), mouseup: onMouse(false), contextmenu: (e) => e.preventDefault(), resize,
+    unhandledrejection: (e) => /pointer ?lock/i.test(e.reason?.message || e.reason || '') && e.preventDefault()
+  };
+  for (const ev in winEv) win.addEventListener(ev, winEv[ev]);
+  doc.onpointerlockchange = () => { inp.locked = doc.pointerLockElement === cv; };
+  const ORDER = 'world vehicle player ai story net ui audio'.split(' ');
+  for (const n of ORDER) {
+    const m = G.modules[n];
+    if (!m) console.warn('[main] module missing:', n);
+    else try { m.init?.(G); } catch (e) { G.reportError('init:' + n, e); }
+  }
+  let last = performance.now();
   function frame(now) {
     requestAnimationFrame(frame);
-    var rawDt = Math.min(0.05, (now - last) / 1000); last = now;
-    var ts = G.state.timeScale; if (!(ts > 0 && ts <= 1)) ts = 1;
-    var dt = rawDt * ts; G.state.rawDt = rawDt;
-    if (G.state.running && !G.state.paused) G.state.time += dt;
-    ORDER.forEach(function (n) {
-      if (G.state.paused && n !== 'ui') return;
-      var m = G.modules[n];
-      if (m && m.update) {
-        try {
-          m.update(dt, G);
-        } catch (e) {
-          var errNow = Date.now();
-          if (!m._errLast || errNow - m._errLast >= 5000) {
-            var note = m._errSuppressed ? ('略過 ' + m._errSuppressed + ' 次重複錯誤') : '';
-            m._errLast = errNow;
-            m._errSuppressed = 0;
-            if (G.reportError) G.reportError('update:' + n, e, note);
-            else console.error('[main] update ' + n, e, note);
-          } else {
-            m._errSuppressed = (m._errSuppressed || 0) + 1;
-          }
-        }
+    const rawDt = st.rawDt = G.u.clamp((now - last) / 1000, 0, 0.05);
+    const dt = rawDt * (st.timeScale > 0 && st.timeScale <= 1 ? st.timeScale : 1);
+    last = now;
+    if (st.running && !st.paused) st.time += dt;
+    for (const n of ORDER) {
+      const m = (!st.paused || n === 'ui') && G.modules[n];
+      if (!m?.update) continue;
+      try { m.update(dt, G); } catch (e) {
+        const t = Date.now();
+        if (!m._errT || t - m._errT >= 5000) {
+          G.reportError('update:' + n, e, m._errN ? `略過 ${m._errN} 次重複錯誤` : '');
+          Object.assign(m, { _errT: t, _errN: 0 });
+        } else m._errN = (m._errN || 0) + 1;
       }
-    });
-    G.input.mouseDX = 0; G.input.mouseDY = 0;
-    renderer.render(scene, camera);
+    }
+    inp.mouseDX = inp.mouseDY = 0;
+    ren.render(scene, cam);
   }
   requestAnimationFrame(frame);
   console.log('[GTA-SWARM] ready');
 })();
-
