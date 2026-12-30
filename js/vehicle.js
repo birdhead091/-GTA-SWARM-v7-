@@ -753,17 +753,30 @@
     var pg = new THREE.PlaneGeometry(0.24, 0.14); pg.rotateY(PI);
     // rider (shown only while someone is riding): leather jacket, jeans, white helmet with dark visor
     var JK = [0.1, 0.1, 0.12], JN = [0.14, 0.2, 0.34], HL = [0.92, 0.92, 0.95], VS = [0.03, 0.03, 0.05], GL = [0.04, 0.04, 0.04], BT = [0.08, 0.06, 0.05];
-    riderP.push(boxPart(0.34, 0.16, 0.28, 0, 1.02, -0.3, { col: JN }));
-    riderP.push({ g: new THREE.BoxGeometry(0.38, 0.5, 0.22), m: mat4(0, 1.22, -0.155, 0.62, 0, 0), col: JK });
-    riderP.push(ell(0.15, 0.15, 0.17, 0, 1.6, 0.07, { col: HL }));
-    riderP.push(boxPart(0.2, 0.07, 0.05, 0, 1.6, 0.22, { col: VS }));
+    function riderLimb(x, y, z, x1, y1, z1, r0, r1, color) {
+      var axis = new THREE.Vector3(x1 - x, y1 - y, z1 - z);
+      var limb = new THREE.CylinderGeometry(r1, r0, axis.length(), 10);
+      var transform = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(_up, axis.normalize()));
+      riderP.push({ g: limb, m: transform.setPosition((x+x1)/2, (y+y1)/2, (z+z1)/2), col: color });
+    }
+    riderP.push(ell(.18, .105, .15, 0, 1.02, -.3, { col: JN }));
+    var jacket = new THREE.CylinderGeometry(.21, .16, .49, 14);
+    jacket.scale(1, 1, .67);
+    riderP.push({ g: jacket, m: mat4(0, 1.22, -.155, .62, 0, 0), col: JK });
+    riderP.push(ell(.225, .11, .14, 0, 1.405, -.02, { col: JK }));
+    riderP.push(ell(.15, .15, .17, 0, 1.6, .07, { col: HL }));
+    riderP.push(ell(.137, .055, .094, 0, 1.6, .161, { col: VS }));
     for (sg = -1; sg <= 1; sg += 2) {
-      riderP.push(beamPart(sg * 0.2, 1.4, 0.0, sg * 0.27, 1.2, 0.24, 0.1, { col: JK }));
-      riderP.push(beamPart(sg * 0.27, 1.2, 0.24, sg * 0.3, 1.07, 0.44, 0.085, { col: JK }));
-      riderP.push(boxPart(0.09, 0.09, 0.1, sg * 0.3, 1.06, 0.46, { col: GL }));
-      riderP.push(beamPart(sg * 0.13, 1.0, -0.28, sg * 0.21, 0.92, 0.12, 0.14, { col: JN }));
-      riderP.push(beamPart(sg * 0.21, 0.92, 0.12, sg * 0.21, 0.5, -0.1, 0.12, { col: JN }));
-      riderP.push(boxPart(0.11, 0.1, 0.24, sg * 0.21, 0.46, -0.06, { col: BT }));
+      riderP.push(ell(.076, .079, .08, sg*.2, 1.4, 0, { col: JK }));
+      riderLimb(sg*.2, 1.4, 0, sg*.27, 1.2, .24, .071, .054, JK);
+      riderP.push(ell(.056, .059, .057, sg*.27, 1.2, .24, { col: JK }));
+      riderLimb(sg*.27, 1.2, .24, sg*.3, 1.07, .44, .055, .041, JK);
+      riderP.push(ell(.052, .054, .069, sg*.3, 1.06, .46, { col: GL }));
+      riderLimb(sg*.13, 1, -.28, sg*.21, .92, .12, .095, .075, JN);
+      riderP.push(ell(.078, .079, .079, sg*.21, .92, .12, { col: JN }));
+      riderLimb(sg*.21, .92, .12, sg*.21, .5, -.1, .074, .054, JN);
+      riderP.push(ell(.064, .08, .07, sg*.21, .51, -.1, { col: BT }));
+      riderP.push(ell(.065, .055, .13, sg*.21, .46, -.06, { col: BT }));
     }
     var slots = [{ x: 0, y: wr, z: zf, front: true }, { x: 0, y: wr, z: zr, front: false }];
     farWheelParts(slots, wr, 0.13, trimP);
@@ -774,7 +787,7 @@
     T.bodyCut = Infinity; T.trimCut = T.trim.ranges.farW0 ? T.trim.ranges.farW0[0] : Infinity;
     T.glass = mergeParts(glassP, true).geo;
     T.fork = mergeParts(forkP).geo;
-    T.rider = mergeParts(riderP).geo;
+    T.rider = mergeParts(riderP, true).geo;
     T.cone = coneGeo([[0, 0.92, 1.0]]);
     return T;
   }

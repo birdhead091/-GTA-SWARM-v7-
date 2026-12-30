@@ -19,6 +19,7 @@ UNIT_TESTS = (
     "core-bus.test.js",
     "wanted-decay.test.js",
     "vehicle-durability.test.js",
+    "char-rig.test.js",
 )
 failures: list[str] = []
 

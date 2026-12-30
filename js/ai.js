@@ -1,5 +1,5 @@
 /* js/ai.js */
-/* ai.js v4 "Solara" - skinned 1-draw-call pedestrians with zone outfits & faces, life behaviours
+/* ai.js v4 "Solara" - skinned pedestrians with zone outfits & faces, life behaviours
    (joggers, bench sitters, chat groups, couples, vendors, phone filmers + Swarmgram posts, fist fights,
    gangs), wildlife (alligators, flamingos, seagulls), traffic (motorbikes/convertibles, AI boats),
    police with GTA-style search area, helis, roadblocks, busted, cash pickups. */
@@ -234,8 +234,8 @@
     return MATS[k] || (MATS[k] = new (stdMatCtor())({ vertexColors: true, roughness: 0.70, metalness: 0.08, envMapIntensity: 0.55, side: ds ? THREE.DoubleSide : THREE.FrontSide }));
   }
   function bone(parent, x, y, z) { var b = new THREE.Bone(); b.position.set(x, y, z); if (parent) parent.add(b); return b; }
-  function makeSkinned(geo, bones) {
-    var m = new THREE.SkinnedMesh(geo, skinMat());
+  function makeSkinned(geo, bones, materials) {
+    var m = new THREE.SkinnedMesh(geo, materials || skinMat());
     m.add(bones[0]);
     m.bind(new THREE.Skeleton(bones));
     m.rotation.order = 'YXZ';
@@ -632,6 +632,149 @@
     return { geo: g.build(), sx: sx, lx: lx };
   }
 
+  function humanGeoOrganic(L) {
+    var R = Game.charRig, b = R.createBuilder(12), blend = R.smoothBlendWeight;
+    var fem = L.sex === 'f', heavy = L.build === 'heavy', muscle = L.build === 'muscle', bw = L.bw || 1;
+    var sh = (fem?190:220)*bw*(muscle?1.1:1), waist = (fem?150:170)*bw*(heavy?1.16:1);
+    var hip = (fem?180:170)*bw*(heavy?1.1:1), sx = sh+50, lx = Math.max(85,hip*.58);
+    var skin = L.skin, hair = L.hairCol, top = L.top, dark = 0x17191e, gold = 0xe3b84a;
+    var cloth = /^(suit|swat|police|camo|hivis)$/.test(top)?'fabric':'cotton';
+    var pants = cloth==='fabric'?cloth:'denim', belly = heavy?168:119, chest = muscle?149:fem?139:126;
+    var vest = top==='swat'?0x303840:L.vestCol, bare = top==='none'||top==='bikini';
+    // Horizontal profiles in mm [height, width radius, depth radius, forward offset, lateral offset].
+    function tube(bone, mat, col, x, rows, n, weights, thin, uv) {
+      R.loftTube(b, { bone:bone, matSlot:mat, col:col, segments:n, thin:thin, tile:4, uv:uv,
+        capStart:true, capEnd:true,
+        rings:rows.map(function (r) {
+          return { p:[(x+(r[4]||0))/1000,r[0]/1000,(r[3]||0)/1000], rx:r[1]/1000, rz:r[2]/1000,
+            weights:weights && weights(r[0]), matSlot:r[5], col:r[6] };
+        }),
+        shape:function (p,a,i) {
+          var r = rows[i];
+          p.set((x+(r[4]||0)+r[1]*Math.sin(a))/1000,r[0]/1000,((r[3]||0)+r[2]*Math.cos(a))/1000);
+        }
+      });
+    }
+    function oval(bone, mat, col, x,y,z,w,h,d,thin) {
+      tube(bone,mat,col,x,[[y-h,w*.32,d*.32,z],[y-h*.45,w*.9,d*.9,z],
+        [y+h*.3,w,d,z],[y+h,w*.36,d*.36,z]],6,null,thin,
+        mat==='eye'?function (p) { return [.5+(p.x*1000-x)/44,.5+(p.y*1000-y)/44]; }:null);
+    }
+    function trunk(y) { return blend(y-1010,105,1,6); }
+    tube(1,pants,L.botCol,0,[[810,hip*.73,83],[866,hip+10,118,-9],[926,hip+8,121,-6],[996,waist,111]],14);
+    if (L.bottom==='skirt') tube(1,pants,L.botCol,0,[[548,hip+61,171],[790,hip+32,142],[940,hip+15,127],[986,waist+5,116]],14);
+    tube(6,bare?'skin':vest?'fabric':cloth,bare?skin:vest||L.topCol,0,
+      [[964,waist+9,119],[1040,waist+3,belly],[1120,waist,belly],[1210,waist+9,belly*.94],
+       [1280,sh*.9,chest*.94],[1350,sh,chest,fem?9:4],[1415,sh+9,119],[1450,sh,99],
+       [1480,sh*.69,muscle?95:81],[1504,76,72]],14,trunk);
+    tube(6,'skin',skin,0,[[1480,72,69],[1528,60,63],[1592,68,69]],10);
+    if (top==='bikini') tube(6,'fabric',L.topCol,0,[[1260,sh*.94,140,9],[1350,sh+5,chest+6,9],[1380,sh+10,145,6]],14);
+    if (!bare) tube(6,cloth,top==='polo'?L.topCol2:L.topCol,0,[[1483,110,90],[1513,77,78]],12);
+    if (top==='hoodie') oval(6,cloth,L.topCol,0,1420,-109,163,99,70);
+    if (top==='stripe'||L.vestCol) {
+      for (var j=0;j<3;j++) {
+        var y=1050+j*144, w=j===2?sh+5:waist+15, d=j===2?chest+9:belly+9;
+        tube(6,cloth,L.vestCol?0xe5ebdf:L.topCol2,0,[[y,w,d,3],[y+30,w+3,d,3]],14,trunk);
+      }
+    }
+    if (top==='suit') {
+      tube(6,'cotton',0xfaf6ef,0,[[1260,15,12,chest],[1456,94,28,98]],8);
+      tube(6,'fabric',L.topCol2,0,[[1210,6,9,belly+16],[1270,30,15,chest+12],[1440,16,13,126],[1460,25,11,117]],6);
+    }
+    if (L.apron||top==='overalls'||top==='swat') {
+      tube(6,L.apron?'cotton':top==='swat'?'fabric':'denim',L.apron?0xf4efe2:top==='swat'?dark:L.botCol,0,
+        [[L.apron?680:990,waist+8,42,109],[1120,waist,44,belly-11],[1390,124,38,chest-12]],10,trunk);
+    }
+    if (L.belt) {
+      tube(1,'leather',L.belt,0,[[946,Math.max(hip,waist)+14,128],[988,waist+14,132]],14);
+      oval(1,'metal',0xb8ad96,0,967,131,35,22,8);
+    }
+    if (L.prop==='gun') oval(1,'leather',dark,hip+17,898,5,46,100,54);
+    if (top==='police') oval(6,'metal',gold,-84,1360,chest,29,37,12);
+    if (L.backpack) oval(6,'fabric',L.backpack,0,1260,-165,173,237,93);
+    if (L.sidebag) oval(1,'leather',L.sidebag,-hip-29,908,12,56,134,132);
+    if (L.chain) oval(6,'metal',gold,0,1320,chest+18,22,27,9);
+    if (L.camera) {
+      oval(6,'metal',dark,0,1190,belly+33,100,64,50);
+      oval(6,'metal',0x475567,0,1190,belly+78,40,39,22);
+    }
+    if (L.print) oval(6,cloth,L.print,0,1330,chest+8,71,61,12);
+    [-1,1].forEach(function (s) {
+      var x=s*lx, a=s*sx, thigh=s<0?2:4, arm=s<0?8:10;
+      var hem = {pants:0,shorts:650,trunks:740}[L.bottom];
+      var legs = [[79,51,57],[156,52,59],[284,69,78,-12],[360,74,82,-11],[445,65,70],
+        [480,69,77,8],[525,70,78,5],[650,83,94],[740,88,101],[831,94,112,-4],[920,90,103],[964,70,80]];
+      legs.forEach(function (r) {
+        r[1] *= bw;
+        if (r[0]>=hem) { r[5]=pants; r[6]=L.botCol; }
+      });
+      tube(thigh,'skin',skin,x,legs,10,function (y) {
+        return y<700?blend(y-480,83,thigh+1,thigh):blend(y-891,78,thigh,1);
+      });
+      tube(thigh+1,L.barefoot?'skin':'leather',L.barefoot?skin:L.shoeCol,x,
+        [[0,64,131,46],[25,73,141,46],[55,71,138,43],[85,62,101,17],[113,55,70],[L.boots?222:129,L.boots?70:49,L.boots?79:56]],10);
+      if (L.barefoot) for (var t=0;t<4;t++) oval(thigh+1,'skin',skin,x+s*(t*29-44),23,179-t*5,16,19,27);
+      var arms = [[866,36,39,16],[951,43,49,9],[1040,55,62],[1110,49,55],[1140,49,54,-4],
+        [1190,53,57],[1260,61,70],[1340,66,76],[1400,77,86,0,-s*12],[1440,76,78,0,-s*21],[1470,49,55,0,-s*35],[1483,24,32,0,-s*51]];
+      arms.forEach(function (r) {
+        r[1] *= bw;
+        if (L.sleeves==='long'||(L.sleeves==='short'&&r[0]>=1260)) { r[5]=cloth; r[6]=L.topCol; }
+      });
+      tube(arm,'skin',skin,a,arms,9,function (y) {
+        return y<1300?blend(y-1140,72,arm+1,arm):blend(y-1445,56,arm,6);
+      });
+      oval(arm+1,L.gloves?'leather':'skin',L.gloves||skin,a,817,23,41,82,50);
+      oval(arm+1,L.gloves?'leather':'skin',L.gloves||skin,a-s*26,833,63,20,42,23);
+      if (s<0&&/^(suit|polo|police)$/.test(top)) tube(arm+1,'metal',dark,a,[[880,43,47,15],[906,44,49,15]],8);
+      if (top==='suit'||top==='overalls'||L.apron||L.backpack||L.chain||L.camera) {
+        var lapel=top==='suit', chain=L.chain, strap=top==='overalls'?'denim':chain?'metal':'fabric';
+        tube(6,strap,lapel?shade(L.topCol,1.32):chain?gold:L.apron?0xffffff:top==='overalls'?L.botCol:dark,0,
+          [[L.camera?1200:1315,chain?5:20,12,chest+14,s*(L.backpack?127:15)],
+           [1400,lapel?36:chain?5:19,15,123,s*(L.backpack?130:65)],[1475,chain?5:23,20,72,s*101]],6);
+      }
+      if (top==='hawaii'||top==='camo'||top==='overalls'||top==='swat') {
+        for (var k=0;k<4;k++) oval(6,cloth,top==='swat'?0x414850:k%2?L.topCol2:L.topCol3||L.topCol2,s*(82+34*(k%2)),1100+80*k,k<2?belly-5:chest-7,36,27,16);
+      }
+    });
+    tube(7,'skin',skin,0,[[1532,46,55,39],[1551,73,85,21],[1600,96,104,7],[1653,107,117],
+      [1705,108,119,-4],[1752,96,108,-9],[1790,65,77,-9],[1803,25,32,-9]],14);
+    tube(7,'skin',skin,0,[[1618,14,11,116],[1632,17,20,117],[1678,8,9,111]],7,null,.30);
+    oval(7,'skin',L.lip,0,1589,111,31,7,6);
+    [-1,1].forEach(function (s) {
+      oval(7,'skin',skin,s*105,1638,0,17,35,19,.85);
+      oval(7,'eye',0xfff8ee,s*42,1661,107,23,11,10);
+      oval(7,'hair',hair,s*43,1686,106,29,6,8);
+      if (L.glasses) oval(7,'metal',L.glasses==='sun'?dark:0x829aa3,s*46,1661,121,45,26,8);
+    });
+    if (L.glasses) oval(7,'metal',dark,0,1669,125,17,4,5);
+    if (L.beard) oval(7,'hair',L.beard==='stubble'?shade(skin,.63):hair,0,1556,81,L.beard==='goatee'?36:77,L.beard==='full'?43:25,34);
+    var style=L.hairStyle, hat=L.hat;
+    if (style!=='bald') {
+      var puff=hat?0:style==='afro'?46:style==='curly'?24:style==='buzz'?0:10;
+      tube(7,'hair',hair,0,[[1699,112,123,-6],[1745,110+puff,121+puff,-9],[1788+puff,78+puff,91+puff,-9],[1811+puff,29,39,-9]],12);
+      if (style==='pony'||style==='bun') oval(7,'hair',hair,0,style==='bun'?1760:1580,-148,58,style==='bun'?60:171,57);
+      if (style==='long') oval(7,'hair',hair,0,1605,-96,121,186,62);
+      if (style!=='buzz') for (var h=-2;h<=2;h++) oval(7,'hair',hair,h*46,1701+puff/2,-73+Math.abs(h)*26,35+puff/2,style==='long'?190:72+puff,60+puff);
+    }
+    if (hat) {
+      var hc=hat==='helmet'?dark:L.hatCol, band=hat==='band'||hat==='bandana', brim=hat==='sun'?213:hat==='bucket'?162:139;
+      if (!band) tube(7,'fabric',hat==='captain'||hat==='trucker'?0xf5f5f5:hc,0,[[1706,129,144],[1760,132,145],[hat==='beanie'?1860:1813,99,109],[hat==='beanie'?1880:1832,41,51]],12);
+      tube(7,'fabric',hc,0,[[1698,130,145],[1731,133,146]],12);
+      if (/^(sun|bucket|hard)$/.test(hat)) tube(7,'fabric',hc,0,[[1694,brim,brim+14],[1715,131,145]],14);
+      if (/^(cap|trucker|captain|police)$/.test(hat)) oval(7,'fabric',/captain|police/.test(hat)?dark:hc,0,1702,L.capBack?-141:141,117,11,91);
+      if (/captain|police/.test(hat)) oval(7,'metal',gold,0,1757,145,24,28,7);
+      if (hat==='bandana') oval(7,'fabric',hc,0,1714,-149,38,28,28);
+      if (hat==='helmet') oval(7,'metal',0x263749,0,1661,113,111,44,36);
+    }
+    if (L.prop==='gun') {
+      tube(12,'metal',dark,sx,[[770,19,29,55],[861,22,32,64]],6);
+      tube(12,'metal',0x32363d,sx,[[841,24,117,136],[890,24,117,136]],8);
+    } else if (L.prop==='phone') tube(12,'metal',dark,sx,[[770,13,38,59],[905,13,38,59]],6);
+    var geo = b.build();
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,.95,0),2.3);
+    return { geo:geo, lx:lx/1000, sx:sx/1000 };
+  }
+
   function makeHumanRig(lx, sx) {
     var root = bone(null, 0, 0, 0), hips = bone(root, 0, 0.92, 0);
     var thL = bone(hips, -lx, 0, 0), shL = bone(thL, 0, -0.44, 0), thR = bone(hips, lx, 0, 0), shR = bone(thR, 0, -0.44, 0);
@@ -642,8 +785,8 @@
   }
 
   function makeHuman(L) {
-    var hg = humanGeo(L), arr = makeHumanRig(hg.lx, hg.sx);
-    var mesh = makeSkinned(hg.geo, arr);
+    var hg = Game.charRig ? humanGeoOrganic(L) : humanGeo(L), arr = makeHumanRig(hg.lx, hg.sx);
+    var mesh = makeSkinned(hg.geo, arr, Game.charRig && Game.charRig.getMaterials(true));
     var rig = { root: arr[0], hips: arr[1], thL: arr[2], shL: arr[3], thR: arr[4], shR: arr[5], spine: arr[6], head: arr[7], uaL: arr[8], faL: arr[9], uaR: arr[10], faR: arr[11], prop: arr[12] };
     rig.prop.scale.set(0.001, 0.001, 0.001);
     // v1/v3 compat (story.js handsUp uses userData.armL/armR)
@@ -660,6 +803,10 @@
   function recolor(mesh, fromHex, toHex) {
     var col = mesh && mesh.geometry && mesh.geometry.getAttribute && mesh.geometry.getAttribute('color');
     if (!col) return;
+    if (Game.charRig && mesh.geometry.userData && mesh.geometry.userData.colorRegions) {
+      Game.charRig.recolorRegion(mesh.geometry, fromHex, toHex);
+      return;
+    }
     var a = rgb(fromHex), b = rgb(toHex), arr = col.array;
     for (var i = 0; i < arr.length; i += 3) {
       if (Math.abs(arr[i] - a[0]) < 0.003 && Math.abs(arr[i + 1] - a[1]) < 0.003 && Math.abs(arr[i + 2] - a[2]) < 0.003) { arr[i] = b[0]; arr[i + 1] = b[1]; arr[i + 2] = b[2]; }
