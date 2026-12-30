@@ -1,0 +1,136 @@
+'use strict';
+const assert = require('assert');
+const T = require('../lib/three.min.js');
+const fs = require('fs');
+const vm = require('vm');
+const handlers = new Set();
+const Game = { on(name, fn) {
+  assert.strictEqual(name, 'settingsChanged');
+  handlers.add(fn);
+  return () => handlers.delete(fn);
+} };
+const source = fs.readFileSync(require.resolve('../js/char-rig.js'), 'utf8');
+const context = { window: { THREE: T, Game }, Float32Array, Uint16Array };
+vm.runInNewContext(source, context);
+vm.runInNewContext(source, context);
+assert.strictEqual(handlers.size, 1);
+const R = Game.charRig;
+assert.strictEqual(T.REVISION, '128');
+
+function validate(g, max = 7) {
+  const a = g.attributes;
+  assert(a.position.count > 0 && g.groups.length);
+  for (const [key, size] of Object.entries({
+    position:3, normal:3, uv:2, uv2:2, color:3, skinIndex:4, skinWeight:4, skinThin:1
+  })) {
+    assert.strictEqual(a[key].itemSize, size);
+    assert.strictEqual(a[key].count, a.position.count);
+    assert(a[key].array instanceof (key === 'skinIndex' ? Uint16Array : Float32Array));
+    assert(a[key].array.every(Number.isFinite));
+  }
+  assert.deepStrictEqual(a.uv.array, a.uv2.array);
+  assert(a.skinIndex.array.every(n => n <= max));
+  assert(a.skinWeight.array.every(w => w >= 0));
+  assert(g.index.array.every(n => n < a.position.count));
+  let offset = 0;
+  for (const group of g.groups) {
+    assert.strictEqual(group.start, offset);
+    assert(group.count > 0 && group.materialIndex >= 0 && group.materialIndex < 8);
+    offset += group.count;
+  }
+  assert.strictEqual(offset, g.index.count);
+  const v = new T.Vector3();
+  for (let i = 0; i < a.position.count; i++) {
+    assert(Math.abs(v.fromBufferAttribute(a.normal,i).length()-1) < 1e-5);
+    const w = a.skinWeight.array.subarray(4*i,4*i+4);
+    assert(Math.abs(w.reduce((a,b) => a+b,0)-1) < 1e-4);
+  }
+  return g;
+}
+const builder = R.createBuilder(7);
+R.loftTube(builder, {
+  segments:12, matSlot:'cotton', region:'shirt', capStart:true, capEnd:true,
+  rings:[
+    {p:[0,0,0],rx:.18,rz:.12,weights:[{b:2,w:0}]},
+    {p:[0,.25,0],rx:.17,rz:.14,weights:R.smoothBlendWeight(0,.1,2,3),
+      bumps:[{theta:0,amp:.2,sigS:.06,sigTheta:.4}]},
+    {p:[.04,.5,0],rx:.21,rz:.16,weights:[{b:99,w:1}]}
+  ]
+});
+const g = validate(builder.build()), a = g.attributes;
+assert.strictEqual(a.skinIndex.getX(0),2);
+assert.strictEqual(a.skinWeight.getX(13),.5);
+assert.strictEqual(a.skinIndex.getX(26),7);
+assert.strictEqual(a.uv.getY(13),.25);
+assert(a.uv.getX(12) > .9);
+assert(a.position.getZ(13) > .16);
+for (const i of [0,13,26]) {
+  assert.deepStrictEqual(a.normal.array.slice(i*3,i*3+3),a.normal.array.slice((i+12)*3,(i+13)*3));
+}
+assert.strictEqual(a.normal.getY(39),-1);
+const weights = [0,-1,NaN,0], indices = [3,4,5,6];
+R.normalizeWeights(indices,weights);
+assert.deepStrictEqual(weights,[1,0,0,0]);
+assert.strictEqual(indices[0],3);
+const top = R.normalizeInfluences([1,2,3,4,5].map(b => ({b,w:b})));
+assert.strictEqual(top.length,4);
+assert.strictEqual(top[0].b,5);
+
+function part(name, opts) {
+  const b = R.createBuilder(7);
+  R[name](b, Object.assign({bone:2},opts));
+  return validate(b.build());
+}
+const head = part('addSculptedHead',{female:true});
+const thin = head.attributes.skinThin.array;
+for (const value of [0,.15,.30,.85]) assert(thin.some(t => Math.abs(t-value)<1e-5));
+assert(head.groups.some(group => group.materialIndex===1 && group.count>100));
+assert(head.attributes.skinIndex.array.every((x,i) => i%4 || x===2));
+for (const style of ['long','pony','bun','short','buzz','curly','afro'])
+  part('addLayeredHair',{style,bones:[3,4,5,6]});
+assert(part('addPonytail',{bones:[3,4,5,6]}).attributes.skinWeight.array.some(w => w>0 && w<1));
+for (const pose of ['relaxed','grip']) part('addArticulatedHand',{pose});
+for (const style of ['sneaker','boot','loafer','barefoot']) part('addSculptedFoot',{style});
+
+const original = T.ShaderChunk.lights_physical_pars_fragment;
+const anchor = 'reflectedLight.directDiffuse += ( 1.0 - clearcoatDHR ) * irradiance * BRDF_Diffuse_Lambert( material.diffuseColor );';
+assert(original.includes(anchor));
+const mat = R.installSkin128(new T.MeshStandardMaterial());
+const shader = {...T.ShaderLib.standard};
+mat.onBeforeCompile(shader);
+assert.strictEqual(T.ShaderChunk.lights_physical_pars_fragment,original);
+assert(!shader.fragmentShader.includes(anchor));
+assert(shader.fragmentShader.includes('vSkinThin * pow') && shader.fragmentShader.includes('wrapS'));
+assert(shader.vertexShader.includes('vSkinThin=skinThin;') && shader.vertexShader.includes('#include <skinning_vertex>'));
+assert.strictEqual(mat.customProgramCacheKey(),'skin-wrap-r128-v1');
+for (const skinned of [true,false]) {
+  const set = R.getMaterials(skinned);
+  assert.strictEqual(set.length,8);
+  assert.strictEqual(set,R.getMaterials(skinned));
+  set.forEach((m,i) => {
+    assert.strictEqual(m.skinning,skinned);
+    assert.strictEqual(m.vertexColors,i!==1);
+  });
+  assert.strictEqual(set[1].map.encoding,T.sRGBEncoding);
+  assert.strictEqual(set[3].normalMap.encoding,T.LinearEncoding);
+  assert.strictEqual(set[0].roughnessMap.image.width,256);
+}
+handlers.forEach(fn => fn({quality:'low'}));
+assert(R.getMaterials(true).every(m => !m.normalScale.length()));
+R.setQuality(false);
+assert.strictEqual(R.getMaterials(false)[4].normalScale.x,.35);
+R.syncEnvIntensity(.5);
+assert.strictEqual(R.getMaterials(true)[0].envMapIntensity,.275);
+
+const palette = Object.freeze({shirt:0x808080});
+R.paintSlots(g,palette);
+R.paintSlots(g,palette);
+const copy = R.ensureUniqueColors(g);
+for (const key in a) assert.strictEqual(copy.attributes[key]===a[key],key!=='color');
+assert.strictEqual(copy.index,g.index);
+R.recolorRegion(copy,0x808080,0xff0080);
+assert(Math.abs(a.color.getX(0)-.21586)<1e-4);
+assert.strictEqual(copy.attributes.color.getX(0),1);
+assert.strictEqual(copy.attributes.color.getZ(0),a.color.getX(0));
+assert.strictEqual(palette.shirt,0x808080);
+console.log('PASS: char-rig r128 geometry, skinning, parts, shaders, materials and isolated colors');
