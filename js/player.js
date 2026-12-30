@@ -84,6 +84,13 @@
     if (w && typeof w.groundHeight === 'function') { try { h = +w.groundHeight(x, z) || 0; } catch (e) { h = 0; } }
     return h;
   }
+  function surfaceAt(x, z) {
+    var w = G.world;
+    if (w && typeof w.surfaceHeight === 'function') {
+      try { var h = +w.surfaceHeight(x, z); if (h === h) return h; } catch (e) {}
+    }
+    return groundAt(x, z);
+  }
   function groundUnder(x, z) { return waterAt(x, z) ? waterLevel() - 3 : groundAt(x, z); }
 
   // =====================================================================
@@ -474,11 +481,11 @@
       wm.visible = false; pr.handR.add(wm); ch.weapons.push(wm);
     }
     ch.phone = new THREE.Mesh(PHONE_GEO, CHAR_MAT); ch.phone.visible = false; pr.handR.add(ch.phone);
-    var blobOpts = { color: 0x000000, transparent: true, opacity: 0.36, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
+    var blobOpts = { color: 0x000000, transparent: true, opacity: 0.36, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
     var blobTex = getBlobTex();
     if (blobTex) blobOpts.map = blobTex;
     ch.blob = new THREE.Mesh(new THREE.CircleGeometry(0.55, 16), new THREE.MeshBasicMaterial(blobOpts));
-    ch.blob.rotation.x = -PI / 2; ch.blob.visible = false;
+    ch.blob.rotation.x = -PI / 2; ch.blob.visible = false; ch.blob.renderOrder = 3;
     paintCharacter(ch);
     return ch;
   }
@@ -1313,8 +1320,9 @@
     var base = shadowsOn() ? 0.22 : 0.36;
     var fade = 1 - h / 2.0;
     var sc = 1 / (1 + h * 0.35);
+    var surfY = Math.max(gy, surfaceAt(x, z));
     b.visible = true;
-    b.position.set(x, gy + 0.04, z);
+    b.position.set(x, surfY + 0.015, z);
     b.scale.set(sc, sc, sc);
     b.material.opacity = base * fade;
   }

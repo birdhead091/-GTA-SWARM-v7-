@@ -21,6 +21,7 @@
   var RH = 10;            // road half width
   var HALF = 40;          // block half extent (between road edges)
   var NS_Z0 = -360, NS_Z1 = 360, EW_X0 = -360, EW_X1 = 310;  // grid road extents
+  var VSEG = [[-340, -260], [-240, -160], [-140, -60], [-40, 40], [60, 140], [160, 240], [260, 340]];
   var BEACH_X = 326;      // sand starts (east of promenade + boardwalk)
   var SHORE_X = 380;      // ocean starts
   var WALL_X = HW;
@@ -669,6 +670,49 @@
     if (x > 300) { var D = deckAt(x, z); if (D) return D.h; }
     return 0;
   }
+  function surfaceHeight(x, z) {
+    var h = groundHeight(x, z);
+    if (h > 0.12 || isWater(x, z)) return h;
+    var sy = h, i, k;
+    if (x >= 318 && x <= 326 && z >= -360 && z <= 445) sy = Math.max(sy, 0.105);
+    if (z >= NS_Z0 && z <= NS_Z1) {
+      for (i = 0; i < XL.length; i++) if (Math.abs(x - XL[i]) <= RH) { sy = Math.max(sy, 0.112); break; }
+    }
+    if (sy < 0.112 && x >= EW_X0 && x <= EW_X1) {
+      for (i = 0; i < ZL.length; i++) if (Math.abs(z - ZL[i]) <= RH) { sy = Math.max(sy, 0.112); break; }
+    }
+    for (i = 0; i < blocks.length; i++) {
+      var B = blocks[i];
+      if (x >= B.cx - HALF && x <= B.cx + HALF && z >= B.cz - HALF && z <= B.cz + HALF) {
+        sy = Math.max(sy, B.park ? 0.092 : 0.078);
+        break;
+      }
+    }
+    if (x >= 260 && x <= 290) {
+      for (i = 0; i < VSEG.length; i++) if (z >= VSEG[i][0] && z <= VSEG[i][1]) { sy = Math.max(sy, 0.064); break; }
+    }
+    if (x >= 310 && x <= 318 && z >= -360 && z <= 445) sy = Math.max(sy, 0.078);
+    if ((x >= 260 && x <= 310 && z >= 360 && z <= 368) ||
+        (x >= 300 && x <= SHORE_X && z >= -368 && z <= -360) ||
+        (x >= -345 && x <= 300 && z >= -425 && z <= -411) ||
+        (x >= 255 && x <= 300 && z >= -425 && z <= -360)) sy = Math.max(sy, 0.064);
+    for (i = 0; i < stations.length; i++) {
+      var Q = stations[i].Q;
+      if (x >= Q.x0 && x <= Q.x1 && z >= Q.z0 && z <= Q.z1) { sy = Math.max(sy, 0.072); break; }
+    }
+    for (i = 0; i < localRoads.length; i++) {
+      var LR = localRoads[i], hw = LR.hw, ly = LR.kind === 'dirt' ? 0.05 : 0.102;
+      for (k = 0; k < LR.pl.length - 1; k++) {
+        var pa = LR.pl[k], pb = LR.pl[k + 1];
+        if (x >= Math.min(pa.x, pb.x) - hw && x <= Math.max(pa.x, pb.x) + hw &&
+            z >= Math.min(pa.z, pb.z) - hw && z <= Math.max(pa.z, pb.z) + hw) {
+          sy = Math.max(sy, ly);
+          break;
+        }
+      }
+    }
+    return sy;
+  }
 
   // ---------- traffic light logic (visual only) ----------
   var TL_CYC = 17;
@@ -719,6 +763,7 @@
     randomRoadPoint: randomRoadPoint,
     randomSidewalkPoint: randomSidewalkPoint,
     groundHeight: groundHeight,
+    surfaceHeight: surfaceHeight,
     trafficState: trafficState,
     nightFactor: 0,
     sunDir: { x: 0, y: 1, z: 0 },
@@ -1405,7 +1450,9 @@
       g.fillText(s[0], cx + 256, cy + 68);
       g.shadowBlur = 0;
     }
-    return mkTex(c, false);
+    var t = mkTex(c, false);
+    if (t && typeof THREE !== 'undefined' && THREE.sRGBEncoding !== undefined) t.encoding = THREE.sRGBEncoding;
+    return t;
   }
   function cellUV(n) {
     var cc = n % 2, r = Math.floor(n / 2), u0 = cc * 0.5 + 0.004, u1 = cc * 0.5 + 0.496;
@@ -1717,7 +1764,6 @@
       }
     }
     // Neon Beach: hotel-side sidewalk segments, pink promenade, wooden boardwalk, quays
-    var VSEG = [[-340, -260], [-240, -160], [-140, -60], [-40, 40], [60, 140], [160, 240], [260, 340]];
     for (i = 0; i < VSEG.length; i++) sidewalk.flat(260, VSEG[i][0], 290, VSEG[i][1], 0.06, cSw);
     sidewalk.flat(310, -360, 318, 445, 0.06, cProm);
     for (tt = -360; tt < 445; tt += 2.4) mark.flat(310, tt, 318, tt + 0.08, 0.075, hex(0xc99a8a));
