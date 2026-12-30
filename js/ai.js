@@ -769,6 +769,9 @@
       tube(7,'hair',hair,0,[[1699,112,123,-6],[1745,110+puff,121+puff,-9],[1788+puff,78+puff,91+puff,-9],[1811+puff,29,39,-9]],style==='long'?14:12);
       if (style==='pony'||style==='bun') oval(7,'hair',hair,0,style==='bun'?1760:1580,-148,58,style==='bun'?60:171,57);
       if (style==='long') {
+        // Bridge the gaps between the locks below the rear edge of the crown.
+        tube(7,'hair',hair,0,[[1580,94,48,-75],[1630,109,75,-56],
+          [1699,111,93,-40],[1730,99,83,-37]],14);
         for (var h=-2;h<=2;h++) {
           var side=Math.abs(h);
           tube(7,'hair',hair,h*45,[[1380+side*23,11,15,-145+side*27],
