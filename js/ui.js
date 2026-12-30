@@ -11,6 +11,7 @@
   var started = false, loadDone = false, pendingStart = false, loadT = 0;
   var best = 0, bestDirty = false, bestSaveT = 0;
   var lastHp = null, hurtAt = 0, lastRadio = null, lastDistrict = '', lastWeaponId = null, ringKey = '';
+  var lastEvadePct = -1, lastEvadeOn = false;
   var mapHeld = false, FM = 900, clockStr = '08:00';
   var H = { fx: 0, fz: -1, theta: 0, bearing: 0 };
   var mission = { idx: 0, pos: null, beam: null, active: false, done: 0, t: 0, n: 0, type: 'delivery', stage: 0,
@@ -265,6 +266,10 @@
     el.stars = $('div', 'ui-stars', '', tr);
     el.starEls = [];
     for (var i = 0; i < 5; i++) el.starEls.push($('span', null, '', el.stars, '★'));
+    el.evade = $('div', 'ui-evade', '', el.stars.parentNode);
+    $('span', null, 'ev-lbl', el.evade, '脫離視線中');
+    var evBar = $('div', null, 'ev-bar', el.evade);
+    el.evadeFill = $('i', 'ui-evade-fill', '', evBar);
     var cues = $('div', 'ui-cues', '', tr);
     el.cueHeli = $('span', null, '', cues, '直升機');
     el.cueRoad = $('span', null, '', cues, '路障');
@@ -1827,23 +1832,27 @@
     var wl = p.wanted | 0;
     for (var i = 0; i < 5; i++) el.starEls[i].classList.toggle('on', i < wl);
     var searching = false;
-    if (wl > 0) {
-      if (s.search !== undefined) searching = !!s.search; // v4: AI reports the search circle
-      else {
-        searching = true;
-        var near = 45 * 45, lists = [s.cops, s.vehicles];
-        for (var a = 0; a < 2 && searching; a++) {
-          var L = lists[a] || [];
-          for (var k = 0; k < L.length; k++) {
-            var o = L[k];
-            if (!o || !o.pos || (a === 1 && !o.isCop) || o.dead || o.alive === false) continue;
-            var dx = o.pos.x - p.pos.x, dz = o.pos.z - p.pos.z;
-            if (dx * dx + dz * dz < near) { searching = false; break; }
-          }
+    if (s.wantedSeen !== undefined) searching = wl > 0 && (s.wantedSeen === false || !!s.search);
+    else if (s.search !== undefined) searching = !!s.search; // v4: AI reports the search circle
+    else if (wl > 0) {
+      searching = true;
+      var near = 45 * 45, lists = [s.cops, s.vehicles];
+      for (var a = 0; a < 2 && searching; a++) {
+        var L = lists[a] || [];
+        for (var k = 0; k < L.length; k++) {
+          var o = L[k];
+          if (!o || !o.pos || (a === 1 && !o.isCop) || o.dead || o.alive === false) continue;
+          var dx = o.pos.x - p.pos.x, dz = o.pos.z - p.pos.z;
+          if (dx * dx + dz * dz < near) { searching = false; break; }
         }
       }
     }
     el.stars.classList.toggle('flash', searching);
+    var showEvade = wl > 0 && ((s.evadeProgress || 0) > 0 || (s.wantedSeen === false && !!s.search));
+    var evPct = Math.round(Math.max(0, Math.min(1, s.evadeProgress || 0)) * 100);
+    if (showEvade !== lastEvadeOn) { el.evade.classList.toggle('on', showEvade); lastEvadeOn = showEvade; }
+    if (showEvade && evPct !== lastEvadePct) { el.evadeFill.style.width = evPct + '%'; lastEvadePct = evPct; }
+    if (!showEvade) lastEvadePct = -1;
     el.cueHeli.classList.toggle('on', wl >= 4 || !!(s.helis && s.helis.length));
     el.cueRoad.classList.toggle('on', wl >= 5);
 

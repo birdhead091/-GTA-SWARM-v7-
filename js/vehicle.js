@@ -94,42 +94,147 @@
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     return new THREE.CanvasTexture(c);
   }
-  // plate atlas: 4x4 cells of 128x64; cells 0..14 = plates, cell 15 = pure white (lamp geometry samples it)
+  // plate atlas: 4x4 cells of 256x128; cells 0..14 = plates, cell 15 = pure white (lamp geometry samples it)
   var PLATE_CELLS = 15;
   function plateAtlas() {
-    var c = makeCanvas(512, 256); if (!c) return null;
+    var c = makeCanvas(1024, 512); if (!c) return null;
     var g = c.getContext('2d'), L = 'ABCDEFGHJKLMNPRSTUVWXYZ', D = '0123456789';
-    g.fillStyle = '#fff'; g.fillRect(0, 0, 512, 256);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 1024, 512);
     for (var n = 0; n < PLATE_CELLS; n++) {
-      var ox = (n % 4) * 128, oy = ((n / 4) | 0) * 64, t = '', i;
+      var ox = (n % 4) * 256, oy = ((n / 4) | 0) * 128, t = '', i;
       for (i = 0; i < 3; i++) t += L[(Math.random() * L.length) | 0];
       t += ' ';
       for (i = 0; i < 3; i++) t += D[(Math.random() * D.length) | 0];
       var yellow = n % 5 === 3;
-      g.fillStyle = yellow ? '#e8c441' : '#eef0ef'; g.fillRect(ox, oy, 128, 64);
-      g.strokeStyle = '#222'; g.lineWidth = 4; g.strokeRect(ox + 3, oy + 3, 122, 58);
-      g.fillStyle = '#e8578a'; g.fillRect(ox + 6, oy + 6, 116, 12);
-      g.fillStyle = '#fff'; g.font = 'bold 10px Arial'; g.textAlign = 'center'; g.fillText('SOLARA', ox + 64, oy + 16);
-      g.fillStyle = '#1a1a1a'; g.font = 'bold 34px monospace'; g.fillText(t, ox + 64, oy + 51);
+      var face = g.createLinearGradient(0, oy, 0, oy + 128);
+      if (yellow) { face.addColorStop(0, '#f5d65c'); face.addColorStop(0.55, '#e8c441'); face.addColorStop(1, '#c6a12c'); }
+      else { face.addColorStop(0, '#fbfcfb'); face.addColorStop(0.55, '#eef0ef'); face.addColorStop(1, '#d4d9d7'); }
+      g.fillStyle = face; g.fillRect(ox, oy, 256, 128);
+      // metallic border bevel
+      g.strokeStyle = '#1c1f24'; g.lineWidth = 8; g.strokeRect(ox + 4, oy + 4, 248, 120);
+      g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = 2; g.strokeRect(ox + 10, oy + 10, 236, 108);
+      g.strokeStyle = 'rgba(40,46,54,0.35)'; g.lineWidth = 1; g.strokeRect(ox + 14, oy + 14, 228, 100);
+      // SOLARA sunset header bar
+      var head = g.createLinearGradient(0, oy + 14, 0, oy + 44);
+      head.addColorStop(0, '#ff7aa8'); head.addColorStop(1, '#c03266');
+      g.fillStyle = head; g.fillRect(ox + 14, oy + 14, 228, 30);
+      g.fillStyle = '#fff'; g.font = 'bold 21px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('SOLARA', ox + 128, oy + 30);
+      // subtle dark corner mounting screws
+      var sx = [ox + 17, ox + 239], sy = [oy + 17, oy + 111];
+      for (i = 0; i < 4; i++) {
+        g.fillStyle = '#3a3f47'; g.beginPath(); g.arc(sx[i & 1], sy[i >> 1], 4.5, 0, Math.PI * 2); g.fill();
+        g.fillStyle = 'rgba(210,220,230,0.55)'; g.beginPath(); g.arc(sx[i & 1] - 1.2, sy[i >> 1] - 1.2, 1.4, 0, Math.PI * 2); g.fill();
+      }
+      // crisp bold monospace registration
+      g.fillStyle = '#15171a'; g.font = 'bold 64px "Courier New",Consolas,monospace';
+      g.fillText(t, ox + 128, oy + 86);
     }
-    return new THREE.CanvasTexture(c);
+    var tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    return tex;
   }
-  // cheap shared environment: 6 small canvases (sky / horizon glow / skyline silhouettes / asphalt)
+  // shared 256px cubemap: golden-hour Solara sky / zenith clouds / skyline & palms / speckled asphalt
   function envTexture() {
     if (!makeCanvas(1, 1) || !THREE.CubeTexture) return null;
-    var faces = [], f, i;
+    var S = 256, faces = [], f, i;
     for (f = 0; f < 6; f++) {
-      var c = makeCanvas(64, 64), g = c.getContext('2d');
-      if (f === 2) { var gs = g.createRadialGradient(32, 32, 4, 32, 32, 46); gs.addColorStop(0, '#e9f3ff'); gs.addColorStop(1, '#8fb6e0'); g.fillStyle = gs; g.fillRect(0, 0, 64, 64); }
-      else if (f === 3) { g.fillStyle = '#26272a'; g.fillRect(0, 0, 64, 64); }
-      else {
-        var gr = g.createLinearGradient(0, 0, 0, 64);
-        gr.addColorStop(0, '#7fa9d8'); gr.addColorStop(0.42, '#cfe0ef'); gr.addColorStop(0.5, '#ffe6c8'); gr.addColorStop(0.53, '#4a4d55'); gr.addColorStop(1, '#232428');
-        g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-        g.fillStyle = 'rgba(70,78,96,0.85)';
-        for (i = 0; i < 9; i++) { var bw = 4 + Math.random() * 7, bh = 3 + Math.random() * 14; g.fillRect(i * 7 + Math.random() * 3, 33 - bh, bw, bh); }
-        g.fillStyle = 'rgba(255,220,150,0.5)';
-        for (i = 0; i < 14; i++) g.fillRect((Math.random() * 64) | 0, 22 + ((Math.random() * 10) | 0), 1, 1);
+      var c = makeCanvas(S, S), g = c.getContext('2d');
+      if (f === 2) {
+        // top face: zenith sky gradient + soft layered cloud puffs
+        var zr = g.createRadialGradient(S / 2, S / 2, 6, S / 2, S / 2, S * 0.72);
+        zr.addColorStop(0, '#eef9ff'); zr.addColorStop(0.35, '#a6d5ff'); zr.addColorStop(0.72, '#4f93e0'); zr.addColorStop(1, '#2457a8');
+        g.fillStyle = zr; g.fillRect(0, 0, S, S);
+        for (i = 0; i < 28; i++) {
+          var px = Math.random() * S, py = Math.random() * S, pr = 16 + Math.random() * 48;
+          var pg = g.createRadialGradient(px, py, 0, px, py, pr);
+          pg.addColorStop(0, 'rgba(255,255,255,' + (0.10 + Math.random() * 0.16).toFixed(2) + ')');
+          pg.addColorStop(0.55, 'rgba(255,255,255,0.05)'); pg.addColorStop(1, 'rgba(255,255,255,0)');
+          g.fillStyle = pg; g.beginPath(); g.arc(px, py, pr, 0, Math.PI * 2); g.fill();
+        }
+      } else if (f === 3) {
+        // bottom face: dark speckled asphalt aggregate
+        g.fillStyle = '#232427'; g.fillRect(0, 0, S, S);
+        var ag = g.createRadialGradient(S / 2, S / 2, 8, S / 2, S / 2, S * 0.75);
+        ag.addColorStop(0, 'rgba(78,80,86,0.45)'); ag.addColorStop(1, 'rgba(14,15,18,0.15)');
+        g.fillStyle = ag; g.fillRect(0, 0, S, S);
+        for (i = 0; i < 1500; i++) {
+          var ax = Math.random() * S, ay = Math.random() * S, asz = 1 + Math.random() * 2.2;
+          var lum = 42 + ((Math.random() * 78) | 0);
+          g.fillStyle = 'rgba(' + lum + ',' + (lum + 2) + ',' + (lum + 6) + ',' + (0.16 + Math.random() * 0.34).toFixed(2) + ')';
+          g.fillRect(ax, ay, asz, asz);
+        }
+      } else {
+        // side faces: golden-hour sky -> sunset horizon -> ocean/asphalt bounce
+        var sky = g.createLinearGradient(0, 0, 0, S);
+        sky.addColorStop(0, '#26467e'); sky.addColorStop(0.24, '#5b86c6'); sky.addColorStop(0.40, '#c7b0c4');
+        sky.addColorStop(0.49, '#ffb978'); sky.addColorStop(0.55, '#ffdba0'); sky.addColorStop(0.60, '#f08f68');
+        sky.addColorStop(0.66, '#5a4f6c'); sky.addColorStop(0.76, '#242838'); sky.addColorStop(1, '#12151f');
+        g.fillStyle = sky; g.fillRect(0, 0, S, S);
+        var sunX = S * (0.24 + Math.random() * 0.52), sunY = S * 0.515;
+        var sg = g.createRadialGradient(sunX, sunY, 2, sunX, sunY, 92);
+        sg.addColorStop(0, 'rgba(255,248,214,0.95)'); sg.addColorStop(0.25, 'rgba(255,204,128,0.55)'); sg.addColorStop(1, 'rgba(255,150,80,0)');
+        g.fillStyle = sg; g.fillRect(0, 0, S, S * 0.68);
+        // soft distant clouds
+        for (i = 0; i < 18; i++) {
+          var cxx = Math.random() * S, cyy = S * (0.12 + Math.random() * 0.30), cw = 28 + Math.random() * 62, ch = 5 + Math.random() * 10;
+          var cg = g.createRadialGradient(cxx, cyy, 1, cxx, cyy, cw * 0.55);
+          cg.addColorStop(0, 'rgba(255,238,225,' + (0.16 + Math.random() * 0.22).toFixed(2) + ')');
+          cg.addColorStop(1, 'rgba(255,238,225,0)');
+          g.fillStyle = cg; g.beginPath(); g.ellipse(cxx, cyy, cw, ch, 0, 0, Math.PI * 2); g.fill();
+        }
+        // horizon haze band
+        var hz = g.createLinearGradient(0, S * 0.48, 0, S * 0.64);
+        hz.addColorStop(0, 'rgba(255,214,160,0)'); hz.addColorStop(0.45, 'rgba(255,214,160,0.34)'); hz.addColorStop(1, 'rgba(255,180,130,0)');
+        g.fillStyle = hz; g.fillRect(0, S * 0.48, S, S * 0.16);
+        // distant skyline layer
+        g.fillStyle = 'rgba(74,82,112,0.55)';
+        for (i = 0; i < 26; i++) { var fbw = 6 + Math.random() * 14, fbh = 10 + Math.random() * 36; g.fillRect(i * 10 + Math.random() * 5, S * 0.605 - fbh, fbw, fbh + 4); }
+        // crisp foreground skyline + lit window dots
+        var blds = [], bx = 0, horizon = S * 0.61;
+        while (bx < S) {
+          var bw = 12 + Math.random() * 26, bh = 18 + Math.random() * 64, top = horizon - bh;
+          g.fillStyle = 'rgba(21,25,41,0.95)'; g.fillRect(bx, top, bw, bh + 6);
+          g.fillStyle = 'rgba(54,60,86,0.55)'; g.fillRect(bx, top, bw, 2);
+          blds.push([bx, top, bw, bh]);
+          bx += bw + Math.random() * 4;
+        }
+        for (i = 0; i < blds.length; i++) {
+          var bd = blds[i];
+          for (var wy = bd[1] + 6; wy < horizon - 5; wy += 8) {
+            for (var wx = bd[0] + 3; wx < bd[0] + bd[2] - 3; wx += 7) {
+              if (Math.random() > 0.36) continue;
+              var neon = Math.random() < 0.24;
+              g.fillStyle = neon ? 'rgba(110,238,255,' + (0.34 + Math.random() * 0.46).toFixed(2) + ')'
+                : 'rgba(255,214,138,' + (0.34 + Math.random() * 0.52).toFixed(2) + ')';
+              g.fillRect(wx, wy, 2, 3);
+            }
+          }
+        }
+        // palm silhouettes
+        function palm(px2, py2, sc) {
+          g.strokeStyle = 'rgba(12,16,24,0.95)'; g.lineCap = 'round';
+          g.lineWidth = 3 * sc; g.beginPath(); g.moveTo(px2, py2);
+          g.quadraticCurveTo(px2 + 4 * sc, py2 - 24 * sc, px2 + 2 * sc, py2 - 46 * sc); g.stroke();
+          var tx = px2 + 2 * sc, ty = py2 - 46 * sc;
+          g.lineWidth = 2.2 * sc;
+          for (var a = -2.7; a <= 0.5; a += 0.72) {
+            g.beginPath(); g.moveTo(tx, ty);
+            g.quadraticCurveTo(tx + Math.cos(a) * 18 * sc, ty + Math.sin(a) * 12 * sc - 5 * sc,
+              tx + Math.cos(a) * 34 * sc, ty + Math.sin(a) * 18 * sc + 9 * sc);
+            g.stroke();
+          }
+        }
+        var pCount = 2 + ((Math.random() * 2) | 0);
+        for (i = 0; i < pCount; i++) palm(S * (0.08 + Math.random() * 0.84), horizon + 4 + Math.random() * 8, 0.9 + Math.random() * 0.35);
+        // ocean/asphalt lower bounce reflection
+        var low = g.createLinearGradient(0, horizon + 4, 0, S);
+        low.addColorStop(0, 'rgba(255,196,140,0.20)'); low.addColorStop(0.18, 'rgba(84,92,124,0.28)');
+        low.addColorStop(0.5, 'rgba(34,38,54,0.55)'); low.addColorStop(1, 'rgba(14,16,24,0.92)');
+        g.fillStyle = low; g.fillRect(0, horizon + 4, S, S - horizon - 4);
+        var refl = g.createLinearGradient(0, horizon + 5, 0, S * 0.92);
+        refl.addColorStop(0, 'rgba(255,214,158,0.32)'); refl.addColorStop(1, 'rgba(255,214,158,0)');
+        g.fillStyle = refl; g.fillRect(sunX - 18, horizon + 5, 36, S * 0.92 - horizon - 5);
       }
       faces.push(c);
     }
@@ -141,8 +246,8 @@
   function initMaterials() {
     if (M.trim) return;
     M.env = envTexture();
-    M.trim = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, metalness: 0.55, roughness: 0.38, envMap: M.env, envMapIntensity: 1 });
-    M.glass = new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 160, specular: 0xcfe4ff, transparent: true, opacity: 0.58, envMap: M.env, combine: THREE.MixOperation, reflectivity: 0.32 });
+    M.trim = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, metalness: 0.62, roughness: 0.30, envMap: M.env, envMapIntensity: 1.18 });
+    M.glass = new THREE.MeshPhongMaterial({ color: 0xffffff, vertexColors: true, shininess: 200, specular: 0xcfe4ff, transparent: true, opacity: 0.58, envMap: M.env, combine: THREE.MixOperation, reflectivity: 0.45 });
     M.atlas = plateAtlas();
     M.lamp = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, map: M.atlas });
     M.rider = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
@@ -738,9 +843,15 @@
       Math.random() < 0.5 ? [0.5, 0.08, 0.08] : [0.08, 0.1, 0.22], [0.95, 0.95, 0.96], ic, [0.55, 0.36, 0.2]];
     var info = { group: root, bodyG: bodyG, spec: s, tpl: T, wheels: [], front: [], pivots: [], casters: [], lampKey: -1, shadow: null, lod: -1, hoodGone: false,
       ls: { head: 0, tail: 0, sl: false, sr: false, pol: 0, nav: 0, dark: false } };
-    var metal = (type === 'police' || type === 'van' || type === 'truck') ? 0.15 : 0.4;
-    var bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, metalness: s.boat ? 0.05 : metal, roughness: s.boat ? 0.35 : 0.28, envMap: M.env, envMapIntensity: 1, side: THREE.DoubleSide });
+    var pbr = (type === 'sports' || type === 'convertible') ? { metalness: 0.52, roughness: 0.20, envMapIntensity: 1.25 }
+      : (type === 'sedan' || type === 'muscle') ? { metalness: 0.44, roughness: 0.24, envMapIntensity: 1.15 }
+      : (type === 'suv' || type === 'taxi') ? { metalness: 0.30, roughness: 0.30, envMapIntensity: 1.05 }
+      : (type === 'police' || type === 'van' || type === 'truck') ? { metalness: 0.18, roughness: 0.36, envMapIntensity: 0.95 }
+      : type === 'boat' ? { metalness: 0.06, roughness: 0.28, envMapIntensity: 1.10 }
+      : { metalness: 0.40, roughness: 0.26, envMapIntensity: 1.10 };
+    var bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, metalness: pbr.metalness, roughness: pbr.roughness, envMap: M.env, envMapIntensity: pbr.envMapIntensity, side: THREE.DoubleSide });
     info.bodyMat = bodyMat;
+    info.envBase = pbr.envMapIntensity;
     var bGeo = T.body.geo.clone(); setColors(bGeo, T.body.tone, cols);
     var body = new THREE.Mesh(bGeo, bodyMat); bodyG.add(body); info.body = body; info.bodyGeo = bGeo; info.bodySg = T.body.sg; info.casters.push(body);
     if (T.hood) { // hood on a pivot
@@ -1586,7 +1697,8 @@
       }
       var k = 0.5 + 0.5 * hpf; info.bodyMat.color.setRGB(k, k, k);
     }
-    if (abs(info.bodyMat.envMapIntensity - ENVI) > 0.02) info.bodyMat.envMapIntensity = ENVI;
+    var envi = ENVI * (info.envBase || 1);
+    if (abs(info.bodyMat.envMapIntensity - envi) > 0.02) info.bodyMat.envMapIntensity = envi;
     // wheels / fork / outboard
     v.wheelRot += v.speed * dt / (s.wr || 0.3);
     var i, sa = v.steerSm * s.steer * 0.8;
@@ -1716,8 +1828,9 @@
     WL = waterLevel();
     var day = clamp((0.27 - abs(tod - 0.5)) / 0.05, 0, 1);
     ENVI = 0.3 + 0.7 * day;
-    if (M.trim && abs(M.trim.envMapIntensity - ENVI) > 0.02) M.trim.envMapIntensity = ENVI;
-    if (M.glass) M.glass.reflectivity = 0.14 + 0.2 * day;
+    var trimEnvi = ENVI * 1.18;
+    if (M.trim && abs(M.trim.envMapIntensity - trimEnvi) > 0.02) M.trim.envMapIntensity = trimEnvi;
+    if (M.glass) M.glass.reflectivity = 0.45 * (0.45 + 0.55 * day);
     var sub = max(1, Math.ceil(dt / 0.0167)), sdt = dt / sub;
     var pp = st.player && st.player.pos, i, k;
     _pv = st.player && st.player.vehicle;
