@@ -679,7 +679,7 @@
     }
     function trunk(y) { return blend(y-1010,105,1,6); }
     tube(1,pants,L.botCol,0,[[810,hip*.73,83],[866,hip+10,118,-9],[926,hip+8,121,-6],[996,waist,111]],14);
-    if (L.bottom==='skirt') tube(1,pants,L.botCol,0,[[548,hip+61,171],[790,hip+32,142],[940,hip+15,127],[986,waist+5,116]],14);
+    if (L.bottom==='skirt') tube(1,pants,L.botCol,0,[[548,hip+72,235],[790,hip+32,142],[940,hip+15,127],[986,waist+5,116]],14);
     tube(6,bare?'skin':vest?'fabric':cloth,bare?skin:vest||L.topCol,0,
       [[964,waist+9,119],[1040,waist+3,belly],[1120,waist,belly],[1210,waist+9,belly*.94],
        [1280,sh*.9,chest*.94],[1350,sh,chest,fem?9:4],[1415,sh+9,119],[1450,sh,99],
@@ -721,6 +721,8 @@
       var hem = {pants:0,shorts:650,trunks:740}[L.bottom];
       var legs = [[79,51,57],[156,52,59],[284,69,78,-12],[360,74,82,-11],[445,65,70],
         [480,69,77,8],[525,70,78,5],[650,83,94],[740,88,101],[831,94,112,-4],[920,90,103],[964,70,80]];
+      // End inside the skirt, above the hem even at full stride.
+      if (L.bottom==='skirt') legs.splice(7,5,[620,70,75]);
       legs.forEach(function (r) { r[1] *= bw; });
       limb(thigh,x,legs,10,function (y) {
         return y<700?blend(y-480,83,thigh+1,thigh):blend(y-891,78,thigh,1);
@@ -763,11 +765,17 @@
     if (L.beard) oval(7,'hair',L.beard==='stubble'?shade(skin,.63):hair,0,1556,81,L.beard==='goatee'?36:77,L.beard==='full'?43:25,34);
     var style=L.hairStyle, hat=L.hat;
     if (style!=='bald') {
-      var puff=hat?0:style==='afro'?46:style==='curly'?24:style==='buzz'?0:10;
-      tube(7,'hair',hair,0,[[1699,112,123,-6],[1745,110+puff,121+puff,-9],[1788+puff,78+puff,91+puff,-9],[1811+puff,29,39,-9]],12);
+      var puff=hat||style==='long'?0:style==='afro'?46:style==='curly'?24:style==='buzz'?0:10;
+      tube(7,'hair',hair,0,[[1699,112,123,-6],[1745,110+puff,121+puff,-9],[1788+puff,78+puff,91+puff,-9],[1811+puff,29,39,-9]],style==='long'?14:12);
       if (style==='pony'||style==='bun') oval(7,'hair',hair,0,style==='bun'?1760:1580,-148,58,style==='bun'?60:171,57);
-      if (style==='long') oval(7,'hair',hair,0,1605,-96,121,186,62);
-      if (style!=='buzz') for (var h=-2;h<=2;h++) oval(7,'hair',hair,h*46,1701+puff/2,-73+Math.abs(h)*26,35+puff/2,style==='long'?190:72+puff,60+puff);
+      if (style==='long') {
+        for (var h=-2;h<=2;h++) {
+          var side=Math.abs(h);
+          tube(7,'hair',hair,h*45,[[1380+side*23,11,15,-145+side*27],
+            [1480,32,37,-120+side*31],[1630,38,49,-98+side*34],
+            [1710,33,42,-84+side*30,-h*4],[1760,19,24,-65+side*23,-h*12]],8);
+        }
+      } else if (style!=='buzz') for (var jh=-2;jh<=2;jh++) oval(7,'hair',hair,jh*46,1701+puff/2,-73+Math.abs(jh)*26,35+puff/2,72+puff,60+puff);
     }
     if (hat) {
       var hc=hat==='helmet'?dark:L.hatCol, band=hat==='band'||hat==='bandana', brim=hat==='sun'?213:hat==='bucket'?162:139;
@@ -837,6 +845,8 @@
     if (speed > 0.15) {
       o.ph = (o.ph || 0) + dt * (3 + speed * 1.7);
       var amp = Math.min(1.0, 0.3 + speed * 0.14), s = Math.sin(o.ph), run = speed > 3;
+      // The knee-length skirt is bound to the hips and limits stride.
+      if (o.look && o.look.bottom==='skirt') amp = Math.min(amp,0.26);
       tL = s * amp; tR = -s * amp;
       sL = Math.max(0, Math.sin(o.ph + 1.2)) * amp * 1.3;
       sR = Math.max(0, -Math.sin(o.ph + 1.2)) * amp * 1.3;
