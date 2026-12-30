@@ -272,161 +272,107 @@
   };
 
   function chance(p) { return Math.random() < p; }
+  const uniform = { shoeCol: 0x0a0a0a, belt: 0x0a0a0a, prop: 'gun', kid: false, elder: false };
+  const workBoots = { shoeCol: 0x3a2a18, boots: true };
+  const skirtOrPants = L => L.sex === 'f' && chance(.5) ? 'skirt' : 'pants';
+  const sunglasses = probability => () => chance(probability) ? 'sun' : null;
+  const hatColor = palette => L => L.hat ? pick(palette) : L.hatCol;
+  const fullBeard = probability => L => L.sex === 'm' && chance(probability) ? 'full' : L.beard;
+
+  // Resolve each outfit in order. Arrays are palettes, functions can use earlier choices.
   const ARCH = {
-    business(L, fem) {
-      Object.assign(L, {
-        top: 'suit', topCol: pick(SUITS), topCol2: pick(TIES), sleeves: 'long',
-        bottom: fem && chance(0.5) ? 'skirt' : 'pants'
-      });
-      Object.assign(L, {
-        botCol: L.topCol, shoeCol: 0x111111, belt: 0x111111
-      });
-      if (chance(0.25)) L.glasses = 'reg';
-      if (L.hairStyle === 'afro' || L.hairStyle === 'curly') L.hairStyle = fem ? 'bun' : 'short';
-      if (chance(0.3)) L.sidebag = 0x3a2a1a;
+    business: {
+      top: 'suit', topCol: SUITS, topCol2: TIES, sleeves: 'long', bottom: skirtOrPants,
+      botCol: L => L.topCol, shoeCol: 0x111111, belt: 0x111111, glasses: () => chance(.25) ? 'reg' : null,
+      hairStyle: L => /^(afro|curly)$/.test(L.hairStyle) ? (L.sex === 'f' ? 'bun' : 'short') : L.hairStyle,
+      sidebag: () => chance(.3) ? 0x3a2a1a : undefined
     },
-    tourist(L) {
-      Object.assign(L, {
-        top: 'hawaii', topCol: pick(BRIGHT), topCol2: pick([0xffffff, 0xfff3b0, 0xffb703, 0x8ecae6]),
-        bottom: 'shorts', botCol: pick(SHORTS), shoeCol: pick([0xf0f0f0, 0x5a3a1a, 0x2a9df4]),
-        hat: pick(['sun', 'bucket', 'cap', null]), hatCol: pick([0xe9d8a6, 0xf4f1de, 0x2a9df4, 0xffffff])
-      });
-      if (chance(0.7)) L.camera = true;
-      if (chance(0.3)) L.backpack = pick(BRIGHT);
-      if (chance(0.5)) L.glasses = 'sun';
-      if (chance(0.3)) L.skin = 0xf2a08a;
+    tourist: {
+      top: 'hawaii', topCol: BRIGHT, topCol2: [0xffffff, 0xfff3b0, 0xffb703, 0x8ecae6],
+      bottom: 'shorts', botCol: SHORTS, shoeCol: [0xf0f0f0, 0x5a3a1a, 0x2a9df4],
+      hat: ['sun', 'bucket', 'cap', null], hatCol: [0xe9d8a6, 0xf4f1de, 0x2a9df4, 0xffffff],
+      camera: () => chance(.7) || undefined, backpack: () => chance(.3) ? pick(BRIGHT) : undefined,
+      glasses: sunglasses(.5), skin: L => chance(.3) ? 0xf2a08a : L.skin
     },
-    jogger(L) {
-      L.top = chance(0.5) ? 'tank' : 'tee';
-      Object.assign(L, {
-        sleeves: L.top === 'tank' ? 'none' : 'short', topCol: pick(BRIGHT), bottom: 'shorts',
-        botCol: pick([0x111111, 0x2c3e50, 0x555555]), shoeCol: pick(BRIGHT),
-        hat: chance(0.4) ? 'cap' : (chance(0.5) ? 'band' : null), hatCol: pick(BRIGHT)
-      });
-      if (chance(0.4)) L.glasses = 'sun';
-      L.prop = 'phone';
+    jogger: {
+      top: ['tank', 'tee'], sleeves: L => L.top === 'tank' ? 'none' : 'short',
+      topCol: BRIGHT, bottom: 'shorts', botCol: [0x111111, 0x2c3e50, 0x555555], shoeCol: BRIGHT,
+      hat: () => chance(.4) ? 'cap' : chance(.5) ? 'band' : null, hatCol: BRIGHT, glasses: sunglasses(.4)
     },
-    swim(L, fem) {
-      Object.assign(L, {
-        top: fem ? 'bikini' : 'none', bottom: fem ? 'bikini' : 'trunks', sleeves: 'none', swimCol: pick(SWIM)
-      });
-      Object.assign(L, {
-        botCol: L.swimCol, topCol: L.swimCol, barefoot: chance(0.5), shoeCol: pick(BRIGHT)
-      });
-      if (chance(0.55)) L.glasses = 'sun';
-      if (chance(0.25)) Object.assign(L, { hat: 'sun', hatCol: pick([0xe9d8a6, 0xf4f1de, 0xffffff]) });
+    swim: {
+      top: L => L.sex === 'f' ? 'bikini' : 'none', bottom: L => L.sex === 'f' ? 'bikini' : 'trunks',
+      sleeves: 'none', swimCol: SWIM, botCol: L => L.swimCol, topCol: L => L.swimCol,
+      barefoot: () => chance(.5), shoeCol: BRIGHT, glasses: sunglasses(.55),
+      hat: () => chance(.25) ? 'sun' : null, hatCol: hatColor([0xe9d8a6, 0xf4f1de, 0xffffff])
     },
-    beachwear(L, fem) {
-      Object.assign(L, {
-        top: 'tank', sleeves: 'none', topCol: pick(BRIGHT.concat(PASTEL)),
-        bottom: fem && chance(0.4) ? 'skirt' : 'shorts', botCol: pick(SHORTS), shoeCol: pick(BRIGHT)
-      });
-      if (chance(0.6)) L.glasses = 'sun';
-      L.hat = pick(['cap', 'sun', null, null]);
-      L.hatCol = pick(BRIGHT);
-      if (!fem && chance(0.3)) L.chain = true;
+    beachwear: {
+      top: 'tank', sleeves: 'none', topCol: BRIGHT.concat(PASTEL),
+      bottom: L => L.sex === 'f' && chance(.4) ? 'skirt' : 'shorts', botCol: SHORTS, shoeCol: BRIGHT,
+      glasses: sunglasses(.6), hat: ['cap', 'sun', null, null], hatCol: BRIGHT,
+      chain: L => L.sex === 'm' && chance(.3) || undefined
     },
-    sailor(L, fem) {
-      Object.assign(L, {
-        top: chance(0.6) ? 'stripe' : 'polo', topCol: 0xf4f4f4, topCol2: 0x1d3557,
-        bottom: chance(0.5) ? 'pants' : 'shorts', botCol: pick([0x1d3557, 0xf0f0f0, 0x23395d]), shoeCol: 0x6b4226,
-        hat: chance(0.35) ? 'captain' : (chance(0.5) ? 'cap' : null), hatCol: 0x1d3557
-      });
-      if (!fem && chance(0.4)) L.beard = 'full';
+    sailor: {
+      top: () => chance(.6) ? 'stripe' : 'polo', topCol: 0xf4f4f4, topCol2: 0x1d3557,
+      bottom: ['pants', 'shorts'], botCol: [0x1d3557, 0xf0f0f0, 0x23395d], shoeCol: 0x6b4226,
+      hat: () => chance(.35) ? 'captain' : chance(.5) ? 'cap' : null, hatCol: 0x1d3557, beard: fullBeard(.4)
     },
-    yacht(L) {
-      Object.assign(L, {
-        top: 'polo', topCol: pick(PASTEL), topCol2: 0xffffff, bottom: 'shorts',
-        botCol: pick([0xf0f0f0, 0xc8b48a, 0x1d3557]), shoeCol: 0x8a5a2b, glasses: 'sun'
-      });
-      if (chance(0.3)) Object.assign(L, { hat: 'cap', hatCol: 0xffffff });
+    yacht: {
+      top: 'polo', topCol: PASTEL, topCol2: 0xffffff, bottom: 'shorts',
+      botCol: [0xf0f0f0, 0xc8b48a, 0x1d3557], shoeCol: 0x8a5a2b, glasses: 'sun',
+      hat: () => chance(.3) ? 'cap' : null, hatCol: L => L.hat ? 0xffffff : L.hatCol
     },
-    hunter(L, fem) {
-      const cm = pick(CAMO);
-      Object.assign(L, {
-        top: 'camo', topCol: cm[0], topCol2: cm[1], topCol3: 0x4a3b28, sleeves: 'long', bottom: 'pants',
-        botCol: chance(0.5) ? cm[0] : 0x4a3b28, shoeCol: 0x3a2a18, boots: true,
-        hat: pick(['trucker', 'cap', 'bucket']), hatCol: chance(0.5) ? cm[1] : 0xff6f00
-      });
-      if (!fem && chance(0.55)) L.beard = 'full';
+    hunter: {
+      top: 'camo', topCol3: 0x4a3b28, sleeves: 'long', botCol: L => chance(.5) ? L.topCol : L.topCol3,
+      ...workBoots, hat: ['trucker', 'cap', 'bucket'], hatCol: L => chance(.5) ? L.topCol2 : 0xff6f00,
+      beard: fullBeard(.55)
     },
-    overalls(L, fem) {
-      const fl = pick(FLANNEL);
-      Object.assign(L, {
-        top: 'overalls', topCol: fl[0], topCol2: fl[1], sleeves: chance(0.5) ? 'long' : 'short', bottom: 'pants',
-        botCol: 0x3b5b8a, shoeCol: 0x3a2a18, boots: true
-      });
-      if (chance(0.6)) Object.assign(L, { hat: 'trucker', hatCol: pick([0x2e7d32, 0xb01818, 0x1d3557, 0xff6f00]) });
-      if (!fem && chance(0.5)) L.beard = pick(['full', 'stubble']);
+    overalls: {
+      top: 'overalls', sleeves: ['long', 'short'], botCol: 0x3b5b8a, ...workBoots,
+      hat: () => chance(.6) ? 'trucker' : null,
+      hatCol: hatColor([0x2e7d32, 0xb01818, 0x1d3557, 0xff6f00]),
+      beard: L => L.sex === 'm' && chance(.5) ? pick(['full', 'stubble']) : L.beard
     },
-    worker(L) {
-      Object.assign(L, {
-        top: 'hivis', topCol: pick([0x5a6b7a, 0x2c3e50, 0xe0e0e0, 0x3b5b8a]),
-        vestCol: pick([0xff7b00, 0xd4ff00, 0xffd000]), sleeves: chance(0.5) ? 'long' : 'short', bottom: 'pants',
-        botCol: pick([0x3a3a3a, 0x2c3e50, 0x3b5b8a, 0x4a3b28]), shoeCol: 0x3a2a18, boots: true, belt: 0x222222
-      });
-      if (chance(0.8)) Object.assign(L, { hat: 'hard', hatCol: pick([0xffd000, 0xf4f4f4, 0xff7b00, 0x2a9df4]) });
-      if (chance(0.4)) L.gloves = 0x8a6a3a;
+    worker: {
+      top: 'hivis', topCol: [0x5a6b7a, 0x2c3e50, 0xe0e0e0, 0x3b5b8a],
+      vestCol: [0xff7b00, 0xd4ff00, 0xffd000], sleeves: ['long', 'short'],
+      botCol: [0x3a3a3a, 0x2c3e50, 0x3b5b8a, 0x4a3b28], ...workBoots, belt: 0x222222,
+      hat: () => chance(.8) ? 'hard' : null,
+      hatCol: hatColor([0xffd000, 0xf4f4f4, 0xff7b00, 0x2a9df4]),
+      gloves: () => chance(.4) ? 0x8a6a3a : undefined
     },
-    elder(L, fem) {
-      Object.assign(L, {
-        elder: true, top: chance(0.5) ? 'shirt' : 'polo', topCol: pick(PASTEL.concat([0xc8b48a, 0x95a5a6])),
-        topCol2: 0xffffff, bottom: fem && chance(0.5) ? 'skirt' : 'pants',
-        botCol: pick([0xc8b48a, 0x7f8c8d, 0x34495e]), shoeCol: 0xf0f0f0
-      });
-      if (chance(0.5)) L.glasses = 'reg';
-      if (chance(0.4)) Object.assign(L, { hat: fem ? 'sun' : 'bucket', hatCol: 0xe9d8a6 });
+    elder: {
+      top: ['shirt', 'polo'], topCol: PASTEL.concat([0xc8b48a, 0x95a5a6]), topCol2: 0xffffff,
+      bottom: skirtOrPants, botCol: [0xc8b48a, 0x7f8c8d, 0x34495e], shoeCol: 0xf0f0f0,
+      glasses: () => chance(.5) ? 'reg' : null, hat: L => chance(.4) ? (L.sex === 'f' ? 'sun' : 'bucket') : null,
+      hatCol: L => L.hat ? 0xe9d8a6 : L.hatCol
     },
-    gang(L, fem, zone) {
-      const gg = GANGS[zone] || GANGS.def;
-      Object.assign(L, {
-        gangCol: gg.col, top: chance(0.5) ? 'tank' : 'hoodie'
-      });
-      Object.assign(L, {
-        sleeves: L.top === 'tank' ? 'none' : 'long', topCol: chance(0.5) ? gg.col : pick([0xf4f4f4, 0x111111]),
-        topCol2: shade(gg.col, 0.6), bottom: 'pants', botCol: pick([0x1b1b1b, 0x3b5b8a, 0x4a4a4a]),
-        shoeCol: pick([0xf0f0f0, 0x111111]), hat: chance(0.6) ? 'bandana' : 'cap', capBack: true, hatCol: gg.col
-      });
-      if (chance(0.6)) L.chain = true;
-      if (chance(0.5)) L.glasses = 'sun';
-      L.prop = 'gun';
-      if (L.hairStyle === 'long' || L.hairStyle === 'bun') L.hairStyle = 'pony';
+    gang: {
+      gangCol: L => (GANGS[L.zone] || GANGS.def).col, top: ['tank', 'hoodie'],
+      sleeves: L => L.top === 'tank' ? 'none' : 'long', topCol: L => chance(.5) ? L.gangCol : pick([0xf4f4f4, 0x111111]),
+      topCol2: L => shade(L.gangCol, .6), botCol: [0x1b1b1b, 0x3b5b8a, 0x4a4a4a], shoeCol: [0xf0f0f0, 0x111111],
+      hat: () => chance(.6) ? 'bandana' : 'cap', capBack: true, hatCol: L => L.gangCol,
+      chain: () => chance(.6) || undefined, glasses: sunglasses(.5), prop: 'gun',
+      hairStyle: L => L.hairStyle === 'long' || L.hairStyle === 'bun' ? 'pony' : L.hairStyle
     },
-    vendor(L) {
-      Object.assign(L, {
-        top: 'tee', topCol: pick([0xffffff, 0xe63946, 0x2a9df4, 0xffbe0b]), apron: true, hat: 'cap',
-        hatCol: pick([0xe63946, 0xffffff, 0x2a9df4]), bottom: 'pants', botCol: pick(PANTS)
-      });
+    vendor: {
+      topCol: [0xffffff, 0xe63946, 0x2a9df4, 0xffbe0b], apron: true, hat: 'cap',
+      hatCol: [0xe63946, 0xffffff, 0x2a9df4], botCol: PANTS
     },
-    cop(L) {
-      Object.assign(L, {
-        top: 'police', topCol: 0x1f3a7a, topCol2: 0xd4af37, sleeves: 'short', bottom: 'pants', botCol: 0x14213d,
-        shoeCol: 0x0a0a0a, belt: 0x0a0a0a, hat: 'police', hatCol: 0x10151f, prop: 'gun', kid: false, elder: false
-      });
-      if (chance(0.3)) L.glasses = 'sun';
+    cop: {
+      ...uniform, top: 'police', topCol: 0x1f3a7a, topCol2: 0xd4af37, botCol: 0x14213d,
+      hat: 'police', hatCol: 0x10151f, glasses: sunglasses(.3)
     },
-    swat(L) {
-      Object.assign(L, {
-        top: 'swat', topCol: 0x1d232b, sleeves: 'long', bottom: 'pants', botCol: 0x141414, shoeCol: 0x0a0a0a,
-        boots: true, hat: 'helmet', gloves: 0x111111, prop: 'gun', belt: 0x0a0a0a, kid: false, elder: false,
-        build: 'muscle', bw: 1.1
-      });
+    swat: {
+      top: 'swat', topCol: 0x1d232b, sleeves: 'long', botCol: 0x141414, boots: true,
+      hat: 'helmet', gloves: 0x111111, ...uniform, build: 'muscle', bw: 1.1
     },
-    casual(L, fem, zone, r) {
-      L.top = pick(['tee', 'tee', 'shirt', 'polo', 'hoodie', 'tank']);
-      Object.assign(L, {
-        sleeves: L.top === 'tank' ? 'none' : (L.top === 'hoodie' ? 'long' : (chance(0.6) ? 'short' : 'long')),
-        bottom: fem && chance(0.35) ? 'skirt' : (chance(0.35) ? 'shorts' : 'pants')
-      });
-      L.botCol = L.bottom === 'shorts' ? pick(SHORTS) : pick(PANTS);
-      if (r < 0.15) L.hat = 'cap';
-      else if (r < 0.22) L.hat = 'beanie';
-      if (chance(0.15)) L.glasses = chance(0.5) ? 'sun' : 'reg';
-      const r2 = Math.random();
-      if (r2 < 0.14) L.backpack = pick(CASUAL);
-      else if (r2 < 0.28) L.sidebag = pick(CASUAL);
-      if (!fem && chance(0.12)) L.chain = true;
-      if (chance(0.25)) L.print = pick(BRIGHT);
+    casual: {
+      top: ['tee', 'tee', 'shirt', 'polo', 'hoodie', 'tank'],
+      sleeves: L => L.top === 'tank' ? 'none' : L.top === 'hoodie' ? 'long' : chance(.6) ? 'short' : 'long',
+      bottom: L => L.sex === 'f' && chance(.35) ? 'skirt' : chance(.35) ? 'shorts' : 'pants',
+      botCol: L => pick(L.bottom === 'shorts' ? SHORTS : PANTS),
+      hat: (L, r) => r < .15 ? 'cap' : r < .22 ? 'beanie' : null,
+      glasses: () => chance(.15) ? pick(['sun', 'reg']) : null
     }
   };
 
@@ -458,7 +404,21 @@
       bottom: 'pants', botCol: pick(PANTS), shoeCol: pick([0x111111, 0xf0f0f0, 0x5a3a1a, 0x2c3e50, 0x8b0000]),
       hat: null, hatCol: pick(CASUAL), glasses: null, prop: 'phone'
     });
-    (ARCH[kind] || ARCH.casual)(L, fem, zone, Math.random());
+    const style = ARCH[kind] || ARCH.casual;
+    const hatRoll = Math.random();
+    if (kind === 'hunter' || kind === 'overalls') [L.topCol, L.topCol2] = pick(kind === 'hunter' ? CAMO : FLANNEL);
+    for (const key in style) {
+      const field = style[key];
+      const value = Array.isArray(field) ? pick(field) : typeof field === 'function' ? field(L, hatRoll) : field;
+      if (value !== undefined) L[key] = value;
+    }
+    if (style === ARCH.casual) {
+      const bag = Math.random();
+      if (bag < .14) L.backpack = pick(CASUAL);
+      else if (bag < .28) L.sidebag = pick(CASUAL);
+      if (!fem && chance(.12)) L.chain = true;
+      if (chance(.25)) L.print = pick(BRIGHT);
+    }
     if (L.topCol === 0xffffff) L.topCol = 0xf2f2f2;
     L.shirt = L.topCol;
     L.pants = L.botCol;
@@ -504,11 +464,22 @@
     return template;
   }
 
-  // r128 removes every attached VBO on geometry disposal. Install this listener
-  // before the renderer's, including for network avatars disposed outside ai.js.
-  function detachSharedBuffers() {
-    this.index = null;
-    this.attributes = { color: this.attributes.color };
+  // r128 deletes every attached VBO on dispose. Only the last rendered copy
+  // may release the shared VBOs. Off-camera spawns never upload them.
+  function trackBuffers(mesh, template) {
+    const geo = mesh.geometry;
+    let rendered = false;
+    mesh.onBeforeRender = function () {
+      rendered = true;
+      template.rendered++;
+      this.onBeforeRender = THREE.Object3D.prototype.onBeforeRender;
+    };
+    geo.addEventListener('dispose', function release() {
+      geo.removeEventListener('dispose', release);
+      if (rendered && --template.rendered === 0) return;
+      geo.index = null;
+      geo.attributes = { color: geo.attributes.color };
+    });
   }
 
   // Tubes have no shared seams. Cache them separately so a new combination of
@@ -759,7 +730,7 @@
       tube(12, 'metal', dark, -sx, [[770, 13, 38, 59], [905, 13, 38, 59]], 6);
     }
 
-    return { geo: assembleHuman(parts), lx: lx / 1000, sx: sx / 1000 };
+    return { geo: assembleHuman(parts), lx: lx / 1000, sx: sx / 1000, rendered: 0 };
   }
 
   function makeHumanRig(lx, sx) {
@@ -774,15 +745,13 @@
     const R = Game.charRig;
     const template = R ? humanTemplate(L) : humanGeoFallback(L);
     const geo = R ? R.ensureUniqueColors(template.geo) : template.geo;
-    if (R) {
-      geo.addEventListener('dispose', detachSharedBuffers);
-      R.paintSlots(geo, lookPalette(L));
-    }
+    if (R) R.paintSlots(geo, lookPalette(L));
     if (THREE.Sphere) geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.65);
     const arr = makeHumanRig(template.lx, template.sx);
     // npc-pbr-r128-v1 omits the skin wrap, eye clearcoat and clothing maps.
     // Keep the original groups so every surface retains its authored shader.
     const mesh = makeSkinned(geo, arr, R && R.getMaterials(true));
+    if (R) trackBuffers(mesh, template);
     var rig = {
       root: arr[0], hips: arr[1], thL: arr[2], shL: arr[3], thR: arr[4], shR: arr[5],
       spine: arr[6], head: arr[7], uaL: arr[8], faL: arr[9], uaR: arr[10], faR: arr[11], prop: arr[12]
@@ -938,33 +907,22 @@
     var bx = pp.x, by = (pp.y || 0) + 1.5, bz = pp.z;
     if (!Array.isArray(cols)) return !lineClear(ax, az, bx, bz);
     var dx = bx - ax, dy = by - ay, dz = bz - az;
-    var minRX = Math.min(ax, bx), maxRX = Math.max(ax, bx);
-    var minRZ = Math.min(az, bz), maxRZ = Math.max(az, bz);
-    for (var j = 0; j < cols.length; j++) {
-      var b = cols[j];
-      if (!b || b.maxX < minRX || b.minX > maxRX || b.maxZ < minRZ || b.minZ > maxRZ) continue;
-      var bh = typeof b.h === 'number' ? b.h : ((b.maxX - b.minX > 4 || b.maxZ - b.minZ > 4) ? 20 : 0);
-      var foot = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
-      if (bh <= 0 || (foot <= 3 && bh < 3.5)) continue;
-      var t0 = 0.01, t1 = 0.99;
-      if (Math.abs(dx) < 1e-6) {
-        if (ax < b.minX || ax > b.maxX) continue;
-      } else {
-        var tx1 = (b.minX - ax) / dx, tx2 = (b.maxX - ax) / dx;
-        if (tx1 > tx2) { var tm = tx1; tx1 = tx2; tx2 = tm; }
-        if (tx1 > t0) t0 = tx1;
-        if (tx2 < t1) t1 = tx2;
-      }
-      if (t0 > t1) continue;
-      if (Math.abs(dz) < 1e-6) {
-        if (az < b.minZ || az > b.maxZ) continue;
-      } else {
-        var tz1 = (b.minZ - az) / dz, tz2 = (b.maxZ - az) / dz;
-        if (tz1 > tz2) { var tn = tz1; tz1 = tz2; tz2 = tn; }
-        if (tz1 > t0) t0 = tz1;
-        if (tz2 < t1) t1 = tz2;
-      }
-      if (t0 <= t1 && Math.min(ay + dy * t0, ay + dy * t1) < bh) return true;
+    const parallelX = Math.abs(dx) < 1e-6, parallelZ = Math.abs(dz) < 1e-6;
+    const minX = Math.min(ax, bx), maxX = Math.max(ax, bx);
+    const minZ = Math.min(az, bz), maxZ = Math.max(az, bz);
+    for (const b of cols) {
+      if (!b || b.maxX < minX || b.minX > maxX || b.maxZ < minZ || b.minZ > maxZ) continue;
+      if (parallelX && (ax < b.minX || ax > b.maxX)) continue;
+      if (parallelZ && (az < b.minZ || az > b.maxZ)) continue;
+      const foot = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
+      const height = typeof b.h === 'number' ? b.h : foot > 4 ? 20 : 0;
+      if (height <= 0 || (foot <= 3 && height < 3.5)) continue;
+      // Only the middle 98% of the sight line counts, including rays starting inside a footprint.
+      const near = Math.max(.01, parallelX ? 0 : ((dx > 0 ? b.minX : b.maxX) - ax) / dx,
+        parallelZ ? 0 : ((dz > 0 ? b.minZ : b.maxZ) - az) / dz);
+      const far = Math.min(.99, parallelX ? 1 : ((dx > 0 ? b.maxX : b.minX) - ax) / dx,
+        parallelZ ? 1 : ((dz > 0 ? b.maxZ : b.minZ) - az) / dz);
+      if (near <= far && ay + dy * (dy < 0 ? far : near) < height) return true;
     }
     return false;
   }
@@ -1418,6 +1376,9 @@
     if (Math.random() < 0.5) feed(pick(['「想怎樣啊？！」', '「來真的啊！」', '「你死定了，老兄！」', '「過來！」']));
     chaos('fight', p.pos.x, p.pos.z);
   }
+  function aiShot(pos, source, weapon = 'pistol', dir = null) {
+    emit('shoot', { pos, dir, weapon, source, fromAI: true });
+  }
   function updateFight(p, dt) {
     var pl = plr(), pp = ppos();
     var dx = pp.x - p.pos.x, dz = pp.z - p.pos.z, d = Math.sqrt(dx * dx + dz * dz) || 0.01;
@@ -1435,7 +1396,7 @@
     p.atkCool -= dt;
     if (p.atkCool <= 0 && d < 1.6) {
       p.atkCool = rand(0.8, 1.25); p.punchT = 0.25;
-      emit('shoot', { pos: p.pos, dir: null, weapon: 'fists', source: 'ped', fromAI: true });
+      aiShot(p.pos, 'ped', 'fists');
       if (Math.random() < 0.6 && Game.damagePlayer) Game.damagePlayer(Math.round(rand(4, 8)), 'ped');
     }
   }
@@ -1465,6 +1426,12 @@
       if (((p.pos.x - pp.x) * fx + (p.pos.z - pp.z) * fz) / d > 0.85) provokeGang(p, true);
     }
   }
+  function strafe(o, dx, dz, d, side, dt) {
+    o.curSpeed = 0.6;
+    o.pos.x += (dz / d) * side * 1.8 * dt;
+    o.pos.z -= (dx / d) * side * 1.8 * dt;
+    return collide(o.pos, o.radius);
+  }
   function updateHostile(p, dt) {
     var pl = plr(), pp = ppos();
     var dx = pp.x - p.pos.x, dz = pp.z - p.pos.z, d = Math.sqrt(dx * dx + dz * dz) || 0.01;
@@ -1474,18 +1441,14 @@
     p.aiming = true;
     if (d > 14) moveHuman(p, dt, dx, dz, 4.5, 12);
     else if (d < 6) moveHuman(p, dt, -dx, -dz, 3, 12);
-    else {
-      p.curSpeed = 0.6;
-      p.pos.x += (dz / d) * p.strafe * 1.8 * dt; p.pos.z -= (dx / d) * p.strafe * 1.8 * dt;
-      if (collide(p.pos, p.radius)) p.strafe = -p.strafe;
-    }
+    else if (strafe(p, dx, dz, d, p.strafe, dt)) p.strafe = -p.strafe;
     turnTowards(p, dx, dz, dt, 10);
     p.cool -= dt;
     if (p.cool <= 0 && d < 35) {
       p.cool = rand(0.7, 1.4);
       if (Math.random() < 0.1) p.strafe = -p.strafe;
       if (lineClear(p.pos.x, p.pos.z, pp.x, pp.z)) {
-        emit('shoot', { pos: p.pos, dir: null, weapon: 'pistol', source: 'gang', fromAI: true });
+        aiShot(p.pos, 'gang');
         gunfireScare(p.pos.x, p.pos.z);
         var ch = clamp(0.5 - d * 0.012, 0.12, 0.55);
         if (pl.vehicle && Math.abs(pl.vehicle.speed || 0) > 12) ch *= 0.5;
@@ -1846,7 +1809,7 @@
         if (d < 1.9 + g.radius * 0.5 && g.bite <= 0) {
           g.bite = 1.6; g.jaw = 1.2;
           if (Game.damagePlayer) Game.damagePlayer(Math.round(rand(12, 18)), 'gator');
-          emit('shoot', { pos: g.pos, dir: null, weapon: 'fists', source: 'gator', fromAI: true });
+          aiShot(g.pos, 'gator', 'fists');
           chaos('gator', g.pos.x, g.pos.z);
         }
         if (d < 1.6) spd = 0;
@@ -2128,10 +2091,7 @@
           else { c.curSpeed = 0; c.crouch = true; }
         } else {
           c.crouch = false;
-          c.curSpeed = 0.6;
-          c.pos.x += (dz / d) * c.sdir * 1.8 * dt;
-          c.pos.z -= (dx / d) * c.sdir * 1.8 * dt;
-          collide(c.pos, c.radius);
+          strafe(c, dx, dz, d, c.sdir, dt);
         }
       }
       if (d < 26) turnTowards(c, dx, dz, dt, 10);
@@ -2142,7 +2102,7 @@
           var chance = clamp(0.55 - d * 0.012 + w * 0.04 + (c.swat ? 0.1 : 0), 0.12, 0.75);
           if (p.vehicle && Math.abs(p.vehicle.speed || 0) > 12) chance *= 0.5;
           if (arrest) chance *= d < 4 ? 0 : 0.5;
-          if (chance > 0) emit('shoot', { pos: c.pos, dir: null, weapon: c.swat ? 'smg' : 'pistol', source: 'cop', fromAI: true });
+          if (chance > 0) aiShot(c.pos, 'cop', c.swat ? 'smg' : 'pistol');
           if (Math.random() < chance && Game.damagePlayer)
             Game.damagePlayer(Math.round((rand(3, 6) + w * 1.2) * (c.swat ? 1.4 : 1)), 'cop');
         }
@@ -2199,21 +2159,19 @@
         if (aL < 1.8 && al < look && al < sObs) sObs = al;
       }
     }
-    for (i = 0; i < S.peds.length; i++) {
-      o = S.peds[i]; if (!o.alive || !o.pos) continue;
-      rx = o.pos.x - px; rz = o.pos.z - pz;
-      if (rx > 30 || rx < -30 || rz > 30 || rz < -30) continue;
-      al = rx * fx + rz * fz; if (al < 1 || al > look) continue;
-      L = rx * fz - rz * fx; aL = L < 0 ? -L : L;
-      if (aL < 1.5 && al < sObs) { sObs = al; if (sSwerve === 0) sSwerve = awayFrom(L, 1.4); }
-    }
-    for (i = 0; i < S.cops.length; i++) {
-      o = S.cops[i]; if (!o.alive) continue;
-      rx = o.pos.x - px; rz = o.pos.z - pz;
-      if (rx > 30 || rx < -30 || rz > 30 || rz < -30) continue;
-      al = rx * fx + rz * fz; if (al < 1 || al > look) continue;
-      L = rx * fz - rz * fx; aL = L < 0 ? -L : L;
-      if (aL < 1.5 && al < sObs) sObs = al;
+    for (let group = 0; group < 2; group++) {
+      const people = group === 0 ? S.peds : S.cops;
+      for (const person of people) {
+        if (!person.alive || !person.pos) continue;
+        const x = person.pos.x - px, z = person.pos.z - pz;
+        if (Math.abs(x) > 30 || Math.abs(z) > 30) continue;
+        const ahead = x * fx + z * fz;
+        if (ahead < 1 || ahead > look || ahead >= sObs) continue;
+        const side = x * fz - z * fx;
+        if (Math.abs(side) >= 1.5) continue;
+        sObs = ahead;
+        if (group === 0 && !sSwerve) sSwerve = awayFrom(side, 1.4);
+      }
     }
     for (i = 0; i < S.vehicles.length; i++) {
       o = S.vehicles[i];
@@ -2564,7 +2522,7 @@
     if (ent.cool <= 0 && d < 24 && seen) {
       ent.cool = rand(1.2, 2.2);
       if (lineClear(v.pos.x, v.pos.z, pp.x, pp.z) && w >= 2) {
-        emit('shoot', { pos: v.pos, dir: null, weapon: 'pistol', source: 'cop', fromAI: true });
+        aiShot(v.pos, 'cop');
         if (Math.random() < 0.35 && Game.damagePlayer) Game.damagePlayer(Math.round(rand(3, 5)), 'cop');
       }
     }
@@ -2848,7 +2806,7 @@
       h.cool -= dt;
       if (h.cool <= 0 && hd2 < 75 * 75 && seen && !heliOccluded(h, pp)) {
         h.cool = rand(1.6, 2.8); h.burst = 4; h.burstT = 0;
-        emit('shoot', { pos: h.pos, dir: u.pivot.position, source: 'cop', fromAI: true, weapon: 'heli' });
+        aiShot(h.pos, 'cop', 'heli', u.pivot.position);
       }
     }
   }
@@ -2878,43 +2836,39 @@
   }
 
   // ---------- events ----------
+  // Gunshots can provoke gangs and alert witnesses. Explosions scare a wider crowd.
+  function scareCrowd({ x, z }, shooter) {
+    birdScare.x = x;
+    birdScare.z = z;
+    birdScare.t = clock;
+    let witness = false;
+    for (const o of S.peds) {
+      if (!o.alive || o.isAnimal || o.role) continue;
+      const d2 = dist2(o.pos.x, o.pos.z, x, z);
+      if (shooter && o.gang && d2 < 30 * 30) provokeGang(o, true);
+      else if (d2 < (shooter ? 35 * 35 : 45 * 45)) {
+        scare(o, x, z, shooter ? rand(5, 9) : rand(6, 10), true);
+        if (shooter && dist2(o.pos.x, o.pos.z, shooter.x, shooter.z) < 30 * 30) witness = true;
+      }
+    }
+    return witness;
+  }
   function onShoot(d) {
     if (d && (d.source === 'cop' || d.fromAI)) return;
     if (d && d.weapon === 'fists') return;
     shootHelis(d);
     var pp = ppos();
     var sp = (d && d.pos) || pp;
-    var witness = false, i, o;
-    birdScare.x = sp.x; birdScare.z = sp.z; birdScare.t = clock;
-    for (i = 0; i < S.peds.length; i++) {
-      o = S.peds[i];
-      if (!o.alive || o.isAnimal || o.role) continue;
-      var d2 = dist2(o.pos.x, o.pos.z, sp.x, sp.z);
-      if (o.gang && d2 < 30 * 30) { provokeGang(o, true); continue; }
-      if (d2 < 35 * 35) {
-        scare(o, sp.x, sp.z, rand(5, 9), true);
-        if (dist2(o.pos.x, o.pos.z, pp.x, pp.z) < 30 * 30) witness = true;
-      }
-    }
-    for (i = 0; i < S.cops.length; i++) {
-      o = S.cops[i];
-      if (o.alive && dist2(o.pos.x, o.pos.z, pp.x, pp.z) < 60 * 60) witness = true;
-    }
+    const witness = scareCrowd(sp, pp) || copNear(pp.x, pp.z, 60);
     if (witness && crimeCool <= 0) { crimeCool = 2.5; crime(1); }
     chaos('shooting', sp.x, sp.z);
   }
   function onExplosion(d) {
     var pos = d && d.pos;
     if (!pos) return;
-    var i, o;
-    birdScare.x = pos.x; birdScare.z = pos.z; birdScare.t = clock;
-    for (i = 0; i < S.peds.length; i++) {
-      o = S.peds[i];
-      if (o.alive && !o.isAnimal && !o.role && dist2(o.pos.x, o.pos.z, pos.x, pos.z) < 45 * 45) scare(o, pos.x, pos.z, rand(6, 10), true);
-    }
-    for (i = 0; i < S.helis.length; i++) {
-      o = S.helis[i];
-      if (o.alive && dist2(o.pos.x, o.pos.z, pos.x, pos.z) < 26 * 26) o.takeHit(90, 'explosion');
+    scareCrowd(pos);
+    for (const heli of S.helis) {
+      if (heli.alive && dist2(heli.pos.x, heli.pos.z, pos.x, pos.z) < 26 * 26) heli.takeHit(90, 'explosion');
     }
     chaos('explosion', pos.x, pos.z);
   }

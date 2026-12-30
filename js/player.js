@@ -33,13 +33,13 @@
     swimming: false, vaulting: false, switching: false
   };
 
-  var vy = 0, onGround = true, wasAir = false, vyBefore = 0;
+  var vy = 0, onGround = true, wasAir = false;
   var fireCd = 0, reloadT = 0, shotRecent = 0, kick = 0, flashT = 0, pumpT = 0;
-  var punchT = 0, punchHitT = 0, punchArm = 0, punchCombo = 0, punchLast = -9, punchRecent = 0, punchDmg = 0;
+  var punchT = 0, punchHitT = 0, punchCombo = 0, punchLast = -9, punchRecent = 0, punchDmg = 0;
   var deadT = 0;
   var lastMouseMove = 0, lastCombat = -99, lastHp = 100, regenAcc = 0;
   var prevKeyF = false, prevKeyR = false, prevKeyC = false, prevFire = false, wheelPending = 0;
-  var prevDigit = [false, false, false, false];
+  const prevDigit = WDEFS.map(() => false);
   var overCanvas = true;
   var prevVeh = null, enterT = 0;
   var sprintAmt = 0, shake = 0;
@@ -54,11 +54,12 @@
   var initialized = false;
 
   var CH = {}, CHL = [], act = null;
-  var swimming = false, trav = null;
-  var sw = { active: false, t: 0, dur: SWITCH_DUR, from: new V3(), fromLook: new V3(), H: 40 };
-  var wheel = { open: false, x: 0, y: 0 };
-  var WW = { open: false, hover: -1, slots: [], layout: 'clockwise-from-top' };
-  var unlocked = { fists: true, pistol: true, smg: true, shotgun: true };
+  var trav = null;
+  var sw = { t: 0, from: new V3(), fromLook: new V3(), H: 40 };
+  const wheel = new THREE.Vector2();
+  const slots = WDEFS.map(({ id, name, clip, max }) => ({ id, name, clip, max, locked: false, current: false }));
+  const WW = { open: false, hover: -1, slots, layout: 'clockwise-from-top' };
+  const weaponIds = WDEFS.map(w => w.id);
 
   function S() { return G.state && G.state.player; }
   // The isolated character preview loads char-rig without core or a world.
@@ -80,11 +81,10 @@
 
   function groundUnder(x, z) { return waterAt(x, z) ? waterLevel() - 3 : groundAt(x, z); }
 
-  // =====================================================================
   var propMaterials, blobTexture;
   const aimRotation = new THREE.Quaternion();
   const noInput = { keys: {} };
-  const weaponKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4'];
+  const weaponKeys = weaponIds.map((id, i) => 'Digit' + (i + 1));
 
   function outfit(name, en, top, bottom, shoe, sole, belt, legsCovered = false) {
     return { name, en, top, bottom, shoe, sole, belt, legsCovered };
@@ -154,9 +154,9 @@
     var head = [0, Y, 0], width = F ? .165 : .198, depth = F ? .11 : .129;
     var pants = F ? 'denim' : 'cotton';
     function blend(a, c, t) { return [{b:a,w:1-t},{b:c,w:t}]; }
-    function bump(theta, amp, length, spread) { return {theta:theta,amp:amp,sigS:length,sigTheta:spread}; }
-    function ring(x,y,z,rx,rz,weights,bumps,matSlot,region) {
-      return {p:[x,y,z],rx:rx,rz:rz,weights:weights,bumps:bumps,matSlot:matSlot,region:region};
+    function bump(theta, amp, sigS, sigTheta) { return { theta, amp, sigS, sigTheta }; }
+    function ring(x, y, z, rx, rz, weights, bumps) {
+      return { p: [x, y, z], rx, rz, weights, bumps };
     }
     function tube(mat, region, bone, rings, segments, shape, open) {
       // Split UV rows at clothing edges so the previous strip ends in its own color.
@@ -167,8 +167,8 @@
           boundaries.push({row:row+i+boundaries.length,from:r.seamGroup,to:rings[i-1].seamGroup});
         }
       });
-      R.loftTube(b,{matSlot:mat,region:region,bone:bone,rings:rings,segments:segments || 12,
-        tile:mat === 'skin' ? 12 : 4.5,capStart:open!==true,capEnd:!open,shape:shape});
+      R.loftTube(b, { matSlot: mat, region, bone, rings, segments: segments || 12, shape,
+        tile: mat === 'skin' ? 12 : 4.5, capStart: open !== true, capEnd: !open });
       boundaries.forEach(function (edge) {
         var pair = b.seams[edge.row], src = b.regions[edge.from];
         var strip = src.splice(src.indexOf(pair[0]),pair[1]-pair[0]+1);
@@ -460,7 +460,7 @@
   function buildCharacter(def) {
     var F = def.female, D = def.D;
     var ch = {
-      id: def.id, name: def.name, female: F, D: D, base: def.base, outfits: def.outfits, outfit: 0, outfitSeed: 0,
+      ...def, outfit: 0, outfitSeed: 0,
       pos: new V3(), yaw: 0, camYaw: 0, wIndex: 1, C: newPose(), T: newPose(), weapons: [], parts: {},
       phase: 0, lastStep: 0, idleKind: 0, idleT: 4 + Math.random() * 3, landT: 0, landDur: 0.25, prevYaw: 0, prevSpeed: 0,
       runAmt: 0, pony: [], turnPh: 0, rag: null, phoneKind: 0, phoneT: 3 + Math.random() * 4,
@@ -494,7 +494,7 @@
       bone('pony','head',0,.18,-.123);
       bone('pony2','pony',.008,-.074,-.042);
       bone('pony3','pony2',-.01,-.074,-.024);
-      ch.pony = bones.slice(18).map(function (joint) { return {joint:joint,a:0,v:0,z:0,vz:0}; });
+      ch.pony = bones.slice(18).map(joint => ({ joint, a: 0, v: 0, z: 0, vz: 0 }));
     }
     buildBody(ch,bones);
     ch.mesh = new THREE.SkinnedMesh(ch.geoShort,G.charRig.getMaterials(true));
@@ -520,38 +520,41 @@
     return ch;
   }
   function paintCharacter(ch) {
-    var o = ch.outfits[ch.outfit] || ch.outfits[0];
+    const o = ch.outfits[ch.outfit] || ch.outfits[0];
     ch.mesh.geometry = o.legsCovered ? ch.geoLong : ch.geoShort;
-    G.charRig.paintSlots(ch.mesh.geometry,Object.assign({},ch.base,o,{
-      stubble:new THREE.Color(ch.base.skin).lerp(new THREE.Color(ch.base.hair),.24).getHex(),
-      legs:ch.female && !o.legsCovered ? ch.base.skin : o.bottom,
-      topAccent:new THREE.Color(o.top).multiplyScalar(.82).getHex(),
-      buckle:ch.female ? 0xd8b04a : 0xa7a9ac, laces:0xe8dfce
-    }));
+    o.palette ||= {
+      ...ch.base, ...o, legs: ch.female && !o.legsCovered ? ch.base.skin : o.bottom,
+      stubble: new THREE.Color(ch.base.skin).lerp(new THREE.Color(ch.base.hair), .24).getHex(),
+      topAccent: new THREE.Color(o.top).multiplyScalar(.82).getHex(),
+      buckle: ch.female ? 0xd8b04a : 0xa7a9ac, laces: 0xe8dfce
+    };
+    G.charRig.paintSlots(ch.mesh.geometry, o.palette);
   }
 
   function applyShadowSettings() {
     var on = shadowsOn();
-    for (var c = 0; c < CHL.length; c++) {
-      var ch = CHL[c], i;
-      ch.mesh.castShadow = on; ch.mesh.receiveShadow = false;
-      for (i = 0; i < ch.weapons.length; i++) ch.weapons[i].castShadow = on;
+    for (const ch of CHL) {
+      ch.mesh.castShadow = on;
+      ch.mesh.receiveShadow = false;
+      for (const weapon of ch.weapons) weapon.castShadow = on;
       ch.phone.castShadow = on;
     }
   }
 
   // ---------- weapons ----------
+  function showWeapon(ch, index = -1) {
+    for (let i = 0; i < ch.weapons.length; i++) ch.weapons[i].visible = i === index;
+  }
   function syncWeapon() {
     var W = WDEFS[wIndex], w = P.weapon;
     w.id = W.id; w.name = W.name; w.clip = W.clip; w.max = W.max; w.auto = W.auto; w.melee = !!W.melee;
     P.ammo.clip = W.clip; P.ammo.max = W.max;
   }
   function setWeapon(i, silent) {
-    if (typeof i === 'string') { for (var k = 0; k < WDEFS.length; k++) if (WDEFS[k].id === i) { i = k; break; } }
-    if (typeof i !== 'number' || isNaN(i)) return;
-    i = ((i % WDEFS.length) + WDEFS.length) % WDEFS.length;
-    if (!unlocked[WDEFS[i].id]) return;
-    if (i === wIndex && !silent) return;
+    if (typeof i === 'string') i = weaponIds.indexOf(i);
+    else if (Number.isInteger(i)) i = ((i % slots.length) + slots.length) % slots.length;
+    else return;
+    if (i < 0 || slots[i].locked || (i === wIndex && !silent)) return;
     wIndex = i; if (act) act.wIndex = i;
     P.reloading = false; pumpT = 0;
     if (muzzle) {
@@ -570,85 +573,95 @@
     P.reloading = true; reloadT = W.reload;
   }
   P.reload = startReload;
-  P.refillAmmo = function () {
-    for (var i = 0; i < WDEFS.length; i++) WDEFS[i].clip = WDEFS[i].max;
-    P.reloading = false; syncWeapon();
-    emit('weaponChanged', { weapon: P.weapon });
+  function refillAmmo(announce) {
+    for (const weapon of WDEFS) weapon.clip = weapon.max;
+    P.reloading = false;
+    syncWeapon();
+    if (announce) emit('weaponChanged', { weapon: P.weapon });
+  }
+  P.refillAmmo = () => refillAmmo(true);
+  P.unlockWeapon = id => {
+    const slot = slots[weaponIds.indexOf(id)];
+    if (slot) slot.locked = false;
   };
-  P.unlockWeapon = function (id) { if (unlocked.hasOwnProperty(id)) unlocked[id] = true; };
 
   // ---------- fx ----------
-  function addTracer(a, b, color) {
-    var t = null;
-    for (var i = 0; i < tracers.length; i++) if (tracers[i].life <= 0) { t = tracers[i]; break; }
-    if (!t) {
-      var m = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 1), new THREE.MeshBasicMaterial({ color: 0xffe080, transparent: true, opacity: 0.9 }));
-      m.frustumCulled = false; m.visible = false; G.scene.add(m);
-      t = { mesh: m, life: 0 }; tracers.push(t);
+  const effects = [tracers, sparks, puffs];
+  const expired = fx => fx.life <= 0;
+  function effect(pool, color, limit = Infinity) {
+    let fx = pool.find(expired);
+    if (!fx) {
+      if (pool.length >= limit) return null;
+      const tracer = pool === tracers, dust = pool === puffs;
+      const geometry = tracer ? new THREE.BoxGeometry(.04, .04, 1) : dust ? puffGeo : sparkGeo;
+      const material = new THREE.MeshBasicMaterial({
+        color, transparent: tracer || dust, opacity: tracer ? .9 : dust ? .4 : 1, depthWrite: !dust
+      });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.frustumCulled = !tracer;
+      mesh.visible = false;
+      G.scene.add(mesh);
+      fx = { mesh, life: 0, vel: pool === sparks ? new V3() : null };
+      pool.push(fx);
     }
-    var len = a.distanceTo(b);
-    t.mesh.material.color.setHex(color || 0xffe080);
-    t.mesh.position.copy(a).add(b).multiplyScalar(0.5);
-    t.mesh.scale.set(1, 1, Math.max(0.01, len));
+    fx.mesh.material.color.setHex(color);
+    fx.mesh.visible = true;
+    return fx;
+  }
+  function addTracer(a, b, color) {
+    const t = effect(tracers, color || 0xffe080);
+    t.mesh.position.copy(a).add(b).multiplyScalar(.5);
+    t.mesh.scale.set(1, 1, Math.max(.01, a.distanceTo(b)));
     t.mesh.lookAt(b);
-    t.mesh.visible = true; t.life = 0.07;
+    t.life = .07;
   }
   function spawnSparks(p, n, color) {
-    if (!sparkGeo) sparkGeo = new THREE.BoxGeometry(0.06, 0.06, 0.06);
-    for (var i = 0; i < n; i++) {
-      var s = null;
-      for (var j = 0; j < sparks.length; j++) if (sparks[j].life <= 0) { s = sparks[j]; break; }
-      if (!s) {
-        if (sparks.length > 80) return;
-        var m = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: color }));
-        m.visible = false; G.scene.add(m);
-        s = { mesh: m, vel: new V3(), life: 0 }; sparks.push(s);
-      }
-      s.mesh.material.color.setHex(color);
+    sparkGeo ||= new THREE.BoxGeometry(.06, .06, .06);
+    for (let i = 0; i < n; i++) {
+      const s = effect(sparks, color, 81);
+      if (!s) return;
       s.mesh.position.copy(p);
-      s.vel.set((Math.random() - 0.5) * 6, Math.random() * 4 + 1, (Math.random() - 0.5) * 6);
-      s.life = 0.3 + Math.random() * 0.3; s.mesh.visible = true;
+      s.vel.set((Math.random() - .5) * 6, Math.random() * 4 + 1, (Math.random() - .5) * 6);
+      s.life = .3 + Math.random() * .3;
     }
   }
   function spawnPuff(x, y, z, size, color) {
-    if (!puffGeo) puffGeo = new THREE.SphereGeometry(0.5, 6, 5);
-    var p = null;
-    for (var i = 0; i < puffs.length; i++) if (puffs[i].life <= 0) { p = puffs[i]; break; }
-    if (!p) {
-      if (puffs.length >= 24) return;
-      var m = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color: 0xc9b99a, transparent: true, opacity: 0.4, depthWrite: false }));
-      m.visible = false; G.scene.add(m);
-      p = { mesh: m, life: 0, max: 0.5, size: 0.3 }; puffs.push(p);
-    }
-    p.mesh.material.color.setHex(color || 0xc9b99a);
-    p.mesh.position.set(x + (Math.random() - 0.5) * 0.2, y + 0.08, z + (Math.random() - 0.5) * 0.2);
-    p.size = size; p.max = 0.45 + Math.random() * 0.2; p.life = p.max;
-    p.mesh.scale.setScalar(size); p.mesh.visible = true;
+    puffGeo ||= new THREE.SphereGeometry(.5, 6, 5);
+    const p = effect(puffs, color || 0xc9b99a, 24);
+    if (!p) return;
+    p.mesh.position.set(x + (Math.random() - .5) * .2, y + .08, z + (Math.random() - .5) * .2);
+    p.size = size;
+    p.life = p.max = .45 + Math.random() * .2;
+    p.mesh.scale.setScalar(size);
   }
   function updateFx(dt) {
-    var i, t, s, p;
-    for (i = 0; i < tracers.length; i++) { t = tracers[i]; if (t.life > 0) { t.life -= dt; if (t.life <= 0) t.mesh.visible = false; } }
-    for (i = 0; i < sparks.length; i++) {
-      s = sparks[i];
-      if (s.life > 0) {
-        s.life -= dt; s.vel.y -= 14 * dt;
-        s.mesh.position.addScaledVector(s.vel, dt);
-        if (s.mesh.position.y < 0.02) { s.mesh.position.y = 0.02; s.vel.set(0, 0, 0); }
-        if (s.life <= 0) s.mesh.visible = false;
+    for (const pool of effects) {
+      for (const fx of pool) {
+        if (fx.life <= 0) continue;
+        const { mesh, vel } = fx;
+        fx.life -= dt;
+        if (fx.life <= 0) mesh.visible = false;
+        if (vel) {
+          vel.y -= 14 * dt;
+          mesh.position.addScaledVector(vel, dt);
+          if (mesh.position.y < .02) {
+            mesh.position.y = .02;
+            vel.set(0, 0, 0);
+          }
+        } else if (pool === puffs && fx.life > 0) {
+          const fade = fx.life / fx.max;
+          mesh.scale.setScalar(fx.size * (1 + (1 - fade) * 1.8));
+          mesh.material.opacity = .4 * fade;
+          mesh.position.y += dt * .5;
+        }
       }
     }
-    for (i = 0; i < puffs.length; i++) {
-      p = puffs[i];
-      if (p.life > 0) {
-        p.life -= dt;
-        if (p.life <= 0) { p.mesh.visible = false; continue; }
-        var f = p.life / p.max;
-        p.mesh.scale.setScalar(p.size * (1 + (1 - f) * 1.8));
-        p.mesh.material.opacity = 0.4 * f;
-        p.mesh.position.y += dt * 0.5;
-      }
+    if (flashT <= 0) return;
+    flashT -= dt;
+    if (flashT <= 0) {
+      flashGroup.visible = false;
+      flashLight.intensity = 0;
     }
-    if (flashT > 0) { flashT -= dt; if (flashT <= 0) { flashGroup.visible = false; flashLight.intensity = 0; } }
   }
 
   // ---------- ray tests ----------
@@ -750,7 +763,6 @@
   function startPunch(now) {
     if (now - punchLast < 0.8) punchCombo = (punchCombo + 1) % 3; else punchCombo = 0;
     punchLast = now;
-    punchArm = punchCombo === 1 ? 0 : 1; if (punchCombo === 2) punchArm = 0;
     punchT = PUNCH_T; punchHitT = 0.1; punchRecent = 2.5;
     punchDmg = WDEFS[0].dmg * (punchCombo === 2 ? 1.7 : 1);
     shotRecent = 0.8; lastCombat = now;
@@ -784,33 +796,32 @@
 
   // ---------- weapon wheel ----------
   function refreshWheelSlots() {
-    for (var i = 0; i < WDEFS.length; i++) {
-      var W = WDEFS[i], s = WW.slots[i] || (WW.slots[i] = {});
-      s.id = W.id; s.name = W.name; s.clip = W.clip; s.max = W.max; s.locked = !unlocked[W.id]; s.current = (i === wIndex);
+    for (let i = 0; i < slots.length; i++) {
+      slots[i].clip = WDEFS[i].clip;
+      slots[i].current = i === wIndex;
     }
   }
   function openWheel() {
-    wheel.open = true; wheel.x = 0; wheel.y = 0;
+    wheel.set(0, 0);
     WW.open = true; WW.hover = wIndex; refreshWheelSlots();
     G.state.weaponWheel = WW; G.state.timeScale = 0.25;
     emit('weaponWheel', { open: true });
   }
   function closeWheel(select) {
-    if (!wheel.open) return;
-    wheel.open = false; WW.open = false; G.state.timeScale = 1;
+    if (!WW.open) return;
+    WW.open = false;
+    G.state.timeScale = 1;
     if (select && WW.hover >= 0 && WW.hover !== wIndex) setWeapon(WW.hover);
     emit('weaponWheel', { open: false, selected: WW.hover });
   }
   function wheelInput(dx, dy) {
     wheel.x += dx; wheel.y += dy;
-    var len = Math.sqrt(wheel.x * wheel.x + wheel.y * wheel.y);
-    if (len > 150) { wheel.x *= 150 / len; wheel.y *= 150 / len; len = 150; }
-    if (len > 18) {
-      var a = Math.atan2(wheel.x, -wheel.y); // 0 = up, clockwise positive
-      var n = WDEFS.length, idx = ((Math.round(a / (TAU / n)) % n) + n) % n; // UI: slot i centred at -90deg + i*360/n
-      if (unlocked[WDEFS[idx].id]) WW.hover = idx;
-    }
-    refreshWheelSlots();
+    const len = wheel.length();
+    if (len > 150) wheel.multiplyScalar(150 / len);
+    if (len <= 18) return;
+    const a = Math.atan2(wheel.x, -wheel.y); // 0 = up, clockwise positive
+    const idx = (Math.round(a / (TAU / slots.length)) + slots.length) % slots.length;
+    if (!slots[idx].locked) WW.hover = idx;
   }
 
   // ---------- death / respawn ----------
@@ -840,10 +851,10 @@
     }
     if (G.setWanted) G.setWanted(0); else st.wanted = 0;
     P.dead = false; vy = 0; onGround = true; prevVeh = null; enterT = 0; punchT = 0;
-    swimming = false; P.swimming = false; trav = null; P.vaulting = false;
-    for (var i = 0; i < WDEFS.length; i++) WDEFS[i].clip = WDEFS[i].max;
-    syncWeapon();
-    P.reloading = false; lastHp = st.hp; regenAcc = 0;
+    P.swimming = false; trav = null; P.vaulting = false;
+    refillAmmo();
+    lastHp = st.hp;
+    regenAcc = 0;
     act.rag = null; zeroPose(act.C); zeroPose(act.T);
     act.pos.copy(st.pos); act.yaw = st.yaw;
     act.root.rotation.set(0, st.yaw, 0); act.root.scale.setScalar(1); act.root.visible = true; camInit = false;
@@ -881,22 +892,23 @@
   }
   function lockedByStory() { var s = G.state.story; return !!(s && s.lockSwitch); }
   function canSwitch(st) {
-    return !P.dead && !st.vehicle && ((st.wanted | 0) === 0) && !lockedByStory() && !swimming && !trav && onGround && !sw.active && !wheel.open && st.alive !== false;
+    return !P.dead && !st.vehicle && ((st.wanted | 0) === 0) && !lockedByStory() && !P.swimming && !trav && onGround && !P.switching && !WW.open && st.alive !== false;
   }
   function endSwitch() {
-    if (!sw.active) return;
-    sw.active = false; P.switching = false;
+    if (!P.switching) return;
+    P.switching = false;
     if (G.state.charSwitch) { G.state.charSwitch.active = false; G.state.charSwitch.t = 1; }
     emit('characterSwitchDone', { id: P.current });
   }
   function switchCharacter(id, opts) {
-    var st = S(); opts = opts || {};
+    const st = S();
     if (!st || !act) return false;
+    opts ||= {};
     if (id == null) id = act.id === 'lucia' ? 'jason' : 'lucia';
     var to = CH[id];
     if (!to || to === act) return false;
     if (!opts.force && !canSwitch(st)) return false;
-    if (opts.force && (st.vehicle || P.dead || sw.active)) {
+    if (opts.force && (st.vehicle || P.dead || P.switching)) {
       if (st.vehicle && G.vehicle && G.vehicle.exit) G.vehicle.exit();
       if (st.vehicle || P.dead) return false;
       endSwitch();
@@ -904,12 +916,11 @@
     var from = act;
     from.pos.copy(st.pos); from.yaw = st.yaw; from.wIndex = wIndex; from.camYaw = P.camYaw;
     from.idleKind = 0; from.phoneKind = 0; from.phoneT = 5 + Math.random() * 4; from.rag = null;
-    for (var i = 0; i < from.weapons.length; i++) from.weapons[i].visible = false;
+    showWeapon(from);
     if (G.camera) { sw.from.copy(G.camera.position); sw.fromLook.copy(camLook); }
-    var dx = to.pos.x - from.pos.x, dz = to.pos.z - from.pos.z;
-    sw.H = clamp(25 + Math.sqrt(dx * dx + dz * dz) * 0.6, 25, 160);
+    sw.H = clamp(25 + horizontalDistance(to.pos, from.pos) * .6, 25, 160);
     act = to; P.current = id; P.mesh = to.root;
-    swimming = false; P.swimming = false; trav = null;
+    P.swimming = false; trav = null;
     st.pos.copy(to.pos); st.yaw = to.yaw; P.camYaw = to.camYaw; P.pitch = -0.15;
     vy = 0; onGround = true; wasAir = false; P.aiming = false; P.reloading = false; punchT = 0; shotRecent = 0; punchRecent = 0;
     to.prevYaw = to.yaw;
@@ -918,8 +929,9 @@
     st.character = id;
     var instant = !!opts.instant || !G.camera;
     G.state.charSwitch = { active: !instant, from: from.id, to: id, t: 0 };
-    if (instant) { sw.active = false; P.switching = false; camInit = false; }
-    else { sw.active = true; sw.t = 0; sw.dur = SWITCH_DUR; P.switching = true; }
+    P.switching = !instant;
+    if (instant) camInit = false;
+    else sw.t = 0;
     emit('weaponChanged', { weapon: P.weapon });
     emit('characterSwitched', { id: id, from: from.id });
     return true;
@@ -930,27 +942,30 @@
   P.canSwitch = function () { var st = S(); return !!st && canSwitch(st); };
 
   function setOutfit(seed, id) {
-    var ch = CH[id || P.current] || act; if (!ch) return false;
-    var n = ch.outfits.length, idx;
-    if (typeof seed === 'string') { for (var i = 0; i < n; i++) if (ch.outfits[i].name === seed || ch.outfits[i].en === seed) idx = i; }
-    if (idx == null) {
+    const ch = CH[id || P.current] || act;
+    if (!ch) return false;
+    const n = ch.outfits.length;
+    let idx = typeof seed === 'string' ? ch.outfits.findIndex(o => o.name === seed || o.en === seed) : -1;
+    if (idx < 0) {
       seed = Math.abs(Math.floor(+seed || 0));
       idx = seed % n;
       if (idx === ch.outfit && seed !== ch.outfitSeed) idx = (idx + 1) % n; // a purchase always changes the look
     }
-    ch.outfit = idx; ch.outfitSeed = typeof seed === 'number' ? seed : idx;
+    ch.outfit = idx;
+    ch.outfitSeed = typeof seed === 'number' ? seed : idx;
     paintCharacter(ch);
     emit('playerOutfit', { id: ch.id, outfit: idx, name: ch.outfits[idx].name });
     return true;
   }
   P.setOutfit = setOutfit;
-  P.getOutfits = function () { var o = {}; for (var i = 0; i < CHL.length; i++) o[CHL[i].id] = CHL[i].outfitSeed; return o; };
-  P.outfitNames = function (id) { var ch = CH[id || P.current]; return ch ? ch.outfits.map(function (o) { return o.name; }) : []; };
+  P.getOutfits = () => Object.fromEntries(CHL.map(ch => [ch.id, ch.outfitSeed]));
+  P.outfitNames = id => CH[id || P.current]?.outfits.map(o => o.name) || [];
   P.getCharacter = function (id) {
-    var ch = CH[id || P.current]; if (!ch) return null;
-    var st = S(), isAct = ch === act;
-    return { id: ch.id, name: ch.name, active: isAct, pos: (isAct && st) ? st.pos.clone() : ch.pos.clone(), yaw: isAct && st ? st.yaw : ch.yaw,
-      weapon: WDEFS[isAct ? wIndex : ch.wIndex].id, outfit: ch.outfit, outfitName: ch.outfits[ch.outfit].name };
+    const ch = CH[id || P.current];
+    if (!ch) return null;
+    const active = ch === act, body = (active && S()) || ch;
+    return { id: ch.id, name: ch.name, active, pos: body.pos.clone(), yaw: body.yaw,
+      weapon: WDEFS[active ? wIndex : ch.wIndex].id, outfit: ch.outfit, outfitName: ch.outfits[ch.outfit].name };
   };
   P.setCharacterPos = function (id, x, z, yaw) {
     var ch = CH[id]; if (!ch) return false;
@@ -962,9 +977,9 @@
 
   // ---------- vault / climb traversal ----------
   function startTrav(type, st, tx, ty, tz, peak, dur) {
-    trav = { type: type, t: 0, dur: dur, fx: st.pos.x, fy: st.pos.y, fz: st.pos.z, tx: tx, ty: ty, tz: tz, peak: peak };
+    trav = { type, t: 0, dur, fx: st.pos.x, fy: st.pos.y, fz: st.pos.z, tx, ty, tz, peak };
     P.vaulting = true;
-    emit('playerVault', { type: type });
+    emit('playerVault', { type });
   }
   function tryVault(st, fx, fz) {
     var w = G.world; if (!w || !w.colliders || trav) return false;
@@ -995,7 +1010,7 @@
     st.pos.y = base + lift * Math.sin(PI * u);
     if (u >= 1) {
       st.pos.y = trav.ty;
-      if (trav.type === 'climb') { swimming = false; P.swimming = false; }
+      if (trav.type === 'climb') { P.swimming = false; }
       trav = null; P.vaulting = false; onGround = true; wasAir = false; vy = 0;
       act.landT = act.landDur = 0.18;
     }
@@ -1028,9 +1043,9 @@
       if (now - lastMouseMove > 1.2) P.pitch += (-0.2 - P.pitch) * Math.min(1, dt * 1.5);
     } else {
       var by = st.pos.y + 1.55;
-      if (swimming) by = Math.max(by, waterLevel() + 0.85);
+      if (P.swimming) by = Math.max(by, waterLevel() + 0.85);
       camBase.set(st.pos.x, by, st.pos.z);
-      tdist = P.aiming ? 2.2 : (swimming ? 4.2 : 4.6 + sprintAmt * 0.5);
+      tdist = P.aiming ? 2.2 : (P.swimming ? 4.2 : 4.6 + sprintAmt * 0.5);
       tfov = (P.aiming ? 50 : 70) + sprintAmt * 9;
       tsh = P.aiming ? 0.7 : 0.25;
       if (P.dead) tdist = 5 + (3 - Math.max(0, deadT)) * 0.8;
@@ -1048,7 +1063,7 @@
     camWant.copy(camBase).addScaledVector(camDir, -camDist);
     if (camWant.y < 0.4) camWant.y = 0.4;
     if (!camInit) { camPos.copy(camWant); camInit = true; camFov = tfov; camDist = tdist; }
-    camPos.lerp(camWant, 1 - Math.exp(-dt * (veh ? 8 : (sw.active ? 30 : 16))));
+    camPos.lerp(camWant, 1 - Math.exp(-dt * (veh ? 8 : (P.switching ? 30 : 16))));
     clipCam(camBase, camPos, veh ? 1.5 : 0.8);
     if (camPos.y < 0.4) camPos.y = 0.4;
 
@@ -1063,9 +1078,9 @@
     if (veh) camLook.set(camBase.x + Math.sin(veh.yaw || 0) * lookAheadSm, camBase.y, camBase.z + Math.cos(veh.yaw || 0) * lookAheadSm);
     else camLook.copy(camBase).addScaledVector(camDir, P.aiming ? 12 : 6);
 
-    if (sw.active) {
+    if (P.switching) {
       // GTA-V-style sky swoop: rise, travel, descend
-      var u = clamp(sw.t / sw.dur, 0, 1);
+      var u = clamp(sw.t / SWITCH_DUR, 0, 1);
       var hz = smooth(clamp((u - 0.15) / 0.7, 0, 1));
       var up = smooth(clamp(u / 0.3, 0, 1)) * (1 - smooth(clamp((u - 0.7) / 0.3, 0, 1)));
       v1.copy(sw.from).lerp(camPos, hz); v1.y += sw.H * up;
@@ -1157,7 +1172,7 @@
     Object.assign(T, rising ? poses.rise : poses.fall);
     if (!gunUp) Object.assign(T, rising ? poses.jumpArms : poses.fallArms);
   }
-  function swimPose(ch, T, dt, speed, t) {
+  function swimPose(ch, T, dt, speed) {
     var moving = speed > 0.3;
     ch.phase += dt * (moving ? (speed > 3 ? 6.5 : 5) : 2.4);
     var ph = ch.phase;
@@ -1205,7 +1220,7 @@
     if (P.dead && ch.rag) return deathPose(ch, T);
     if (enterT > 0) return Object.assign(T, poses.enter);
     if (trav) return travPose(T);
-    if (swimming) return swimPose(ch, T, dt, speed, now);
+    if (P.swimming) return swimPose(ch, T, dt, speed);
     var moving = speed > 0.3 && !airborne;
     var aimed = (P.aiming || shotRecent > 0) && gun;
     var phone = !!G.state.phoneOpen && !aimed;
@@ -1248,7 +1263,7 @@
       if (!moving) T.lean = 0.08;
       if (punchT > 0) {
         var a = Math.sin(PI * (1 - punchT / PUNCH_T));
-        if (punchArm) { T.armRx = -0.9 - 0.65 * a; T.elbowR = -1.5 * (1 - a); T.armRz = 0.2 - 0.2 * a; T.twist = 0.5 * a; }
+        if (punchCombo === 0) { T.armRx = -0.9 - 0.65 * a; T.elbowR = -1.5 * (1 - a); T.armRz = 0.2 - 0.2 * a; T.twist = 0.5 * a; }
         else { T.armLx = -0.9 - 0.65 * a; T.elbowL = -1.5 * (1 - a); T.armLz = -0.2 + 0.2 * a; T.twist = -0.5 * a; }
         T.lean = 0.2 * a; T.headX = 0;
       }
@@ -1363,13 +1378,11 @@
     placeRoot(ch, ch.pos.x, ch.pos.y, ch.pos.z, ch.yaw);
     ch.root.visible = true; ch.root.scale.setScalar(1);
     ch.phone.visible = ch.phoneKind < 2;
-    for (var i = 0; i < ch.weapons.length; i++) ch.weapons[i].visible = false;
+    showWeapon(ch);
     updateBlob(ch, ch.pos.x, ch.pos.y, ch.pos.z, ch.pos.y, !waterAt(ch.pos.x, ch.pos.z));
   }
 
-  // =====================================================================
-  //  MAIN UPDATE
-  // =====================================================================
+  // ---------- main update ----------
   function update(dt, game) {
     if (G.charRig && G.world && typeof G.world.envIntensity === 'number') G.charRig.syncEnvIntensity(G.world.envIntensity);
     var st = S();
@@ -1382,15 +1395,15 @@
     var i;
 
     // weapon wheel (hold Q on foot)
-    var qWant = !!keys.KeyQ && !st.vehicle && !P.dead && !sw.active && !phoneOpen;
-    if (qWant && !wheel.open) openWheel();
-    else if (!qWant && wheel.open) closeWheel(!st.vehicle && !P.dead);
+    var qWant = !!keys.KeyQ && !st.vehicle && !P.dead && !P.switching && !phoneOpen;
+    if (qWant && !WW.open) openWheel();
+    else if (!qWant && WW.open) closeWheel(!st.vehicle && !P.dead);
 
     // mouse look
     var dx = inp.mouseDX || 0, dy = inp.mouseDY || 0;
     if (!inp.locked && !inp.mouseDown) { dx = 0; dy = 0; }
-    if (wheel.open) { wheelInput(dx, dy); dx = 0; dy = 0; }
-    if (phoneOpen || sw.active) { dx = 0; dy = 0; }
+    if (WW.open) wheelInput(dx, dy);
+    if (WW.open || phoneOpen || P.switching) dx = dy = 0;
     if (dx || dy) {
       var s = SENS * (P.aiming ? 0.6 : 1);
       P.camYaw -= dx * s;
@@ -1410,10 +1423,10 @@
     for (i = 0; i < CHL.length; i++) if (CHL[i] !== act) updateInactive(CHL[i], dt, now, st);
 
     // character switch swoop timer (real time, unaffected by slow-mo)
-    if (sw.active) {
+    if (P.switching) {
       sw.t += rdt;
-      if (G.state.charSwitch) G.state.charSwitch.t = clamp(sw.t / sw.dur, 0, 1);
-      if (sw.t >= sw.dur) endSwitch();
+      if (G.state.charSwitch) G.state.charSwitch.t = clamp(sw.t / SWITCH_DUR, 0, 1);
+      if (sw.t >= SWITCH_DUR) endSwitch();
     }
 
     if (!P.dead && st.hp <= 0) die();
@@ -1426,22 +1439,21 @@
       placeRoot(act, st.pos.x, st.pos.y, st.pos.z, st.yaw);
       act.phone.visible = false;
       var deadGy = groundAt(st.pos.x, st.pos.z);
-      updateBlob(act, st.pos.x, st.pos.y, st.pos.z, deadGy, !swimming && !(waterAt(st.pos.x, st.pos.z) && st.pos.y <= waterLevel() + 0.4));
+      updateBlob(act, st.pos.x, st.pos.y, st.pos.z, deadGy, !P.swimming && !(waterAt(st.pos.x, st.pos.z) && st.pos.y <= waterLevel() + 0.4));
       updateCamera(dt); updateFx(dt);
       if (deadT <= 0) respawn();
       return;
     }
 
     // weapon select
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < weaponKeys.length; i++) {
       var dn = !!keys[weaponKeys[i]];
-      if (dn && !prevDigit[i] && !sw.active) setWeapon(i);
+      if (dn && !prevDigit[i] && !P.switching) setWeapon(i);
       prevDigit[i] = dn;
     }
     if (wheelPending !== 0) {
-      var ni = wIndex;
-      for (var tries = 0; tries < 4; tries++) { ni = (ni + (wheelPending > 0 ? 1 : -1) + 4) % 4; if (unlocked[WDEFS[ni].id]) break; }
-      setWeapon(ni); wheelPending = 0;
+      setWeapon(wIndex + wheelPending);
+      wheelPending = 0;
     }
 
     // switch character (C)
@@ -1456,15 +1468,15 @@
 
     // enter / exit
     var fDown = !!keys.KeyF;
-    if (fDown && !prevKeyF && G.vehicle && !sw.active && !trav) {
+    if (fDown && !prevKeyF && G.vehicle && !P.switching && !trav) {
       if (st.vehicle) { if (G.vehicle.exit) G.vehicle.exit(); }
       else if (G.vehicle.tryEnter) G.vehicle.tryEnter();
       if (!st.vehicle) { vy = 0; var g0 = groundUnder(st.pos.x, st.pos.z); if (st.pos.y < g0) st.pos.y = g0; }
-      else { swimming = false; P.swimming = false; closeWheel(false); }
+      else { P.swimming = false; closeWheel(false); }
     }
     prevKeyF = fDown;
 
-    P.aiming = !!(P.rmb || inp.rightDown) && !st.vehicle && !swimming && !trav && !sw.active && !phoneOpen && !wheel.open;
+    P.aiming = !!(P.rmb || inp.rightDown) && !st.vehicle && !P.swimming && !trav && !P.switching && !phoneOpen && !WW.open;
     shotRecent = Math.max(0, shotRecent - dt);
     punchRecent = Math.max(0, punchRecent - dt);
     pumpT = Math.max(0, pumpT - dt);
@@ -1495,7 +1507,7 @@
       act.blob.visible = false; act.phone.visible = false;
     } else {
       act.root.visible = true;
-      var locked = sw.active;
+      var locked = P.switching;
       var fw = locked ? 0 : (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
       var rt = locked ? 0 : (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
       var sy = Math.sin(P.camYaw), cy = Math.cos(P.camYaw);
@@ -1507,7 +1519,7 @@
 
       if (trav) {
         updateTrav(dt, st);
-      } else if (swimming) {
+      } else if (P.swimming) {
         // ---- swimming ----
         var sspd = shift ? SWIM_FAST : SWIM;
         if (ml > 0.01) {
@@ -1519,7 +1531,7 @@
           speed = sspd;
           st.yaw += angDiff(Math.atan2(mx, mz), st.yaw) * Math.min(1, dt * 6);
         }
-        if (!trav && !waterAt(st.pos.x, st.pos.z)) { swimming = false; P.swimming = false; onGround = false; vy = 0; }
+        if (!trav && !waterAt(st.pos.x, st.pos.z)) { P.swimming = false; onGround = false; vy = 0; }
       } else {
         // ---- on foot ----
         var sprint = shift && !P.aiming;
@@ -1535,7 +1547,7 @@
           if (!(ml > 0.01 && tryVault(st, mx, mz))) { vy = JUMP_V; onGround = false; }
         }
         gy = groundUnder(st.pos.x, st.pos.z);
-        vyBefore = vy;
+        const vyBefore = vy;
         if (onGround && !trav) {
           if (st.pos.y - gy > 0.35) onGround = false;
           else st.pos.y = gy;
@@ -1554,7 +1566,7 @@
         wasAir = airborne;
         // enter water
         if (!trav && waterAt(st.pos.x, st.pos.z) && st.pos.y <= wl + 0.4) {
-          swimming = true; P.swimming = true; onGround = false; wasAir = false; airborne = false;
+          P.swimming = true; onGround = false; wasAir = false; airborne = false;
           if (vy > 0) vy = 0;
           P.reloading = false; closeWheel(false);
           for (i = 0; i < 3; i++) spawnPuff(st.pos.x, wl, st.pos.z, 0.45, 0xe8f4ff);
@@ -1563,7 +1575,7 @@
       }
 
       // collisions (skipped mid-vault)
-      if (!trav && pushOut(st.pos, 3) && sprinting && ml > 0.01 && onGround && !swimming) tryVault(st, mx, mz);
+      if (!trav && pushOut(st.pos, 3) && sprinting && ml > 0.01 && onGround && !P.swimming) tryVault(st, mx, mz);
       // bump into the idle protagonist
       for (i = 0; i < CHL.length; i++) {
         var o = CHL[i]; if (o === act) continue;
@@ -1575,7 +1587,7 @@
       // reload
       var W = WDEFS[wIndex];
       var rDown = !!keys.KeyR;
-      if (rDown && !prevKeyR && !swimming) startReload();
+      if (rDown && !prevKeyR && !P.swimming) startReload();
       prevKeyR = rDown;
       if (P.reloading) {
         reloadT -= dt;
@@ -1584,7 +1596,7 @@
 
       // firing (LMB when locked or hovering the canvas, or E); not while swimming / vaulting / wheel / switching / phone
       fireCd -= dt;
-      var canFire = !swimming && !trav && !wheel.open && !sw.active && !phoneOpen;
+      var canFire = !P.swimming && !trav && !WW.open && !P.switching && !phoneOpen;
       var fireHeld = ((inp.mouseDown && (inp.locked || overCanvas)) || !!keys.KeyE) && canFire;
       var press = fireHeld && !prevFire;
       prevFire = fireHeld;
@@ -1606,22 +1618,22 @@
       // animate
       poseActive(act, dt, speed, airborne, st, now);
       applyPose(act, dt);
-      if (swimming && !trav) {
+      if (P.swimming && !trav) {
         var hzn = clamp(act.C.bodyRx / 1.3, 0, 1);
         var tgt = wl - 1.42 + 1.12 * hzn + Math.sin(now * 2.2) * 0.04 + (keys.Space ? 0.1 : 0);
         if (vy < 0 && st.pos.y > tgt) { vy -= GRAV * dt; st.pos.y = Math.max(tgt, st.pos.y + vy * dt); if (st.pos.y <= tgt) vy = 0; }
         else { vy = 0; st.pos.y += (tgt - st.pos.y) * Math.min(1, dt * 3); }
       }
       placeRoot(act, st.pos.x, st.pos.y, st.pos.z, st.yaw);
-      var showGun = !swimming && !trav && !(phoneOpen && !P.aiming);
-      for (i = 0; i < act.weapons.length; i++) act.weapons[i].visible = showGun && i === wIndex;
-      act.phone.visible = phoneOpen && !swimming && !trav && !P.aiming;
+      var showGun = !P.swimming && !trav && !(phoneOpen && !P.aiming);
+      showWeapon(act, showGun ? wIndex : -1);
+      act.phone.visible = phoneOpen && !P.swimming && !trav && !P.aiming;
       var blobGy = groundAt(st.pos.x, st.pos.z);
-      var inWater = swimming || (waterAt(st.pos.x, st.pos.z) && st.pos.y <= wl + 0.4);
+      var inWater = P.swimming || (waterAt(st.pos.x, st.pos.z) && st.pos.y <= wl + 0.4);
       updateBlob(act, st.pos.x, st.pos.y, st.pos.z, blobGy, !inWater);
     }
     act.pos.copy(st.pos); act.yaw = st.yaw;
-    if (wheel.open) refreshWheelSlots();
+    if (WW.open) refreshWheelSlots();
 
     updateCamera(dt);
     // Swing the arm in chest space so the grip and muzzle stay rigid on handR.
@@ -1675,7 +1687,7 @@
     }
     const { x, y, z } = st.pos;
     if (waterAt(x, z) && y <= waterLevel() + 0.4) {
-      swimming = P.swimming = true;
+      P.swimming = true;
       onGround = wasAir = false;
       emit('splash', { pos: st.pos.clone(), speed: 0 });
     } else {
@@ -1688,7 +1700,7 @@
   function hookEvents() {
     const events = [
       ['start', onStart], ['settingsChanged', applyShadowSettings],
-      ['pause', d => { if (d?.paused && wheel.open) closeWheel(false); }],
+      ['pause', d => { if (d?.paused && WW.open) closeWheel(false); }],
       ['explosion', onExplosion], ['vehicleCrash', onCrash], ['vehicleExited', onVehicleExited],
       ['bikeFall', () => {
         shake = Math.max(shake, 0.35);
@@ -1731,9 +1743,8 @@
       [0, 'rgba(0,0,0,1)'], [.45, 'rgba(0,0,0,0.6)'],
       [.75, 'rgba(0,0,0,0.18)'], [1, 'rgba(0,0,0,0)']
     ]);
-    propMaterials = [[.31,.82],[.68,.06],[.55,.02]].map(function (pair) {
-      return new THREE.MeshStandardMaterial({vertexColors:true,roughness:pair[0],metalness:pair[1]});
-    });
+    propMaterials = [[.31,.82],[.68,.06],[.55,.02]].map(([roughness, metalness]) =>
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness, metalness }));
     buildWeaponGeos();
     CH.lucia = buildCharacter(CDEF.lucia); CH.jason = buildCharacter(CDEF.jason);
     CHL = [CH.lucia, CH.jason];
@@ -1748,7 +1759,6 @@
     flashGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.2), fm));
     flashLight = new THREE.PointLight(0xffaa44, 0, 12, 2);
     G.scene.add(flashLight);
-    CH.jason.wIndex = 1;
     setWeapon(1, true);
     applyShadowSettings();
     refreshWheelSlots();
