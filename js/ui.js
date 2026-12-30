@@ -1830,9 +1830,11 @@
 
     // wanted
     var wl = p.wanted | 0;
+    var alive = p.alive !== false;
     for (var i = 0; i < 5; i++) el.starEls[i].classList.toggle('on', i < wl);
     var searching = false;
-    if (s.wantedSeen !== undefined) searching = wl > 0 && (s.wantedSeen === false || !!s.search);
+    if (!alive || wl <= 0) searching = false;
+    else if (s.wantedSeen !== undefined) searching = wl > 0 && (s.wantedSeen === false || !!s.search);
     else if (s.search !== undefined) searching = !!s.search; // v4: AI reports the search circle
     else if (wl > 0) {
       searching = true;
@@ -1848,7 +1850,7 @@
       }
     }
     el.stars.classList.toggle('flash', searching);
-    var showEvade = wl > 0 && ((s.evadeProgress || 0) > 0 || (s.wantedSeen === false && !!s.search));
+    var showEvade = alive && wl > 0 && ((s.evadeProgress || 0) > 0 || (s.wantedSeen === false && !!s.search));
     var evPct = Math.round(Math.max(0, Math.min(1, s.evadeProgress || 0)) * 100);
     if (showEvade !== lastEvadeOn) { el.evade.classList.toggle('on', showEvade); lastEvadeOn = showEvade; }
     if (showEvade && evPct !== lastEvadePct) { el.evadeFill.style.width = evPct + '%'; lastEvadePct = evPct; }
