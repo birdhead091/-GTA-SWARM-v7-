@@ -14,6 +14,8 @@
   S.vehicles = S.vehicles || [];
   S.helis = S.helis || [];
   if (S.search === undefined) S.search = null;
+  if (S.wantedSeen === undefined) S.wantedSeen = false;
+  if (S.evadeProgress === undefined) S.evadeProgress = 0;
 
   // ---------- tunables ----------
   var PED_SPAWN_MIN = 20, PED_SPAWN_MAX = 72, PED_DESPAWN = 108;
@@ -740,11 +742,12 @@
     if (Game.setWanted) Game.setWanted(level);
     else { p.wanted = level; emit('wantedChanged', { level: level }); }
     lastLevel = level;
-    if (level <= 0) S.search = null;
+    if (level <= 0) { S.search = null; S.wantedSeen = false; S.evadeProgress = 0; }
   }
   function spotted() {
     var pp = ppos();
-    seen = true; knownT = 6; lostT = 0; hideT = 0; lastKX = pp.x; lastKZ = pp.z; S.search = null;
+    seen = true; knownT = 3.0; lostT = 0; hideT = 0; lastKX = pp.x; lastKZ = pp.z; S.search = null;
+    S.wantedSeen = true; S.evadeProgress = 0;
   }
   function onCrime(d) {
     var sev = (d && d.severity) || 1;
@@ -766,8 +769,46 @@
     if (l >= 4 && lastLevelAnnounced < 4) feed('無線電：請求直升機支援');
     if (l >= 3 && l > lastLevelAnnounced) chaos(l >= 5 ? 'wanted5' : 'chase', ppos().x, ppos().z);
     if (l > lastLevelAnnounced) spotted();
-    if (l <= 0) S.search = null;
+    if (l <= 0) { S.search = null; S.wantedSeen = false; S.evadeProgress = 0; }
     lastLevelAnnounced = l;
+  }
+  function heliOccluded(h, pp) {
+    var w = Game.world, cols = w && w.colliders;
+    var ax = h.pos.x, ay = typeof h.pos.y === 'number' ? h.pos.y : 28, az = h.pos.z;
+    var bx = pp.x, by = (pp.y || 0) + 1.5, bz = pp.z;
+    if (!Array.isArray(cols)) return !lineClear(ax, az, bx, bz);
+    var dx = bx - ax, dy = by - ay, dz = bz - az;
+    var minRX = Math.min(ax, bx), maxRX = Math.max(ax, bx);
+    var minRZ = Math.min(az, bz), maxRZ = Math.max(az, bz);
+    for (var j = 0; j < cols.length; j++) {
+      var b = cols[j];
+      if (!b || b.maxX < minRX || b.minX > maxRX || b.maxZ < minRZ || b.minZ > maxRZ) continue;
+      var bh = typeof b.h === 'number' ? b.h : ((b.maxX - b.minX > 4 || b.maxZ - b.minZ > 4) ? 20 : 0);
+      if (bh < 6) continue;
+      var t0 = 0.01, t1 = 0.99;
+      if (Math.abs(dx) < 1e-6) {
+        if (ax < b.minX || ax > b.maxX) continue;
+      } else {
+        var tx1 = (b.minX - ax) / dx, tx2 = (b.maxX - ax) / dx;
+        if (tx1 > tx2) { var tm = tx1; tx1 = tx2; tx2 = tm; }
+        if (tx1 > t0) t0 = tx1;
+        if (tx2 < t1) t1 = tx2;
+      }
+      if (t0 > t1) continue;
+      if (Math.abs(dz) < 1e-6) {
+        if (az < b.minZ || az > b.maxZ) continue;
+      } else {
+        var tz1 = (b.minZ - az) / dz, tz2 = (b.maxZ - az) / dz;
+        if (tz1 > tz2) { var tn = tz1; tz1 = tz2; tz2 = tn; }
+        if (tz1 > t0) t0 = tz1;
+        if (tz2 < t1) t1 = tz2;
+      }
+      if (t0 <= t1 && Math.min(ay + dy * t0, ay + dy * t1) < bh) return true;
+    }
+    return false;
+  }
+  function heliCanSee(h, pp) {
+    return dist2(h.pos.x, h.pos.z, pp.x, pp.z) < 65 * 65 && !heliOccluded(h, pp);
   }
   function computeSeen() {
     var pp = ppos(), i, d2;
@@ -775,22 +816,22 @@
       var c = S.cops[i];
       if (!c.alive) continue;
       d2 = dist2(c.pos.x, c.pos.z, pp.x, pp.z);
-      if (d2 < 12 * 12 || (d2 < 45 * 45 && lineClear(c.pos.x, c.pos.z, pp.x, pp.z))) return true;
+      if (d2 < 4.5 * 4.5 || (d2 < 38 * 38 && lineClear(c.pos.x, c.pos.z, pp.x, pp.z))) return true;
     }
     for (i = 0; i < copCars.length; i++) {
       var v = copCars[i].v;
       if (!v || v.dead) continue;
       d2 = dist2(v.pos.x, v.pos.z, pp.x, pp.z);
-      if (d2 < 14 * 14 || (d2 < 55 * 55 && lineClear(v.pos.x, v.pos.z, pp.x, pp.z))) return true;
+      if (d2 < 5.5 * 5.5 || (d2 < 46 * 46 && lineClear(v.pos.x, v.pos.z, pp.x, pp.z))) return true;
     }
     for (i = 0; i < S.helis.length; i++) {
       var h = S.helis[i];
       if (!h.alive || h.leave) continue;
-      if (dist2(h.aimX, h.aimZ, pp.x, pp.z) < 10 * 10 || dist2(h.pos.x, h.pos.z, pp.x, pp.z) < 20 * 20) return true;
+      if (heliCanSee(h, pp) && (dist2(h.aimX, h.aimZ, pp.x, pp.z) < 8.5 * 8.5 || dist2(h.pos.x, h.pos.z, pp.x, pp.z) < 15 * 15)) return true;
     }
     return false;
   }
-  function decayTime(w) { return 6 + 3 * w; }
+  function decayTime(w) { return 5 + 2.5 * w; }
   function updateWanted(dt) {
     var p = plr(), w = p.wanted || 0, pp = ppos();
     if (w !== lastLevel) { heat = heatFromLevel(w); lastLevel = w; }
@@ -803,7 +844,7 @@
       if (seen) { lostT = 0; hideT = 0; if (S.search) S.search = null; }
       else {
         lostT += dt;
-        if (!S.search && lostT >= 3) {
+        if (!S.search && lostT >= 1.8) {
           searchObj.x = lastKX; searchObj.z = lastKZ; searchObj.r = 22 + 6 * w; searchAge = 0; hideT = 0;
           S.search = searchObj;
           feed('無線電：失去嫌犯目視，請搜索周邊');
@@ -813,8 +854,8 @@
           searchAge += dt;
           var rMax = 40 + 12 * w, rMin = 18 + 5 * w;
           if (searchAge < 8) s.r = Math.min(rMax, s.r + dt * 3); else s.r = Math.max(rMin, s.r - dt);
-          if (dist2(pp.x, pp.z, s.x, s.z) < s.r * s.r) hideT = Math.max(0, hideT - dt * 0.5);
-          else hideT += dt;
+          if (dist2(pp.x, pp.z, s.x, s.z) < s.r * s.r) hideT += dt * 0.75;
+          else hideT += dt * 1.4;
           if (hideT >= decayTime(w)) {
             heat = 0; hideT = 0; lostT = 0;
             feed('無線電：嫌犯已逃脫，恢復巡邏');
@@ -822,11 +863,15 @@
           }
         }
       }
+      var curW = p.wanted || 0;
+      S.wantedSeen = curW > 0 && seen;
+      S.evadeProgress = (curW > 0 && !seen && S.search) ? clamp(hideT / decayTime(curW), 0, 1) : 0;
       radioT -= dt;
       if (radioT <= 0) { radioT = rand(10, 16); dispatchLine(w); }
     } else {
       heat = 0; lostT = 0; hideT = 0; radioT = 6; seen = true;
       if (S.search) S.search = null;
+      S.wantedSeen = false; S.evadeProgress = 0;
     }
   }
 
@@ -2256,11 +2301,12 @@
     if (!vehOK()) return null;
     var pp = ppos(), x, z, yaw = 0, found = false, i;
     var w = Game.world, s = S.search, cx = s ? s.x : (seen ? pp.x : lastKX), cz = s ? s.z : (seen ? pp.z : lastKZ);
+    var minD = seen ? 60 : 85;
     for (i = 0; i < 16 && w && w.randomRoadPoint; i++) {
       var r = w.randomRoadPoint();
       if (!r) continue;
       var d2 = dist2(r.x, r.z, pp.x, pp.z), dc = dist2(r.x, r.z, cx, cz);
-      if (d2 > 60 * 60 && dc < 140 * 140 && !isWater(r.x, r.z)) { x = r.x; z = r.z; yaw = r.yaw || 0; found = true; break; }
+      if (d2 > minD * minD && dc < 140 * 140 && !isWater(r.x, r.z)) { x = r.x; z = r.z; yaw = r.yaw || 0; found = true; break; }
     }
     if (!found && !seen) return null;
     if (!found) {
@@ -2370,7 +2416,7 @@
     }
     if (w > 0 && p.alive !== false && vehOK()) {
       copCarSpawnT -= dt;
-      if (active < COP_CARS[w] && copCarSpawnT <= 0) { copCarSpawnT = 2.5; spawnCopCar(); }
+      if (active < COP_CARS[w] && copCarSpawnT <= 0) { copCarSpawnT = seen ? 2.5 : 5.0; spawnCopCar(); }
       if (p.vehicle && isBoatVeh(p.vehicle)) {
         polBoatT -= dt;
         if (boatsN < Math.min(2, w) && polBoatT <= 0) { polBoatT = 6; spawnPoliceBoat(); }
@@ -2399,7 +2445,7 @@
           var scx = s ? s.x : lastKX, scz = s ? s.z : lastKZ, sr = s ? s.r : 30;
           for (var k = 0; k < 8; k++) {
             var a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * sr, x = scx + Math.sin(a) * r, z = scz + Math.cos(a) * r;
-            if (dist2(x, z, pp.x, pp.z) > 50 * 50 && !isWater(x, z) && !blocked(x, z, 0.6)) { q = { x: x, z: z }; break; }
+            if (dist2(x, z, pp.x, pp.z) > 65 * 65 && !isWater(x, z) && !blocked(x, z, 0.6)) { q = { x: x, z: z }; break; }
           }
           if (!q) { copSpawnT = 2; return; }
         }
@@ -2584,8 +2630,15 @@
     } else {
       var R, cx, cz, pv = p.vehicle;
       if (seen) {
-        R = w >= 5 ? 24 : 32; cx = pp.x; cz = pp.z;
-        if (pv) { var sgn = fwdSign === 1 ? 1 : -1; cx += Math.sin(pv.yaw) * (pv.speed || 0) * 1.2 * sgn; cz += Math.cos(pv.yaw) * (pv.speed || 0) * 1.2 * sgn; }
+        R = w >= 5 ? 24 : 32;
+        if (heliCanSee(h, pp)) {
+          cx = pp.x; cz = pp.z;
+          if (pv) { var sgn = fwdSign === 1 ? 1 : -1; cx += Math.sin(pv.yaw) * (pv.speed || 0) * 1.2 * sgn; cz += Math.cos(pv.yaw) * (pv.speed || 0) * 1.2 * sgn; }
+        } else {
+          cx = lastKX; cz = lastKZ;
+          h.sweep += dt;
+          atx = lastKX + Math.sin(h.sweep * 0.65) * 10; atz = lastKZ + Math.cos(h.sweep * 0.45) * 10;
+        }
       } else {
         var s = S.search, sr = s ? s.r : 18;
         cx = s ? s.x : lastKX; cz = s ? s.z : lastKZ; R = Math.max(14, sr * 0.5);
@@ -2609,7 +2662,7 @@
     h.mesh.rotation.x = Math.min(0.22, sp * 0.01);
     h.mesh.rotation.z = Math.sin(h.ang * 3) * 0.04;
     if (h.leave) return;
-    var ak = Math.min(1, dt * 2.5);
+    var ak = Math.min(1, dt * 1.4);
     h.aimX += (atx - h.aimX) * ak; h.aimZ += (atz - h.aimZ) * ak;
     u.pivot.lookAt(h.aimX, 0.2, h.aimZ);
     var ldx = h.aimX - h.pos.x, ldy = -(h.pos.y - 1.1), ldz = h.aimZ - h.pos.z;
@@ -2624,7 +2677,7 @@
       }
     } else {
       h.cool -= dt;
-      if (h.cool <= 0 && hd2 < 75 * 75 && seen) {
+      if (h.cool <= 0 && hd2 < 75 * 75 && seen && !heliOccluded(h, pp)) {
         h.cool = rand(1.6, 2.8); h.burst = 4; h.burstT = 0;
         emit('shoot', { pos: h.pos, dir: u.pivot.position, source: 'cop', fromAI: true, weapon: 'heli' });
       }
@@ -2747,7 +2800,7 @@
     S.search = null;
   }
   function onRespawn() {
-    heat = 0; lostT = 0; hideT = 0; lastLevel = 0; lastLevelAnnounced = 0; S.search = null;
+    heat = 0; lostT = 0; hideT = 0; lastLevel = 0; lastLevelAnnounced = 0; S.search = null; S.wantedSeen = false; S.evadeProgress = 0;
     clearCops();
     for (var i = 0; i < S.peds.length; i++) {
       var o = S.peds[i];
@@ -2770,7 +2823,7 @@
       Game.on('settingsChanged', onSettings);
       Game.on('wantedChanged', onWantedChanged);
       Game.on('playerRespawn', onRespawn);
-      Game.on('playerDied', function () { heat = 0; lostT = 0; hideT = 0; bustT = 0; S.search = null; });
+      Game.on('playerDied', function () { heat = 0; lostT = 0; hideT = 0; bustT = 0; S.search = null; S.wantedSeen = false; S.evadeProgress = 0; });
     }
   }
 
