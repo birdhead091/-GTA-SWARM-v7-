@@ -61,113 +61,34 @@
   var unlocked = { fists: true, pistol: true, smg: true, shotgun: true };
 
   function S() { return G.state && G.state.player; }
-  function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
-  function smooth(u) { return u * u * (3 - 2 * u); }
-  function angDiff(a, b) { var d = (a - b) % TAU; if (d > PI) d -= TAU; if (d < -PI) d += TAU; return d; }
+  // The isolated character preview loads char-rig without core or a world.
+  const { clamp, smooth, angDiff } = G.u || {
+    clamp: THREE.MathUtils.clamp,
+    smooth: t => t * t * (3 - 2 * t),
+    angDiff: (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b))
+  };
+  const world = G.wq || {
+    isWater: () => false, waterLevel: () => -0.3, groundAt: () => 0,
+    surfaceAt: () => 0, visualSurfaceAt: () => 0, raycast: () => null,
+    spawnPt: () => ({ x: 0, z: 0, yaw: 0 })
+  };
+  const { isWater: waterAt, waterLevel, groundAt, surfaceAt, visualSurfaceAt, spawnPt } = world;
   function shadowsOn() { return !G.settings || G.settings.shadows !== false; }
   function isAlive(o) { return !(o.alive === false || o.dead || o.state === 'dead' || (typeof o.hp === 'number' && o.hp <= 0)); }
   function emit(e, d) { if (G.emit) G.emit(e, d); }
 
 
-  // ---------- world queries (guarded) ----------
-  var _wq = { x: 0, y: 0, z: 0 };
-  function waterAt(x, z) {
-    var w = G.world; if (!w || typeof w.isWater !== 'function') return false;
-    try {
-      if (w.isWater.length === 1) { _wq.x = x; _wq.z = z; return !!w.isWater(_wq); }
-      return !!w.isWater(x, z);
-    } catch (e) { return false; }
-  }
-  function waterLevel() { var w = G.world; return (w && typeof w.waterLevel === 'number') ? w.waterLevel : -0.3; }
-  function groundAt(x, z) {
-    var w = G.world, h = 0;
-    if (w && typeof w.groundHeight === 'function') { try { h = +w.groundHeight(x, z) || 0; } catch (e) { h = 0; } }
-    return h;
-  }
-  function surfaceAt(x, z) {
-    var w = G.world;
-    if (w && typeof w.surfaceHeight === 'function') {
-      try { var h = +w.surfaceHeight(x, z); if (h === h) return h; } catch (e) {}
-    }
-    return groundAt(x, z);
-  }
   function groundUnder(x, z) { return waterAt(x, z) ? waterLevel() - 3 : groundAt(x, z); }
 
   // =====================================================================
-  // Static weapon and phone geometry
-  var LOWQ = false, propMaterials;
-  var _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _eu = new THREE.Euler(), _vp = new V3(), _vs = new V3();
-  function MX(x, y, z, rx, ry, rz, sx, sy, sz) {
-    _eu.set(rx || 0, ry || 0, rz || 0); _q.setFromEuler(_eu);
-    _vp.set(x || 0, y || 0, z || 0); _vs.set(sx == null ? 1 : sx, sy == null ? 1 : sy, sz == null ? 1 : sz);
-    return _m4.compose(_vp, _q, _vs);
-  }
-  var TPL = {};
-  function tpl(key, make) { return TPL[key] || (TPL[key] = make()); }
-  function sg(n) { return LOWQ ? Math.max(4, Math.round(n * 0.6)) : n; }
+  var propMaterials, blobTexture;
+  const aimRotation = new THREE.Quaternion();
+  const noInput = { keys: {} };
+  const weaponKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4'];
 
-  function Builder() { this.p = []; this.n = []; this.s = []; }
-  Builder.prototype.add = function (geo, slot, m) {
-    var g = geo.index ? geo.toNonIndexed() : geo.clone();
-    if (m) g.applyMatrix4(m);
-    var pa = g.attributes.position.array, na = g.attributes.normal.array;
-    for (var i = 0; i < pa.length; i += 3) {
-      this.p.push(pa[i], pa[i + 1], pa[i + 2]); this.n.push(na[i], na[i + 1], na[i + 2]);
-      this.s.push(slot);
-    }
-    g.dispose(); return this;
-  };
-  Builder.prototype.box = function (slot, w, h, d, x, y, z, rx, ry, rz) {
-    var g = tpl('box', function () { return new THREE.BoxGeometry(1, 1, 1); });
-    return this.add(g, slot, MX(x, y, z, rx, ry, rz, w, h, d));
-  };
-  Builder.prototype.cyl = function (slot, rt, rb, h, x, y, z, rx, ry, rz, n, zs, open) {
-    n = sg(n || 10); var k = rt / rb;
-    var g = tpl('c' + n + '_' + k.toFixed(3) + (open ? 'o' : ''), function () { return new THREE.CylinderGeometry(k, 1, 1, n, 1, !!open); });
-    return this.add(g, slot, MX(x, y, z, rx, ry, rz, rb, h, rb * (zs || 1)));
-  };
-  Builder.prototype.build = function () {
-    var g = new THREE.BufferGeometry(), nV = this.p.length / 3;
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(nV * 3), 3));
-    g.userData.slots = new Uint8Array(this.s);
-    var groups = [[], [], []];
-    this.s.forEach(function (slot,i) { groups[slot===3?0:slot].push(i); });
-    var indices = [];
-    groups.forEach(function (group,i) {
-      if (group.length) g.addGroup(indices.length,group.length,i);
-      indices.push.apply(indices,group);
-    });
-    g.setIndex(indices);
-    g.computeBoundingSphere();
-    return g;
-  };
-  var _linCol = new THREE.Color(), BLOB_TEX = null;
-  function getBlobTex() {
-    if (BLOB_TEX || typeof document === 'undefined' || !document.createElement) return BLOB_TEX;
-    var c = document.createElement('canvas'); c.width = c.height = 64;
-    var ctx = c.getContext && c.getContext('2d');
-    if (!ctx) return null;
-    var g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    g.addColorStop(0, 'rgba(0,0,0,1)');
-    g.addColorStop(0.45, 'rgba(0,0,0,0.6)');
-    g.addColorStop(0.75, 'rgba(0,0,0,0.18)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
-    return (BLOB_TEX = new THREE.CanvasTexture(c));
+  function outfit(name, en, top, bottom, shoe, sole, belt, legsCovered = false) {
+    return { name, en, top, bottom, shoe, sole, belt, legsCovered };
   }
-  function paint(geo, pal) {
-    var sl = geo.userData.slots, col = geo.attributes.color, a = col.array;
-    for (var i = 0; i < sl.length; i++) {
-      _linCol.copy(pal[sl[i]] || pal[0]);
-      if (_linCol.convertSRGBToLinear) _linCol.convertSRGBToLinear();
-      a[i * 3] = _linCol.r; a[i * 3 + 1] = _linCol.g; a[i * 3 + 2] = _linCol.b;
-    }
-    col.needsUpdate = true;
-  }
-  function palFromHex(list) { var p = []; for (var i = 0; i < list.length; i++) p.push(new THREE.Color(list[i])); return p; }
-
   // ---------- character definitions ----------
   var CDEF = {
     lucia: {
@@ -175,11 +96,11 @@
       D: { hipY: 0.91, hipX: 0.092, thigh: 0.43, shin: 0.392, foot: 0.088, spineY: 0.08, shX: 0.175, shY: 0.415, neckY: 0.48, upArm: 0.27, foreArm: 0.245 },
       base: { skin: 0xc68c62, hair: 0x17100c, iris: 0x4a2c18, lips: 0x9c4a4a },
       outfits: [
-        { name: '白背心配牛仔短褲', en: 'White tank & denim shorts', top: 0xf0efe9, bottom: 0x5277b0, legsCovered: false, shoe: 0xf5f5f5, sole: 0xd8d8d8, belt: 0x6a4a2a },
-        { name: '黑背心配牛仔褲', en: 'Black tank & jeans', top: 0x1c1c21, bottom: 0x2c4672, legsCovered: true, shoe: 0x26262a, sole: 0xeeeeee, belt: 0x1a1a1a },
-        { name: '粉紅背心配短褲', en: 'Pink tank & shorts', top: 0xe2689c, bottom: 0x6f94c8, legsCovered: false, shoe: 0xffffff, sole: 0xe6e6e6, belt: 0xf0f0f0 },
-        { name: '橘色背心配牛仔褲', en: 'Orange tank & jeans', top: 0xe0782c, bottom: 0x23324f, legsCovered: true, shoe: 0xe8e2d0, sole: 0x8a6a4a, belt: 0x3a2a1a },
-        { name: '藍綠背心配破褲短褲', en: 'Teal tank & cut-offs', top: 0x1f9a8e, bottom: 0x8aa6cf, legsCovered: false, shoe: 0x2a2a2a, sole: 0xf0f0f0, belt: 0x5a3a1a }
+        outfit('白背心配牛仔短褲', 'White tank & denim shorts', 0xf0efe9, 0x5277b0, 0xf5f5f5, 0xd8d8d8, 0x6a4a2a),
+        outfit('黑背心配牛仔褲', 'Black tank & jeans', 0x1c1c21, 0x2c4672, 0x26262a, 0xeeeeee, 0x1a1a1a, true),
+        outfit('粉紅背心配短褲', 'Pink tank & shorts', 0xe2689c, 0x6f94c8, 0xffffff, 0xe6e6e6, 0xf0f0f0),
+        outfit('橘色背心配牛仔褲', 'Orange tank & jeans', 0xe0782c, 0x23324f, 0xe8e2d0, 0x8a6a4a, 0x3a2a1a, true),
+        outfit('藍綠背心配破褲短褲', 'Teal tank & cut-offs', 0x1f9a8e, 0x8aa6cf, 0x2a2a2a, 0xf0f0f0, 0x5a3a1a)
       ]
     },
     jason: {
@@ -187,11 +108,11 @@
       D: { hipY: 0.96, hipX: 0.1, thigh: 0.45, shin: 0.422, foot: 0.088, spineY: 0.08, shX: 0.215, shY: 0.46, neckY: 0.53, upArm: 0.29, foreArm: 0.26 },
       base: { skin: 0xd6a47c, hair: 0x2e2218, iris: 0x3d5d70, lips: 0xa87363 },
       outfits: [
-        { name: '島嶼印花襯衫配橄欖工作褲', en: 'Island print shirt & olive cargos', top: 0x2a7c88, bottom: 0x5f6044, shoe: 0x5a3a22, sole: 0x2a2a2a, belt: 0x2a1d14 },
-        { name: '灰襯衫配深色工作褲', en: 'Grey shirt & dark cargos', top: 0x7a7e84, bottom: 0x3b4536, shoe: 0x2b2b2b, sole: 0x1e1e1e, belt: 0x1a1a1a },
-        { name: '黑襯衫配卡其工作褲', en: 'Black shirt & khaki cargos', top: 0x1f2024, bottom: 0x8a7b58, shoe: 0x6b4a2a, sole: 0x2a2a2a, belt: 0x3a2a1a },
-        { name: '紅格紋襯衫配灰工作褲', en: 'Red flannel & grey cargos', top: 0x8c2626, bottom: 0x55585a, shoe: 0x3a2a1e, sole: 0x1a1a1a, belt: 0x222222 },
-        { name: '白亞麻襯衫配駝色工作褲', en: 'White linen & tan cargos', top: 0xe9e4d8, bottom: 0xa08860, shoe: 0x4a3020, sole: 0x2a2a2a, belt: 0x3a2414 }
+        outfit('島嶼印花襯衫配橄欖工作褲', 'Island print shirt & olive cargos', 0x2a7c88, 0x5f6044, 0x5a3a22, 0x2a2a2a, 0x2a1d14),
+        outfit('灰襯衫配深色工作褲', 'Grey shirt & dark cargos', 0x7a7e84, 0x3b4536, 0x2b2b2b, 0x1e1e1e, 0x1a1a1a),
+        outfit('黑襯衫配卡其工作褲', 'Black shirt & khaki cargos', 0x1f2024, 0x8a7b58, 0x6b4a2a, 0x2a2a2a, 0x3a2a1a),
+        outfit('紅格紋襯衫配灰工作褲', 'Red flannel & grey cargos', 0x8c2626, 0x55585a, 0x3a2a1e, 0x1a1a1a, 0x222222),
+        outfit('白亞麻襯衫配駝色工作褲', 'White linen & tan cargos', 0xe9e4d8, 0xa08860, 0x4a3020, 0x2a2a2a, 0x3a2414)
       ]
     }
   };
@@ -223,6 +144,9 @@
     });
   }
 
+  const collarDrop = [.025, .06, .082, .09];
+  const shoulderInset = [.003, .012, .029, .049];
+  const shoulderSlope = [.004, .009, .006, 0];
   function buildBody(ch, bones) {
     var R = G.charRig, J = R.JOINT_PROFILES, b = R.createBuilder(bones.length - 1);
     var F = ch.female, D = ch.D, base = ch.base, H = D.hipY, S = H + D.spineY + D.shY;
@@ -299,9 +223,12 @@
       ring(0,Y+.009,-.004,F ? .05 : .058,F ? .048 : .054,[{b:9,w:J.neck[0]},{b:10,w:J.neck[1]},{b:11,w:J.neck[2]}]),
       ring(0,Y+.056,-.006,F ? .053 : .061,F ? .05 : .057,blend(10,11,.96))
     ];
-    torso.slice(4,9).forEach(function (r) { r.matSlot='cotton'; r.region='top'; });
-    torso.slice(9,12).forEach(function (r) { r.matSlot=F?'skin':'cotton'; r.region=F?'skin':'top'; });
-    torso.slice(12).forEach(function (r) { r.matSlot='skin'; r.region='skin'; });
+    // The tank ends three rings below the shirt collar.
+    const neckline = F ? 9 : 12;
+    for (let i = 4; i < torso.length; i++) {
+      torso[i].matSlot = i < neckline ? 'cotton' : 'skin';
+      torso[i].region = i < neckline ? 'top' : 'skin';
+    }
     var skinStart=b.faces[0].length, topStart=b.faces[3].length;
     tube(pants,'bottom',1,torso,24,function (p,t,i) {
       var front = Math.max(0,Math.cos(t));
@@ -309,7 +236,7 @@
       if (F && i===9) p.y-=front*.035;
       if (!F && i>=9 && i<=12) {
         var opening = Math.pow(front,6);
-        p.y-=opening*[.025,.06,.082,.09][i-9];
+        p.y -= opening * collarDrop[i - 9];
         p.z+=opening*(i-9)*.015;
       }
     });
@@ -322,10 +249,10 @@
         function (p,t) { var front=Math.pow(Math.max(0,Math.cos(t)),5); p.y-=front*.09; p.z+=front*.039; },true);
       tube('cotton','topAccent',8,[ring(0,H+.08,.103,.012,.006,blend(1,8,.5)),
         ring(0,H+.17,.117,.012,.006),ring(0,S-.16,.134,.012,.006,blend(8,9,.7)),ring(0,S-.068,.124,.012,.006,blend(8,9,1))],8);
-      for (var j=0;j<4;j++) {
-        var y=H+.13+j*.09;
-        band('metal','buckle',j<2?8:9,0,y,j===0 ? .115:j===1 ? .131:.14,.005,.009,.005,6);
-      }
+      const buttons = [[8, .115], [8, .131], [9, .14], [9, .14]];
+      buttons.forEach(([bone, z], i) => {
+        band('metal', 'buckle', bone, 0, H + .13 + i * .09, z, .005, .009, .005, 6);
+      });
       band('cotton','topAccent',9,.095,S-.17,.121,.044,.087,.015,8);
       band('cotton','topAccent',9,.095,S-.13,.123,.047,.014,.017,8);
     } else {
@@ -387,8 +314,8 @@
       // Roll the deltoid inward and terminate the open loft inside the chest.
       tube('skin','skin',el,arms,20,function (p,t,i) {
         if (i>=12) {
-          p.x-=s*[.003,.012,.029,.049][i-12]*size;
-          p.y-=s*Math.sin(t)*[.004,.009,.006,0][i-12];
+          p.x -= s * shoulderInset[i - 12] * size;
+          p.y -= s * Math.sin(t) * shoulderSlope[i - 12];
         }
       },'end');
       if (F) {
@@ -445,45 +372,90 @@
     }
   }
 
-  // weapons & phone: shared geometries, static palettes
-  var W_PAL = null, PH_PAL = null, WGEO = [], PHONE_GEO = null;
-  var receiverZ = [0,.041,.061,.065];
+  // Each piece is [finish, width, height, depth, y, z, optional radial segments].
+  // The origin is the grip axis. Every receiver stays clear of the closed fingers.
+  const receiverZ = [0, .041, .061, .065];
+  const WGEO = [null];
+  var PHONE_GEO;
   function buildWeaponGeos() {
-    W_PAL = palFromHex([0x1c1c1f, 0x3a2a20, 0x7a4b25, 0x4a4d52]);
-    var M = 0, Gr = 1, Wd = 2, St = 3, b;
-    WGEO[0] = null;
-    b = new Builder();
-    b.box(M, 0.045, 0.2, 0.05, 0, -0.1, 0.005); b.box(St, 0.02, 0.02, 0.02, 0, -0.205, 0.005);
-    b.box(Gr, .018, .022, .044, 0, -.03, -receiverZ[1]); b.box(M, 0.01, 0.04, 0.03, 0, -0.07, -0.035);
-    b.box(M, 0.01, 0.015, 0.012, 0, -0.18, 0.035);
-    WGEO[1] = b.build(); paint(WGEO[1], W_PAL);
-    b = new Builder();
-    b.box(M, 0.06, 0.34, 0.08, 0, -0.17, 0); b.box(M, 0.04, 0.055, 0.125, 0, -0.14, -0.1);
-    b.box(St, 0.03, 0.12, 0.03, 0, -0.4, 0.01); b.box(Gr, .018, .022, .044, 0, -.03, -receiverZ[2]);
-    b.box(M, 0.03, 0.16, 0.04, 0, 0.1, -0.01); b.box(St, 0.02, 0.2, 0.015, 0, -0.18, 0.045);
-    WGEO[2] = b.build(); paint(WGEO[2], W_PAL);
-    b = new Builder();
-    b.cyl(M, 0.022, 0.022, 0.62, 0, -0.36, 0.01, 0, 0, 0, 8); b.cyl(St, 0.016, 0.016, 0.45, 0, -0.3, -0.03, 0, 0, 0, 8);
-    b.box(Wd, 0.05, 0.16, 0.06, 0, -0.42, -0.025); b.box(Wd, 0.06, 0.24, 0.07, 0, 0.07, -0.01);
-    b.box(Wd, 0.065, 0.05, 0.1, 0, 0.19, -0.03); b.box(Gr, .018, .022, .044, 0, -.03, -receiverZ[3]);
-    b.box(M, 0.05, 0.14, 0.06, 0, -0.09, 0);
-    WGEO[3] = b.build(); paint(WGEO[3], W_PAL);
-    PH_PAL = palFromHex([0x15171c, 0x7cc4ff]);
-    b = new Builder();
-    b.box(0, 0.012, 0.11, 0.055, 0, -0.04, 0.02);
-    b.box(1, 0.014, 0.095, 0.045, 0, -0.04, 0.02);
-    PHONE_GEO = b.build(); paint(PHONE_GEO, PH_PAL);
+    const metal = 0, grip = 1, wood = 2, steel = 3;
+    const finish = [0x1c1c1f, 0x3a2a20, 0x7a4b25, 0x4a4d52];
+    const handle = i => [grip, .018, .022, .044, -.03, -receiverZ[i]];
+    const segments = G.settings?.quality === 'low' ? 5 : 8;
+    WGEO[1] = propGeometry(finish, [
+      [metal, .045, .2, .05, -.1, .005], [steel, .02, .02, .02, -.205, .005],
+      handle(1), [metal, .01, .04, .03, -.07, -.035], [metal, .01, .015, .012, -.18, .035]
+    ]);
+    WGEO[2] = propGeometry(finish, [
+      [metal, .06, .34, .08, -.17, 0], [metal, .04, .055, .125, -.14, -.1],
+      [steel, .03, .12, .03, -.4, .01], handle(2),
+      [metal, .03, .16, .04, .1, -.01], [steel, .02, .2, .015, -.18, .045]
+    ]);
+    WGEO[3] = propGeometry(finish, [
+      [metal, .022, .62, .022, -.36, .01, segments], [steel, .016, .45, .016, -.3, -.03, segments],
+      [wood, .05, .16, .06, -.42, -.025], [wood, .06, .24, .07, .07, -.01],
+      [wood, .065, .05, .1, .19, -.03], handle(3), [metal, .05, .14, .06, -.09, 0]
+    ]);
+    PHONE_GEO = propGeometry([0x15171c, 0x7cc4ff], [
+      [0, .012, .11, .055, -.04, .02], [1, .014, .095, .045, -.04, .02]
+    ]);
   }
 
-  // ---------- pose keys ----------
-  var KEYS = ['legLx', 'legRx', 'legLz', 'legRz', 'kneeL', 'kneeR', 'armLx', 'armLz', 'elbowL', 'armRx', 'armRz', 'elbowR',
-    'aim', 'lean', 'twist', 'sideLean', 'headX', 'headY', 'headZ', 'bodyY', 'bodyRx', 'bodyRz', 'hipSway', 'hipYaw', 'hipShift'];
-  var RATEMAP = { lean: 10, headX: 9, headY: 7, headZ: 7, bodyRx: 7, bodyRz: 6, hipSway: 10, hipYaw: 12, hipShift: 10, sideLean: 8, bodyY: 16,
-    armLx: 18, armLz: 18, elbowL: 18, armRx: 18, armRz: 18, elbowR: 18, twist: 16 };
-  var RATES = KEYS.map(function (k) { return RATEMAP[k] || 14; });
-  function newPose() { var o = {}; for (var i = 0; i < KEYS.length; i++) o[KEYS[i]] = 0; return o; }
-  function zeroPose(o) { for (var i = 0; i < KEYS.length; i++) o[KEYS[i]] = 0; }
-  function copyPose(dst, src) { for (var i = 0; i < KEYS.length; i++) dst[KEYS[i]] = src[KEYS[i]]; }
+  function propGeometry(palette, pieces) {
+    const geometry = new THREE.BufferGeometry();
+    const positions = [], normals = [], colors = [], indices = [];
+    const transform = new THREE.Matrix4();
+    const groups = [[], [], []];
+    for (const [slot, width, height, depth, y, z, segments] of pieces) {
+      const part = segments ? new THREE.CylinderGeometry(1, 1, 1, segments) : new THREE.BoxGeometry();
+      part.applyMatrix4(transform.makeScale(width, height, depth).setPosition(0, y, z));
+      const { position, normal } = part.attributes;
+      const color = new THREE.Color(palette[slot]).convertSRGBToLinear();
+      const group = groups[slot === 3 ? 0 : slot];
+      for (const i of part.index.array) {
+        group.push(positions.length / 3);
+        positions.push(position.getX(i), position.getY(i), position.getZ(i));
+        normals.push(normal.getX(i), normal.getY(i), normal.getZ(i));
+        colors.push(color.r, color.g, color.b);
+      }
+    }
+    groups.forEach((group, slot) => {
+      if (group.length) geometry.addGroup(indices.length, group.length, slot);
+      indices.push(...group);
+    });
+    geometry.setIndex(indices);
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.computeBoundingSphere();
+    return geometry;
+  }
+
+  // One exponential blend per distinct rate, shared by both protagonists.
+  const channels = [
+    [6, 'bodyRz'], [7, 'headY', 'headZ', 'bodyRx'], [8, 'sideLean'], [9, 'headX'],
+    [10, 'lean', 'hipSway', 'hipShift'], [12, 'hipYaw'],
+    [14, 'legLx', 'legRx', 'legLz', 'legRz', 'kneeL', 'kneeR', 'aim'],
+    [16, 'bodyY', 'twist'], [18, 'armLx', 'armLz', 'elbowL', 'armRx', 'armRz', 'elbowR']
+  ];
+  const KEYS = channels.flatMap(group => group.slice(1));
+  const factors = new Float64Array(channels.length);
+  let blendStep = -1;
+  function newPose() { return Object.fromEntries(KEYS.map(key => [key, 0])); }
+  function zeroPose(pose) {
+    for (let i = 0; i < KEYS.length; i++) pose[KEYS[i]] = 0;
+  }
+  function blendPose(current, target, dt) {
+    for (let i = 0; i < channels.length; i++) {
+      const group = channels[i];
+      if (dt !== blendStep) factors[i] = 1 - Math.exp(-dt * group[0]);
+      for (let j = 1; j < group.length; j++) {
+        const key = group[j];
+        current[key] += (target[key] - current[key]) * factors[i];
+      }
+    }
+    blendStep = dt;
+  }
 
   function buildCharacter(def) {
     var F = def.female, D = def.D;
@@ -541,8 +513,7 @@
     ch.phone.position.set(.023,-.026,-.02);
     ch.phone.visible = false; pr.handR.add(ch.phone);
     var blobOpts = { color: 0x000000, transparent: true, opacity: 0.36, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
-    var blobTex = getBlobTex();
-    if (blobTex) blobOpts.map = blobTex;
+    if (blobTexture) blobOpts.map = blobTexture;
     ch.blob = new THREE.Mesh(new THREE.CircleGeometry(0.55, 16), new THREE.MeshBasicMaterial(blobOpts));
     ch.blob.rotation.x = -PI / 2; ch.blob.visible = false; ch.blob.renderOrder = 3;
     paintCharacter(ch);
@@ -693,21 +664,9 @@
     var y = o.y + d.y * t;
     return (y >= y0 && y <= y1) ? t : -1;
   }
-  var _t0 = 0, _t1 = 0;
-  function slab(o, d, lo, hi) {
-    if (d > -1e-9 && d < 1e-9) return o >= lo && o <= hi;
-    var a = (lo - o) / d, b = (hi - o) / d;
-    if (a > b) { var t = a; a = b; b = t; }
-    if (a > _t0) _t0 = a;
-    if (b < _t1) _t1 = b;
-    return _t0 <= _t1;
-  }
-  function rayBox(o, d, c, maxT) {
-    _t0 = 0; _t1 = maxT;
-    if (!slab(o.x, d.x, c.minX, c.maxX)) return -1;
-    if (!slab(o.y, d.y, 0, c.h || 20)) return -1;
-    if (!slab(o.z, d.z, c.minZ, c.maxZ)) return -1;
-    return _t0 > 0 ? _t0 : -1;
+  function worldHit(origin, direction, limit) {
+    const hit = world.raycast(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, limit);
+    return hit && hit.t > 0 && hit.t < limit ? hit.t : limit;
   }
 
   function killFeed(text) { emit('killFeed', { text: text }); }
@@ -730,12 +689,11 @@
         if (t >= 0 && t < best) { best = t; hit = o; kind = HIT_KINDS[li]; }
       }
     }
-    var w = G.world;
-    if (w && w.colliders) {
-      for (var k = 0; k < w.colliders.length; k++) {
-        var tb = rayBox(org, dir, w.colliders[k], best);
-        if (tb >= 0 && tb < best) { best = tb; hit = null; kind = 'wall'; }
-      }
+    const wall = worldHit(org, dir, best);
+    if (wall < best) {
+      best = wall;
+      hit = null;
+      kind = 'wall';
     }
     if (dir.y < -1e-4) {
       var tg = -org.y / dir.y;
@@ -807,9 +765,10 @@
         var o = arr[i];
         if (!o || !o.pos || !isAlive(o)) continue;
         var dx = o.pos.x - st.pos.x, dz = o.pos.z - st.pos.z;
-        var d = Math.sqrt(dx * dx + dz * dz) - (o.radius || 0.4);
+        const distance = Math.sqrt(dx * dx + dz * dz);
+        const d = distance - (o.radius || 0.4);
         if (d > best || d < -1) continue;
-        var dd = Math.sqrt(dx * dx + dz * dz) || 1;
+        var dd = distance || 1;
         if ((dx * fx + dz * fz) / dd < 0.35) continue;
         best = d; hit = o; kind = HIT_KINDS[li];
       }
@@ -893,13 +852,18 @@
   P.respawn = respawn;
 
   // ---------- characters: placement, switching, outfits ----------
-  function spawnPt() { return (G.world && G.world.spawnPoints && G.world.spawnPoints.player) || { x: 0, z: 0, yaw: 0 }; }
-  function pushOut(p) {
-    if (!G.world || !G.world.collide) return;
-    for (var it = 0; it < 4; it++) {
-      var c = G.world.collide(p.x, p.z, RADIUS); if (!c) break;
-      p.x += (c.nx || 0) * (c.pen || 0); p.z += (c.nz || 0) * (c.pen || 0);
+  function pushOut(p, steps = 4) {
+    if (!G.world?.collide) return false;
+    let blocked = false;
+    for (let i = 0; i < steps; i++) {
+      const hit = G.world.collide(p.x, p.z, RADIUS);
+      if (!hit) break;
+      const pen = hit.pen || 0;
+      if (pen > 0.001) blocked = true;
+      p.x += (hit.nx || 0) * pen;
+      p.z += (hit.nz || 0) * pen;
     }
+    return blocked;
   }
   function placeCharacters() {
     var st = S(), sp = spawnPt();
@@ -1043,17 +1007,7 @@
     var len = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (len < 0.01) return;
     camClipD.set(dx / len, dy / len, dz / len);
-    var best = len, w = G.world;
-    if (!w || !w.colliders) return;
-    var loX = Math.min(base.x, pos.x) - 0.5, hiX = Math.max(base.x, pos.x) + 0.5;
-    var loZ = Math.min(base.z, pos.z) - 0.5, hiZ = Math.max(base.z, pos.z) + 0.5;
-    var cs = w.colliders;
-    for (var i = 0; i < cs.length; i++) {
-      var c = cs[i];
-      if (c.maxX < loX || c.minX > hiX || c.maxZ < loZ || c.minZ > hiZ) continue;
-      var t = rayBox(base, camClipD, c, best);
-      if (t >= 0 && t < best) best = t;
-    }
+    const best = worldHit(base, camClipD, len);
     if (best < len) pos.copy(base).addScaledVector(camClipD, Math.max(minLen, best - 0.35));
   }
 
@@ -1179,16 +1133,29 @@
       ch.idleKind = 0;
     }
   }
+  // Apply constant channels first. Procedural movement and recoil layer on top.
+  const poses = {
+    rise: { legLx: -.6, kneeL: .8, legRx: .25, kneeR: .35, hipSway: 0, hipYaw: 0 },
+    jumpArms: { armLx: -1.9, armRx: -1.9, armLz: .35, armRz: -.35, elbowL: -.3, elbowR: -.3 },
+    fall: { legLx: -.35, legRx: .15, kneeL: .4, kneeR: .5, lean: .05, hipSway: 0, hipYaw: 0 },
+    fallArms: { armLx: -.3, armRx: -.3, armLz: 1.1, armRz: -1.1 },
+    enter: { lean: .5, legLx: -.9, legRx: -.9, kneeL: .9, kneeR: .9, armLx: -.8, armRx: -.8, elbowL: -.6, elbowR: -.6 },
+    vault: { legLx: -1.2, legRx: -.9, kneeL: 1.5, kneeR: 1.2, lean: .45, armRz: .25, elbowR: -.1,
+      armLx: -1.6, armLz: .6, elbowL: -.4, bodyRz: .18, headX: -.3 },
+    reach: { armLx: -2.7, armRx: -2.7, elbowL: -.3, elbowR: -.3, legLx: .2, legRx: .1, lean: .3 },
+    climb: { armLx: -.6, armRx: -.6, elbowL: -1.4, elbowR: -1.4, legLx: -1.4, kneeL: 1.8, legRx: -.4, kneeR: .9, lean: .5 },
+    collapse: { kneeL: 1.3, kneeR: 1.3, legLx: -.7, legRx: -.7, bodyY: -.3, lean: .4,
+      armLx: -1, armRx: -1.2, armLz: .5, armRz: -.5, headX: .3 },
+    call: { armRx: -.25, armRz: -.55, elbowR: -2.5, headZ: .15 },
+    text: { armRx: -.45, armRz: .2, elbowR: -1.6, armLx: -.4, armLz: -.25, elbowL: -1.45, headX: .4 },
+    reload: { armRx: -1, elbowR: -1.3, armRz: .15, elbowL: -1.4, armLz: -.35, headX: .2 },
+    aim: { aim: 1, elbowR: -.05, armRz: 0, elbowL: -.3, armLz: -.42, lean: .03, twist: .12, headY: -.1, bodyRz: 0 },
+    stance: { legLx: -.12, legRx: .1, hipYaw: .1 },
+    guard: { armLx: -.9, elbowL: -1.5, armLz: -.2, armRx: -.9, elbowR: -1.5, armRz: .2 }
+  };
   function airPose(T, rising, gunUp) {
-    if (rising) {
-      T.legLx = -0.6; T.kneeL = 0.8; T.legRx = 0.25; T.kneeR = 0.35;
-      if (!gunUp) { T.armLx = -1.9; T.armRx = -1.9; T.armLz = 0.35; T.armRz = -0.35; T.elbowL = T.elbowR = -0.3; }
-    } else {
-      T.legLx = -0.35; T.legRx = 0.15; T.kneeL = 0.4; T.kneeR = 0.5;
-      if (!gunUp) { T.armLx = -0.3; T.armRx = -0.3; T.armLz = 1.1; T.armRz = -1.1; }
-      T.lean = 0.05;
-    }
-    T.hipSway = 0; T.hipYaw = 0;
+    Object.assign(T, rising ? poses.rise : poses.fall);
+    if (!gunUp) Object.assign(T, rising ? poses.jumpArms : poses.fallArms);
   }
   function swimPose(ch, T, dt, speed, t) {
     var moving = speed > 0.3;
@@ -1212,33 +1179,19 @@
     }
   }
   function travPose(T) {
-    var u = trav.t / trav.dur;
+    const u = trav.t / trav.dur;
     if (trav.type === 'vault') {
-      T.legLx = -1.2; T.legRx = -0.9; T.kneeL = 1.5; T.kneeR = 1.2; T.lean = 0.45;
-      T.armRx = -0.9 + u * 0.8; T.armRz = 0.25; T.elbowR = -0.1; T.armLx = -1.6; T.armLz = 0.6; T.elbowL = -0.4;
-      T.bodyRz = 0.18; T.headX = -0.3;
-    } else if (u < 0.45) {
-      T.armLx = T.armRx = -2.7; T.elbowL = T.elbowR = -0.3; T.legLx = 0.2; T.legRx = 0.1; T.lean = 0.3;
-    } else {
-      T.armLx = T.armRx = -0.6; T.elbowL = T.elbowR = -1.4; T.legLx = -1.4; T.kneeL = 1.8; T.legRx = -0.4; T.kneeR = 0.9; T.lean = 0.5;
-    }
+      Object.assign(T, poses.vault);
+      T.armRx = -0.9 + u * 0.8;
+    } else Object.assign(T, u < 0.45 ? poses.reach : poses.climb);
   }
   function deathPose(ch, T) {
-    var r = ch.rag;
-    if (r.t < 0.22) {
-      T.kneeL = T.kneeR = 1.3; T.legLx = T.legRx = -0.7; T.bodyY = -0.3; T.lean = 0.4;
-      T.armLx = -1.0; T.armRx = -1.2; T.armLz = 0.5; T.armRz = -0.5; T.headX = 0.3;
-      return;
-    }
+    const r = ch.rag;
+    if (r.t < 0.22) return Object.assign(T, poses.collapse);
     T.armLx = r.aL; T.armLz = 0.9 + r.bL; T.armRx = r.aR; T.armRz = -0.9 - r.bR; T.elbowL = -0.5; T.elbowR = -0.7;
     T.legLx = -0.2 - r.k; T.legRx = 0.1; T.legLz = 0.15; T.legRz = -0.2; T.kneeL = 0.3 + r.k; T.kneeR = 0.2;
     T.headX = r.dir > 0 ? -0.5 : 0.3; T.headY = r.side * 1.2;
   }
-  function phonePose(T, call) {
-    if (call) { T.armRx = -0.25; T.armRz = -0.55; T.elbowR = -2.5; T.headZ = 0.15; }
-    else { T.armRx = -0.45; T.armRz = 0.2; T.elbowR = -1.6; T.armLx = -0.4; T.armLz = -0.25; T.elbowL = -1.45; T.headX = 0.4; }
-  }
-
   function poseActive(ch, dt, speed, airborne, st, now) {
     var T = ch.T, W = WDEFS[wIndex], gun = !W.melee;
     var run = clamp(speed / SPRINT, 0, 1);
@@ -1249,14 +1202,10 @@
     ch.landT = Math.max(0, ch.landT - dt);
     zeroPose(T); restPose(ch, T, now);
     ch.grounded = false; ch.moving = false;
-    if (P.dead && ch.rag) { deathPose(ch, T); return; }
-    if (enterT > 0) {
-      T.lean = 0.5; T.legLx = -0.9; T.legRx = -0.9; T.kneeL = 0.9; T.kneeR = 0.9;
-      T.armLx = -0.8; T.armRx = -0.8; T.elbowL = -0.6; T.elbowR = -0.6;
-      return;
-    }
-    if (trav) { travPose(T); return; }
-    if (swimming) { swimPose(ch, T, dt, speed, now); return; }
+    if (P.dead && ch.rag) return deathPose(ch, T);
+    if (enterT > 0) return Object.assign(T, poses.enter);
+    if (trav) return travPose(T);
+    if (swimming) return swimPose(ch, T, dt, speed, now);
     var moving = speed > 0.3 && !airborne;
     var aimed = (P.aiming || shotRecent > 0) && gun;
     var phone = !!G.state.phoneOpen && !aimed;
@@ -1278,23 +1227,24 @@
     if (!aimed && Math.abs(look) < 2.0 && ch.idleKind !== 1) T.headY = clamp(look, -1.1, 1.1) * 0.7 - T.twist;
     T.headX += -P.pitch * (aimed ? 0.5 : 0.3);
 
-    if (phone) phonePose(T, false);
+    if (phone) Object.assign(T, poses.text);
     else if (gun) {
       if (P.reloading) {
-        T.armRx = -1.0; T.elbowR = -1.3; T.armRz = 0.15;
-        T.armLx = -1.1 + Math.sin(reloadT * 10) * 0.2; T.elbowL = -1.4; T.armLz = -0.35;
-        T.headX = 0.2; T.lean = Math.max(T.lean, 0.1);
+        Object.assign(T, poses.reload);
+        T.armLx = -1.1 + Math.sin(reloadT * 10) * 0.2;
+        T.lean = Math.max(T.lean, 0.1);
       } else if (aimed) {
-        var ap = -PI / 2 - P.pitch;
-        T.aim = 1; T.armRx = ap + kick * 0.12; T.elbowR = -0.05; T.armRz = 0;
-        T.armLx = ap + 0.1 + (pumpT > 0 ? Math.sin(pumpT * 14) * 0.25 : 0); T.elbowL = -0.3; T.armLz = -0.42;
-        T.lean = 0.03; T.twist = 0.12; T.headX = -P.pitch * 0.5; T.headY = -0.1; T.bodyRz = 0;
-        if (!moving) { T.legLx = -0.12; T.legRx = 0.1; T.hipYaw = 0.1; }
+        const pitch = -PI / 2 - P.pitch;
+        Object.assign(T, poses.aim);
+        T.armRx = pitch + kick * 0.12;
+        T.armLx = pitch + 0.1 + (pumpT > 0 ? Math.sin(pumpT * 14) * 0.25 : 0);
+        T.headX = -P.pitch * 0.5;
+        if (!moving) Object.assign(T, poses.stance);
       } else if (!airborne) {
         T.armRx = moving ? T.armRx * 0.4 - 0.45 : -0.55; T.elbowR = -0.6; T.armRz = -0.12;
       }
     } else if (punchRecent > 0 || punchT > 0) {
-      T.armLx = -0.9; T.elbowL = -1.5; T.armLz = -0.2; T.armRx = -0.9; T.elbowR = -1.5; T.armRz = 0.2;
+      Object.assign(T, poses.guard);
       if (!moving) T.lean = 0.08;
       if (punchT > 0) {
         var a = Math.sin(PI * (1 - punchT / PUNCH_T));
@@ -1311,7 +1261,7 @@
     ch.grounded = true; ch.moving = false; ch.runAmt *= 0.9;
     ch.phoneT -= dt;
     if (ch.phoneT <= 0) { ch.phoneKind = (ch.phoneKind + 1) % 3; ch.phoneT = 6 + Math.random() * 6; }
-    if (ch.phoneKind < 2) phonePose(T, ch.phoneKind === 1);
+    if (ch.phoneKind < 2) Object.assign(T, ch.phoneKind === 1 ? poses.call : poses.text);
     else { T.hipSway = 0.06; T.hipShift = 0.025; T.kneeR = 0.2; if (ch.female) { T.armLz = 0.75; T.armLx = 0.3; T.elbowL = -1.5; } }
     if (ch.phoneKind === 1 && ch.female) { T.armLz = 0.7; T.armLx = 0.3; T.elbowL = -1.5; }
     // glance at the active protagonist when close
@@ -1323,8 +1273,8 @@
   }
 
   function applyPose(ch, dt) {
-    var C = ch.C, T = ch.T, pr = ch.parts, D = ch.D, i, k;
-    for (i = 0; i < KEYS.length; i++) { k = KEYS[i]; C[k] += (T[k] - C[k]) * (1 - Math.exp(-dt * RATES[i])); }
+    const C = ch.C, pr = ch.parts, D = ch.D;
+    blendPose(C, ch.T, dt);
     // Standing shoes stay level while the legs stagger into an aiming stance.
     var planted = ch.grounded && !ch.moving;
     pr.ankleL.rotation.set(planted ? -C.legLx-C.kneeL : 0, 0, planted ? -C.legLz : 0, 'ZYX');
@@ -1360,7 +1310,7 @@
     if (pr.pony) {
       var sdt = Math.min(dt,.033), pitch = ch.root.rotation.x + C.lean + C.headX;
       var sway = -C.hipSway*1.5 - ch.root.rotation.z - C.headZ;
-      for (i=0;i<3;i++) {
+      for (let i = 0; i < 3; i++) {
         var p = ch.pony[i], ph = ch.phase - i*.55;
         var tgt = Math.max(.04,.12 + ch.runAmt*.29 - pitch*.45) + Math.sin(ph*2)*.07*ch.runAmt;
         var tz = sway*.45 + Math.sin(ph)*.1*ch.runAmt;
@@ -1387,7 +1337,7 @@
   function placeRoot(ch, x, y, z, yaw) {
     var lift = ch.rag ? 0.12 * (ch.rag.ang / (PI / 2)) : 0;
     var ground = groundAt(x, z);
-    var surface = G.world && G.world.visualSurfaceHeight ? G.world.visualSurfaceHeight(x, z) : surfaceAt(x, z);
+    var surface = visualSurfaceAt(x, z);
     lift += Math.max(0, surface - ground) * clamp(1 - Math.max(0, y - ground) / .25, 0, 1);
     ch.root.position.set(x, y + lift, z); ch.root.rotation.y = yaw;
   }
@@ -1424,8 +1374,8 @@
     if (G.charRig && G.world && typeof G.world.envIntensity === 'number') G.charRig.syncEnvIntensity(G.world.envIntensity);
     var st = S();
     if (!st || !G.state.running || !G.camera || !act) return;
-    var inp = G.input || { keys: {}, mouseDX: 0, mouseDY: 0 };
-    var keys = inp.keys || {};
+    var inp = G.input || noInput;
+    var keys = inp.keys || noInput.keys;
     var now = G.state.time || 0;
     var rdt = (G.state.rawDt > 0) ? Math.min(G.state.rawDt, 0.05) : dt;
     var phoneOpen = !!G.state.phoneOpen;
@@ -1484,7 +1434,7 @@
 
     // weapon select
     for (i = 0; i < 4; i++) {
-      var dn = !!keys['Digit' + (i + 1)];
+      var dn = !!keys[weaponKeys[i]];
       if (dn && !prevDigit[i] && !sw.active) setWeapon(i);
       prevDigit[i] = dn;
     }
@@ -1553,7 +1503,7 @@
       var ml = Math.sqrt(mx * mx + mz * mz);
       if (ml > 0.01) { mx /= ml; mz /= ml; }
       var shift = !!(keys.ShiftLeft || keys.ShiftRight);
-      var wl = waterLevel(), blocked = false, gy;
+      var wl = waterLevel(), gy;
 
       if (trav) {
         updateTrav(dt, st);
@@ -1613,16 +1563,7 @@
       }
 
       // collisions (skipped mid-vault)
-      if (!trav && G.world && G.world.collide) {
-        for (var it = 0; it < 3; it++) {
-          var c = G.world.collide(st.pos.x, st.pos.z, RADIUS);
-          if (!c) break;
-          var pen = c.pen || 0;
-          if (pen > 0.001) blocked = true;
-          st.pos.x += (c.nx || 0) * pen; st.pos.z += (c.nz || 0) * pen;
-        }
-        if (blocked && sprinting && ml > 0.01 && onGround && !swimming) tryVault(st, mx, mz);
-      }
+      if (!trav && pushOut(st.pos, 3) && sprinting && ml > 0.01 && onGround && !swimming) tryVault(st, mx, mz);
       // bump into the idle protagonist
       for (i = 0; i < CHL.length; i++) {
         var o = CHL[i]; if (o === act) continue;
@@ -1686,87 +1627,99 @@
     // Swing the arm in chest space so the grip and muzzle stay rigid on handR.
     if (act.T.aim && !st.vehicle) {
       var pr = act.parts;
-      G.camera.getWorldDirection(aimDir).applyQuaternion(pr.chest.getWorldQuaternion(_q).invert());
+      G.camera.getWorldDirection(aimDir).applyQuaternion(pr.chest.getWorldQuaternion(aimRotation).invert());
       v1.set(0,-1,0).applyQuaternion(pr.elR.quaternion).applyQuaternion(pr.shR.quaternion);
-      _q.setFromUnitVectors(v1,aimDir).multiply(pr.shR.quaternion);
-      pr.shR.quaternion.slerp(_q,act.C.aim);
+      aimRotation.setFromUnitVectors(v1,aimDir).multiply(pr.shR.quaternion);
+      pr.shR.quaternion.slerp(aimRotation,act.C.aim);
     }
     updateFx(dt);
   }
 
-  var eventUnsubs = [], domUnsubs = [];
-  function unhookEvents() {
-    while (eventUnsubs.length) { try { eventUnsubs.pop()(); } catch (e) {} }
-    while (domUnsubs.length) { try { domUnsubs.pop()(); } catch (e) {} }
+  function onStart() {
+    const st = S();
+    if (st && !st.vehicle) {
+      placeCharacters();
+      camInit = false;
+    }
+    lastHp = st ? st.hp : 100;
   }
-  function bindDom(target, type, fn, opts) {
-    if (!target || !target.addEventListener) return;
-    target.addEventListener(type, fn, opts);
-    domUnsubs.push(function () { target.removeEventListener(type, fn, opts); });
+  function horizontalDistance(a, b) {
+    const dx = a.x - b.x, dz = a.z - b.z;
+    return Math.sqrt(dx * dx + dz * dz);
   }
-  function bindGame(ev, fn) {
-    if (!G.on) return;
-    var unsub = G.on(ev, fn);
-    eventUnsubs.push(typeof unsub === 'function' ? unsub : function () { if (G.off) G.off(ev, fn); });
+  function onExplosion(d) {
+    const st = S();
+    if (!st || !d?.pos) return;
+    const dist = horizontalDistance(d.pos, st.pos);
+    shake = Math.max(shake, clamp(1.1 - dist / 70, 0, 1));
   }
-  function hookEvents() {
-    unhookEvents();
-    bindDom(document, 'mousedown', function (e) {
-      if (e.button === 2) P.rmb = true;
-    });
-    bindDom(document, 'mouseup', function (e) { if (e.button === 2) P.rmb = false; });
-    bindDom(document, 'mousemove', function (e) {
-      var tg = e.target, tn = tg && tg.tagName;
-      overCanvas = !(tn === 'BUTTON' || tn === 'INPUT' || tn === 'SELECT' || tn === 'A' || tn === 'TEXTAREA');
-    });
-    bindDom(document, 'contextmenu', function (e) { if (G.state.running) e.preventDefault(); });
-    bindDom(document, 'wheel', function (e) {
-      if (G.state.running && !G.state.paused && e.deltaY && !G.state.phoneOpen) wheelPending = e.deltaY > 0 ? 1 : -1;
-    }, { passive: true });
-    bindDom(window, 'blur', function () { P.rmb = false; });
+  function onCrash(d) {
+    const st = S(), vehicle = d?.vehicle;
+    if (!st || !vehicle) return;
+    const amount = clamp((d.speed || 0) / 30, 0, 1);
+    if (vehicle === st.vehicle) shake = Math.max(shake, 0.25 + amount * 0.6);
+    else if (vehicle.pos) {
+      const dist = horizontalDistance(vehicle.pos, st.pos);
+      shake = Math.max(shake, clamp(amount * (1 - dist / 40), 0, 0.5));
+    }
+  }
+  function onVehicleExited() {
+    const st = S();
+    if (!st || st.vehicle) return;
+    vy = enterT = 0;
+    trav = null;
+    P.vaulting = false;
+    if (act) {
+      act.root.visible = true;
+      act.root.scale.setScalar(1);
+    }
+    const { x, y, z } = st.pos;
+    if (waterAt(x, z) && y <= waterLevel() + 0.4) {
+      swimming = P.swimming = true;
+      onGround = wasAir = false;
+      emit('splash', { pos: st.pos.clone(), speed: 0 });
+    } else {
+      onGround = y - groundAt(x, z) < 0.35;
+      wasAir = !onGround;
+    }
+  }
 
-    if (G.on) {
-      bindGame('start', function () {
-        var s = S();
-        if (s && !s.vehicle) { placeCharacters(); camInit = false; }
-        lastHp = s ? s.hp : 100;
-      });
-      bindGame('settingsChanged', applyShadowSettings);
-      bindGame('pause', function (d) { if (d && d.paused && wheel.open) closeWheel(false); });
-      bindGame('explosion', function (d) {
-        var s = S(); if (!s || !d || !d.pos) return;
-        var dist = Math.sqrt(Math.pow(d.pos.x - s.pos.x, 2) + Math.pow(d.pos.z - s.pos.z, 2));
-        shake = Math.max(shake, clamp(1.1 - dist / 70, 0, 1));
-      });
-      bindGame('vehicleCrash', function (d) {
-        var s = S(); if (!s || !d) return;
-        var mine = d.vehicle && d.vehicle === s.vehicle;
-        var amt = clamp((d.speed || 0) / 30, 0, 1);
-        if (mine) shake = Math.max(shake, 0.25 + amt * 0.6);
-        else if (d.vehicle && d.vehicle.pos) {
-          var dist = Math.sqrt(Math.pow(d.vehicle.pos.x - s.pos.x, 2) + Math.pow(d.vehicle.pos.z - s.pos.z, 2));
-          shake = Math.max(shake, clamp(amt * (1 - dist / 40), 0, 0.5));
-        }
-      });
-      // Vehicle may eject the player itself (bike crash, sinking car, boat exit): hand over to foot / swim mode
-      bindGame('vehicleExited', function (d) {
-        var s = S(); if (!s || s.vehicle) return;
-        vy = 0; trav = null; P.vaulting = false; enterT = 0;
-        if (act) { act.root.visible = true; act.root.scale.setScalar(1); }
-        if (waterAt(s.pos.x, s.pos.z) && s.pos.y <= waterLevel() + 0.4) {
-          swimming = true; P.swimming = true; onGround = false; wasAir = false;
-          emit('splash', { pos: s.pos.clone(), speed: 0 });
-        } else { onGround = s.pos.y - groundAt(s.pos.x, s.pos.z) < 0.35; wasAir = !onGround; }
-      });
-      bindGame('bikeFall', function () {
+  const unsubs = [];
+  function hookEvents() {
+    const events = [
+      ['start', onStart], ['settingsChanged', applyShadowSettings],
+      ['pause', d => { if (d?.paused && wheel.open) closeWheel(false); }],
+      ['explosion', onExplosion], ['vehicleCrash', onCrash], ['vehicleExited', onVehicleExited],
+      ['bikeFall', () => {
         shake = Math.max(shake, 0.35);
-        if (act) { act.landDur = 0.5; act.landT = 0.5; }
-      });
-      bindGame('busted', function () {
-        var s = S(); if (!s || P.dead) return;
-        // AI already deducts the fine before emitting 'busted'; do not charge twice
-        respawn('busted');
-      });
+        if (act) act.landDur = act.landT = 0.5;
+      }],
+      ['busted', () => { if (S() && !P.dead) respawn('busted'); }]
+    ];
+    if (G.u?.bindEvents) G.u.bindEvents(unsubs, events);
+    else {
+      while (unsubs.length) {
+        try { unsubs.pop()(); } catch (e) {}
+      }
+      if (G.on) for (const [name, fn] of events) {
+        const off = G.on(name, fn);
+        unsubs.push(typeof off === 'function' ? off : () => G.off?.(name, fn));
+      }
+    }
+    const controls = [
+      [window, 'blur', () => { P.rmb = false; }],
+      [document, 'mousedown', e => { if (e.button === 2) P.rmb = true; }],
+      [document, 'mouseup', e => { if (e.button === 2) P.rmb = false; }],
+      [document, 'mousemove', e => { overCanvas = !/^(BUTTON|INPUT|SELECT|A|TEXTAREA)$/.test(e.target?.tagName); }],
+      [document, 'contextmenu', e => { if (G.state.running) e.preventDefault(); }],
+      [document, 'wheel', e => {
+        if (G.state.running && !G.state.paused && e.deltaY && !G.state.phoneOpen) wheelPending = e.deltaY > 0 ? 1 : -1;
+      }, { passive: true }]
+    ];
+    for (const [target, name, fn, options] of controls) {
+      if (!target?.addEventListener) continue;
+      target.addEventListener(name, fn, options);
+      unsubs.push(() => target.removeEventListener(name, fn, options));
     }
   }
 
@@ -1774,7 +1727,10 @@
     if (initialized) { hookEvents(); return; }
     initialized = true;
     var st = S();
-    LOWQ = !!(G.settings && G.settings.quality === 'low');
+    blobTexture = G.gfx?.makeRadialTex(64, [
+      [0, 'rgba(0,0,0,1)'], [.45, 'rgba(0,0,0,0.6)'],
+      [.75, 'rgba(0,0,0,0.18)'], [1, 'rgba(0,0,0,0)']
+    ]);
     propMaterials = [[.31,.82],[.68,.06],[.55,.02]].map(function (pair) {
       return new THREE.MeshStandardMaterial({vertexColors:true,roughness:pair[0],metalness:pair[1]});
     });

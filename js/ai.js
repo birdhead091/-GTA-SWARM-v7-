@@ -1,14 +1,13 @@
 /* js/ai.js */
-/* ai.js v4 "Solara" - skinned pedestrians with zone outfits & faces, life behaviours
-   (joggers, bench sitters, chat groups, couples, vendors, phone filmers + Swarmgram posts, fist fights,
-   gangs), wildlife (alligators, flamingos, seagulls), traffic (motorbikes/convertibles, AI boats),
-   police with GTA-style search area, helis, roadblocks, busted, cash pickups. */
 (function () {
   'use strict';
   var Game = window.Game = window.Game || { modules: {}, state: {} };
   Game.modules = Game.modules || {};
   Game.state = Game.state || {};
   var S = Game.state;
+  const { clamp, rand, pick, wrap, hexRgb: rgb, bindEvents } = Game.u;
+  const { isWater, waterLevel: waterY, groundAt: groundY, visualSurfaceAt, zoneAt } = Game.wq;
+  const { GeomBuilder, disposeObj } = Game.gfx;
   S.peds = S.peds || [];
   S.cops = S.cops || [];
   S.vehicles = S.vehicles || [];
@@ -31,23 +30,35 @@
   function gatorTarget() { return lowQ() ? 1 : 3; }
 
   // ---------- helpers ----------
-  function rand(a, b) { return a + Math.random() * (b - a); }
-  function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
-  function clamp(x, a, b) { return x < a ? a : (x > b ? b : x); }
-  function wrap(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
   function dist2(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
-  function wpick(list) { // [[val,weight],...]
-    var t = 0, i; for (i = 0; i < list.length; i++) t += list[i][1];
-    var r = Math.random() * t; for (i = 0; i < list.length; i++) { r -= list[i][1]; if (r <= 0) return list[i][0]; }
+  function wpick(list) {
+    var t = 0, i;
+    for (i = 0; i < list.length; i++) t += list[i][1];
+    var r = Math.random() * t;
+    for (i = 0; i < list.length; i++) {
+      r -= list[i][1];
+      if (r <= 0) return list[i][0];
+    }
     return list[0][0];
   }
+  function shade(hex, f) {
+    var r = Math.min(255, Math.round(((hex >> 16) & 255) * f));
+    var g = Math.min(255, Math.round(((hex >> 8) & 255) * f));
+    var b = Math.min(255, Math.round((hex & 255) * f));
+    return (r << 16) | (g << 8) | b;
+  }
+
   var DUMMY_P = { pos: new THREE.Vector3(), alive: true, wanted: 0 };
+  var clock = 0;
   function plr() { return S.player || DUMMY_P; }
   function ppos() { return plr().pos || DUMMY_P.pos; }
-  function worldOK() { return !!(Game.world); }
+  function worldOK() { return !!Game.world; }
   function vehOK() { return !!(Game.vehicle && Game.vehicle.spawn); }
   function addToScene(o) { if (Game.scene && o) Game.scene.add(o); }
-  function rmFromScene(o) { if (o && o.parent) o.parent.remove(o); else if (Game.scene && o) Game.scene.remove(o); }
+  function rmFromScene(o) {
+    if (o && o.parent) o.parent.remove(o);
+    else if (Game.scene && o) Game.scene.remove(o);
+  }
   function emit(n, d) { if (Game.emit) Game.emit(n, d); }
   function feed(text) { emit('killFeed', { text: text }); }
   function hasType(t) { var ts = Game.vehicle && Game.vehicle.types; return !!(ts && ts.indexOf && ts.indexOf(t) >= 0); }
@@ -57,36 +68,14 @@
     return t === 'boat';
   }
   function isBoatVeh(v) { return !!(v && (v.isBoat || isBoatType(v.type))); }
-  var clock = 0;
 
   // ---------- world queries (all guarded) ----------
   function worldHalf() { var w = Game.world; return ((w && w.size) || 600) / 2; }
-  function isWater(x, z) {
-    var w = Game.world;
-    if (!w || typeof w.isWater !== 'function') return false;
-    try { return !!w.isWater(x, z); } catch (e) { return false; }
-  }
-  function waterY() { var w = Game.world; return (w && typeof w.waterLevel === 'number') ? w.waterLevel : -0.3; }
-  function groundY(x, z) {
-    var w = Game.world;
-    if (w && w.groundHeight) { try { var h = w.groundHeight(x, z); return typeof h === 'number' && h === h ? h : 0; } catch (e) {} }
-    return 0;
-  }
-  function placeHuman(o) {
-    var p = o.pos, w = Game.world, y = p.y || 0;
-    if (w && (w.visualSurfaceHeight || typeof w.surfaceHeight === 'function')) {
-      try {
-        var ground = groundY(p.x, p.z);
-        var lift = (w.visualSurfaceHeight ? w.visualSurfaceHeight(p.x, p.z) : w.surfaceHeight(p.x, p.z)) - ground;
-        if (isFinite(lift) && lift > 0) y += lift * clamp(1 - Math.max(0, y - ground) / 0.25, 0, 1);
-      } catch (e) {}
-    }
-    o.mesh.position.set(p.x, y, p.z);
-  }
-  function zoneAt(x, z) {
-    var w = Game.world;
-    if (w && typeof w.zoneAt === 'function') { try { return w.zoneAt(x, z) || null; } catch (e) {} }
-    return null;
+  function placeHuman(o, ground = groundY(o.pos.x, o.pos.z)) {
+    const { x, y, z } = o.pos;
+    const lift = Math.max(0, visualSurfaceAt(x, z) - ground);
+    const fade = clamp(1 - ((y || 0) - ground) / 0.25, 0, 1);
+    o.mesh.position.set(x, (y || 0) + lift * fade, z);
   }
   function zoneType(x, z) {
     var zn = zoneAt(x, z);
@@ -152,89 +141,78 @@
   }
 
   // ---------- merged vertex-colour geometry builder ----------
-  var FACES = [[0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6]];
-  var CX = new Float32Array(8), CY = new Float32Array(8), CZ = new Float32Array(8);
-  var rsx = 0, rcx = 1, rsy = 0, rcy = 1, rsz = 0, rcz = 1, RX = 0, RY = 0, RZ = 0;
-  function setRot(o) {
-    var a = (o && o.rx) || 0, b = (o && o.ry) || 0, c = (o && o.rz) || 0;
-    rsx = Math.sin(a); rcx = Math.cos(a); rsy = Math.sin(b); rcy = Math.cos(b); rsz = Math.sin(c); rcz = Math.cos(c);
+  // Props need tapered boxes, rotated cylinders and optional rigid bone indices.
+  const faces = [[0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6]];
+  function transform(x, y, z, { rx = 0, ry = 0, rz = 0 } = {}) {
+    const sx = Math.sin(rx), cx = Math.cos(rx), sy = Math.sin(ry), cy = Math.cos(ry);
+    const sz = Math.sin(rz), cz = Math.cos(rz);
+    return (u, v, w) => {
+      const dy = v * cx - w * sx, dz = v * sx + w * cx, dx = u * cz - dy * sz;
+      return [x + (dx * cy + dz * sy), y + (u * sz + dy * cz), z + (-dx * sy + dz * cy)];
+    };
   }
-  function rot(x, y, z) { // X, then Z, then Y
-    var y1 = y * rcx - z * rsx, z1 = y * rsx + z * rcx;
-    var x2 = x * rcz - y1 * rsz, y2 = x * rsz + y1 * rcz;
-    RX = x2 * rcy + z1 * rsy; RY = y2; RZ = -x2 * rsy + z1 * rcy;
+  class PropBuilder extends GeomBuilder {
+    constructor(skinned) {
+      super();
+      this.bones = skinned ? [] : null;
+    }
+    face(a, b, c, x, y, z, color, bone) {
+      const u = b[0] - a[0], v = b[1] - a[1], w = b[2] - a[2];
+      const i = c[0] - a[0], j = c[1] - a[1], k = c[2] - a[2];
+      const nx = v * k - w * j, ny = w * i - u * k, nz = u * j - v * i;
+      if (nx * nx + ny * ny + nz * nz < 1e-16) return;
+      const outward = nx * (a[0] - x) + ny * (a[1] - y) + nz * (a[2] - z) >= 0;
+      this.addTri(a, outward ? b : c, outward ? c : b, color, [nx, ny, nz]);
+      if (this.bones) this.bones.push(bone, bone, bone);
+    }
+    box(x, y, z, w, h, d, hex, bone = 0, options = {}) {
+      const point = transform(x, y, z, options), color = rgb(hex);
+      const vertices = Array.from({ length: 8 }, (_, i) => {
+        const width = i & 2 ? options.tw ?? w : w, depth = i & 2 ? options.td ?? d : d;
+        return point(i & 1 ? width / 2 : -width / 2, i & 2 ? h / 2 : -h / 2,
+          i & 4 ? depth / 2 : -depth / 2).map(Math.fround);
+      });
+      for (const [a, b, c, e] of faces) {
+        this.face(vertices[a], vertices[b], vertices[c], x, y, z, color, bone);
+        this.face(vertices[a], vertices[c], vertices[e], x, y, z, color, bone);
+      }
+      return this;
+    }
+    cyl(x, y, z, rt, rb, h, segments, hex, bone = 0, options) {
+      const point = transform(x, y, z, options), colors = [].concat(hex).map(rgb);
+      const top = point(0, h / 2, 0), bottom = point(0, -h / 2, 0);
+      let t0 = point(0, h / 2, rt), b0 = point(0, -h / 2, rb);
+      for (let i = 0; i < segments; i++) {
+        const a = (i + 1) / segments * 6.28318, color = colors[i % colors.length];
+        const t1 = point(Math.sin(a) * rt, h / 2, Math.cos(a) * rt);
+        const b1 = point(Math.sin(a) * rb, -h / 2, Math.cos(a) * rb);
+        this.face(t0, b0, b1, x, y, z, color, bone);
+        this.face(t0, b1, t1, x, y, z, color, bone);
+        if (rt > 0) this.face(top, t0, t1, x, y, z, color, bone);
+        if (rb > 0) this.face(bottom, b0, b1, x, y, z, color, bone);
+        t0 = t1;
+        b0 = b1;
+      }
+      return this;
+    }
+    build() {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+      if (this.bones) {
+        const indices = new Uint16Array(this.bones.length * 4), weights = new Float32Array(indices.length);
+        for (let i = 0; i < this.bones.length; i++) {
+          indices[4 * i] = this.bones[i];
+          weights[4 * i] = 1;
+        }
+        g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(indices, 4));
+        g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+      }
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+      return g;
+    }
   }
-  function s2l(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
-  function rgb(hex) {
-    return [s2l(((hex >> 16) & 255) / 255), s2l(((hex >> 8) & 255) / 255), s2l((hex & 255) / 255)];
-  }
-  function shade(hex, f) {
-    var r = Math.min(255, Math.round(((hex >> 16) & 255) * f)), g = Math.min(255, Math.round(((hex >> 8) & 255) * f)), b = Math.min(255, Math.round((hex & 255) * f));
-    return (r << 16) | (g << 8) | b;
-  }
-  function GB(skinned) { this.p = []; this.c = []; this.b = []; this.sk = !!skinned; }
-  GB.prototype.v = function (x, y, z, col, bone) { this.p.push(x, y, z); this.c.push(col[0], col[1], col[2]); this.b.push(bone || 0); };
-  GB.prototype.tri = function (ax, ay, az, bx, by, bz, cx, cy, cz, ox, oy, oz, col, bone) {
-    var ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
-    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    if (nx * nx + ny * ny + nz * nz < 1e-16) return;
-    var mx = (ax + bx + cx) / 3 - ox, my = (ay + by + cy) / 3 - oy, mz = (az + bz + cz) / 3 - oz;
-    this.v(ax, ay, az, col, bone);
-    if (nx * mx + ny * my + nz * mz >= 0) { this.v(bx, by, bz, col, bone); this.v(cx, cy, cz, col, bone); }
-    else { this.v(cx, cy, cz, col, bone); this.v(bx, by, bz, col, bone); }
-  };
-  // tapered box: w,d at bottom; o.tw,o.td at top; o.rx/ry/rz rotate around centre
-  GB.prototype.box = function (x, y, z, w, h, d, hex, bone, o) {
-    var tw = (o && o.tw !== undefined) ? o.tw : w, td = (o && o.td !== undefined) ? o.td : d, col = rgb(hex), i;
-    setRot(o);
-    for (i = 0; i < 8; i++) {
-      var yb = (i >> 1) & 1, ww = yb ? tw : w, dd = yb ? td : d;
-      rot(((i & 1) ? 0.5 : -0.5) * ww, (yb ? 0.5 : -0.5) * h, (((i >> 2) & 1) ? 0.5 : -0.5) * dd);
-      CX[i] = x + RX; CY[i] = y + RY; CZ[i] = z + RZ;
-    }
-    for (i = 0; i < 6; i++) {
-      var f = FACES[i], a = f[0], b = f[1], c = f[2], e = f[3];
-      this.tri(CX[a], CY[a], CZ[a], CX[b], CY[b], CZ[b], CX[c], CY[c], CZ[c], x, y, z, col, bone);
-      this.tri(CX[a], CY[a], CZ[a], CX[c], CY[c], CZ[c], CX[e], CY[e], CZ[e], x, y, z, col, bone);
-    }
-    return this;
-  };
-  // prism / cylinder; hex may be an array (alternating segment colours)
-  GB.prototype.cyl = function (x, y, z, rt, rb, h, seg, hex, bone, o) {
-    var cols = [], i;
-    if (Array.isArray(hex)) for (i = 0; i < hex.length; i++) cols.push(rgb(hex[i])); else cols.push(rgb(hex));
-    setRot(o);
-    var hh = h / 2;
-    rot(0, hh, 0); var tcx = x + RX, tcy = y + RY, tcz = z + RZ;
-    rot(0, -hh, 0); var bcx = x + RX, bcy = y + RY, bcz = z + RZ;
-    for (i = 0; i < seg; i++) {
-      var a0 = i / seg * 6.28318, a1 = (i + 1) / seg * 6.28318, col = cols[i % cols.length];
-      var s0 = Math.sin(a0), c0 = Math.cos(a0), s1 = Math.sin(a1), c1 = Math.cos(a1);
-      rot(s0 * rt, hh, c0 * rt); var t0x = x + RX, t0y = y + RY, t0z = z + RZ;
-      rot(s1 * rt, hh, c1 * rt); var t1x = x + RX, t1y = y + RY, t1z = z + RZ;
-      rot(s0 * rb, -hh, c0 * rb); var b0x = x + RX, b0y = y + RY, b0z = z + RZ;
-      rot(s1 * rb, -hh, c1 * rb); var b1x = x + RX, b1y = y + RY, b1z = z + RZ;
-      this.tri(t0x, t0y, t0z, b0x, b0y, b0z, b1x, b1y, b1z, x, y, z, col, bone);
-      this.tri(t0x, t0y, t0z, b1x, b1y, b1z, t1x, t1y, t1z, x, y, z, col, bone);
-      if (rt > 0) this.tri(tcx, tcy, tcz, t0x, t0y, t0z, t1x, t1y, t1z, x, y, z, col, bone);
-      if (rb > 0) this.tri(bcx, bcy, bcz, b0x, b0y, b0z, b1x, b1y, b1z, x, y, z, col, bone);
-    }
-    return this;
-  };
-  GB.prototype.build = function () {
-    var g = new THREE.BufferGeometry(), n = this.p.length / 3;
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
-    if (this.sk) {
-      var si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
-      for (var i = 0; i < n; i++) { si[i * 4] = this.b[i]; sw[i * 4] = 1; }
-      g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
-      g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
-    }
-    g.computeVertexNormals();
-    g.computeBoundingSphere();
-    return g;
-  };
 
   var MATS = {};
   // fallback for headless test mocks that omit MeshStandardMaterial
@@ -252,8 +230,7 @@
     m.rotation.order = 'YXZ';
     return m;
   }
-
-  // ---------- people: palettes & looks ----------
+  // ---------- people: palettes & 16 declarative archetypes ----------
   var SKIN = [0xf6d2b4, 0xf1c8a0, 0xe0ac80, 0xd9a577, 0xc68642, 0xa86b3c, 0x8d5524, 0x855338, 0x7c5034];
   var HAIRC = [0x111111, 0x1e140c, 0x2b1a10, 0x5a3519, 0x8a5a2b, 0xc9a050, 0xe2cf8e, 0xa0301c];
   var EYES = [0x3b2314, 0x5a3a1a, 0x2e6fa8, 0x3f7f4f, 0x222222, 0x6b5a3a];
@@ -267,6 +244,7 @@
   var SWIM = [0xff4d6d, 0x00b4d8, 0xffd60a, 0x80ed99, 0xff9f1c, 0xb5179e, 0x3a86ff, 0xf72585, 0x111111];
   var CAMO = [[0x5b6236, 0x3d4226], [0x6b5b3e, 0x473a28], [0x4f5b3a, 0x2f3622]];
   var FLANNEL = [[0xa4161a, 0x3a0a0a], [0x1d3557, 0x0b1a2e], [0x2d6a4f, 0x14302a], [0x8a5a2b, 0x3a2a18]];
+  var BW_MAP = { slim: 0.9, avg: 1, heavy: 1.12, muscle: 1.08 };
   var GANGS = {
     industrial: { name: '港口之王幫', col: 0xb01818 },
     swamp: { name: '鋸草濕地幫', col: 0x2e7d32 },
@@ -293,510 +271,495 @@
     highway: ['roadrage_ray', 'i95_ian', 'tollbooth_tina']
   };
 
-  function genLook(zone, kind) {
-    var L = {}, fem = Math.random() < 0.5;
-    if (kind === 'gang' || kind === 'worker' || kind === 'hunter') fem = Math.random() < 0.18;
-    if (kind === 'cop' || kind === 'swat') fem = Math.random() < 0.2;
-    L.sex = fem ? 'f' : 'm'; L.kind = kind; L.zone = zone;
-    L.skin = pick(SKIN); L.eyeCol = pick(EYES);
-    L.lip = fem ? pick([0xb5485a, 0xc06070, 0xa8404f, 0xd07a7a]) : shade(L.skin, 0.72);
-    L.hairCol = pick(HAIRC);
-    L.build = wpick([['slim', 25], ['avg', 45], ['heavy', 18], ['muscle', 12]]);
-    L.bw = L.build === 'slim' ? 0.9 : (L.build === 'heavy' ? 1.12 : (L.build === 'muscle' ? 1.08 : 1));
-    L.height = rand(0.94, 1.07) * (fem ? 0.96 : 1);
-    L.elder = kind === 'elder' || (Math.random() < 0.06 && kind !== 'gang' && kind !== 'jogger' && kind !== 'cop' && kind !== 'swat');
-    L.kid = !L.elder && (kind === 'casual' || kind === 'tourist' || kind === 'swim') && Math.random() < 0.07;
-    if (L.elder) L.hairCol = pick([0xbbbbbb, 0xdddddd, 0x999999, 0xeeeeee]);
-    L.hairStyle = fem ? pick(['long', 'long', 'pony', 'bun', 'short', 'curly', 'afro', 'long']) : pick(['short', 'short', 'buzz', 'bald', 'curly', 'afro', 'short', 'buzz']);
-    if (L.elder && !fem && Math.random() < 0.5) L.hairStyle = 'bald';
-    L.beard = (!fem && !L.kid && Math.random() < 0.3) ? pick(['full', 'goatee', 'stubble']) : null;
-    L.top = 'tee'; L.topCol = pick(CASUAL); L.topCol2 = pick(CASUAL); L.sleeves = 'short';
-    L.bottom = 'pants'; L.botCol = pick(PANTS); L.shoeCol = pick([0x111111, 0xf0f0f0, 0x5a3a1a, 0x2c3e50, 0x8b0000]);
-    L.hat = null; L.hatCol = pick(CASUAL); L.glasses = null; L.prop = 'phone';
-    var r = Math.random();
-    switch (kind) {
-      case 'business':
-        L.top = 'suit'; L.topCol = pick(SUITS); L.topCol2 = pick(TIES); L.sleeves = 'long';
-        L.bottom = fem && Math.random() < 0.5 ? 'skirt' : 'pants'; L.botCol = L.topCol; L.shoeCol = 0x111111;
-        if (Math.random() < 0.25) L.glasses = 'reg'; L.belt = 0x111111;
-        if (L.hairStyle === 'afro' || L.hairStyle === 'curly') L.hairStyle = fem ? 'bun' : 'short';
-        if (Math.random() < 0.3) L.sidebag = 0x3a2a1a;
-        break;
-      case 'tourist':
-        L.top = 'hawaii'; L.topCol = pick(BRIGHT); L.topCol2 = pick([0xffffff, 0xfff3b0, 0xffb703, 0x8ecae6]);
-        L.bottom = 'shorts'; L.botCol = pick(SHORTS); L.shoeCol = pick([0xf0f0f0, 0x5a3a1a, 0x2a9df4]);
-        L.hat = pick(['sun', 'bucket', 'cap', null]); L.hatCol = pick([0xe9d8a6, 0xf4f1de, 0x2a9df4, 0xffffff]);
-        if (Math.random() < 0.7) L.camera = true; if (Math.random() < 0.3) L.backpack = pick(BRIGHT);
-        if (Math.random() < 0.5) L.glasses = 'sun';
-        if (Math.random() < 0.3) L.skin = 0xf2a08a; // sunburnt
-        break;
-      case 'jogger':
-        L.top = Math.random() < 0.5 ? 'tank' : 'tee'; L.sleeves = L.top === 'tank' ? 'none' : 'short';
-        L.topCol = pick(BRIGHT); L.bottom = 'shorts'; L.botCol = pick([0x111111, 0x2c3e50, 0x555555]);
-        L.shoeCol = pick(BRIGHT); L.hat = Math.random() < 0.4 ? 'cap' : (Math.random() < 0.5 ? 'band' : null); L.hatCol = pick(BRIGHT);
-        if (Math.random() < 0.4) L.glasses = 'sun'; L.prop = 'phone';
-        break;
-      case 'swim':
-        if (fem) { L.top = 'bikini'; L.bottom = 'bikini'; } else { L.top = 'none'; L.bottom = 'trunks'; }
-        L.sleeves = 'none'; L.swimCol = pick(SWIM); L.botCol = L.swimCol; L.topCol = L.swimCol;
-        L.barefoot = Math.random() < 0.5; L.shoeCol = pick(BRIGHT);
-        if (Math.random() < 0.55) L.glasses = 'sun';
-        if (Math.random() < 0.25) { L.hat = 'sun'; L.hatCol = pick([0xe9d8a6, 0xf4f1de, 0xffffff]); }
-        break;
-      case 'beachwear':
-        L.top = 'tank'; L.sleeves = 'none'; L.topCol = pick(BRIGHT.concat(PASTEL)); L.bottom = fem && Math.random() < 0.4 ? 'skirt' : 'shorts';
-        L.botCol = pick(SHORTS); L.shoeCol = pick(BRIGHT); if (Math.random() < 0.6) L.glasses = 'sun';
-        L.hat = pick(['cap', 'sun', null, null]); L.hatCol = pick(BRIGHT); if (!fem && Math.random() < 0.3) L.chain = true;
-        break;
-      case 'sailor':
-        if (Math.random() < 0.6) { L.top = 'stripe'; L.topCol = 0xf4f4f4; L.topCol2 = 0x1d3557; } else { L.top = 'polo'; L.topCol = 0xf4f4f4; L.topCol2 = 0x1d3557; }
-        L.bottom = Math.random() < 0.5 ? 'pants' : 'shorts'; L.botCol = pick([0x1d3557, 0xf0f0f0, 0x23395d]); L.shoeCol = 0x6b4226;
-        L.hat = Math.random() < 0.35 ? 'captain' : (Math.random() < 0.5 ? 'cap' : null); L.hatCol = 0x1d3557;
-        if (!fem && Math.random() < 0.4) L.beard = 'full';
-        break;
-      case 'yacht':
-        L.top = 'polo'; L.topCol = pick(PASTEL); L.topCol2 = 0xffffff; L.bottom = 'shorts'; L.botCol = pick([0xf0f0f0, 0xc8b48a, 0x1d3557]);
-        L.shoeCol = 0x8a5a2b; L.glasses = 'sun'; if (Math.random() < 0.3) { L.hat = 'cap'; L.hatCol = 0xffffff; }
-        break;
-      case 'hunter':
-        var cm = pick(CAMO); L.top = 'camo'; L.topCol = cm[0]; L.topCol2 = cm[1]; L.sleeves = 'long';
-        L.bottom = 'pants'; L.botCol = Math.random() < 0.5 ? cm[0] : 0x4a3b28; L.shoeCol = 0x3a2a18; L.boots = true;
-        L.hat = pick(['trucker', 'cap', 'bucket']); L.hatCol = Math.random() < 0.5 ? cm[1] : 0xff6f00; L.topCol3 = 0x4a3b28;
-        if (!fem && Math.random() < 0.55) L.beard = 'full';
-        break;
-      case 'overalls':
-        var fl = pick(FLANNEL); L.top = 'overalls'; L.topCol = fl[0]; L.topCol2 = fl[1]; L.sleeves = Math.random() < 0.5 ? 'long' : 'short';
-        L.bottom = 'pants'; L.botCol = 0x3b5b8a; L.shoeCol = 0x3a2a18; L.boots = true;
-        if (Math.random() < 0.6) { L.hat = 'trucker'; L.hatCol = pick([0x2e7d32, 0xb01818, 0x1d3557, 0xff6f00]); }
-        if (!fem && Math.random() < 0.5) L.beard = pick(['full', 'stubble']);
-        break;
-      case 'worker':
-        L.top = 'hivis'; L.topCol = pick([0x5a6b7a, 0x2c3e50, 0xe0e0e0, 0x3b5b8a]); L.vestCol = pick([0xff7b00, 0xd4ff00, 0xffd000]);
-        L.sleeves = Math.random() < 0.5 ? 'long' : 'short'; L.bottom = 'pants'; L.botCol = pick([0x3a3a3a, 0x2c3e50, 0x3b5b8a, 0x4a3b28]);
-        L.shoeCol = 0x3a2a18; L.boots = true; L.belt = 0x222222;
-        if (Math.random() < 0.8) { L.hat = 'hard'; L.hatCol = pick([0xffd000, 0xf4f4f4, 0xff7b00, 0x2a9df4]); }
-        if (Math.random() < 0.4) L.gloves = 0x8a6a3a;
-        break;
-      case 'elder':
-        L.elder = true; L.top = Math.random() < 0.5 ? 'shirt' : 'polo'; L.topCol = pick(PASTEL.concat([0xc8b48a, 0x95a5a6]));
-        L.topCol2 = 0xffffff; L.bottom = fem && Math.random() < 0.5 ? 'skirt' : 'pants'; L.botCol = pick([0xc8b48a, 0x7f8c8d, 0x34495e]);
-        L.shoeCol = 0xf0f0f0; if (Math.random() < 0.5) L.glasses = 'reg'; if (Math.random() < 0.4) { L.hat = fem ? 'sun' : 'bucket'; L.hatCol = 0xe9d8a6; }
-        break;
-      case 'gang':
-        var gg = GANGS[zone] || GANGS.def; L.gangCol = gg.col;
-        L.top = Math.random() < 0.5 ? 'tank' : 'hoodie'; L.sleeves = L.top === 'tank' ? 'none' : 'long';
-        L.topCol = Math.random() < 0.5 ? gg.col : pick([0xf4f4f4, 0x111111]); L.topCol2 = shade(gg.col, 0.6);
-        L.bottom = 'pants'; L.botCol = pick([0x1b1b1b, 0x3b5b8a, 0x4a4a4a]); L.shoeCol = pick([0xf0f0f0, 0x111111]);
-        L.hat = Math.random() < 0.6 ? 'bandana' : 'cap'; L.capBack = true; L.hatCol = gg.col;
-        if (Math.random() < 0.6) L.chain = true; if (Math.random() < 0.5) L.glasses = 'sun'; L.prop = 'gun';
-        if (L.hairStyle === 'long' || L.hairStyle === 'bun') L.hairStyle = 'pony';
-        break;
-      case 'vendor':
-        L.top = 'tee'; L.topCol = pick([0xffffff, 0xe63946, 0x2a9df4, 0xffbe0b]); L.apron = true; L.hat = 'cap'; L.hatCol = pick([0xe63946, 0xffffff, 0x2a9df4]);
-        L.bottom = 'pants'; L.botCol = pick(PANTS);
-        break;
-      case 'cop':
-        L.top = 'police'; L.topCol = 0x1f3a7a; L.topCol2 = 0xd4af37; L.sleeves = 'short'; L.bottom = 'pants'; L.botCol = 0x14213d;
-        L.shoeCol = 0x0a0a0a; L.belt = 0x0a0a0a; L.hat = 'police'; L.hatCol = 0x10151f; L.prop = 'gun'; L.kid = false; L.elder = false;
-        if (Math.random() < 0.3) L.glasses = 'sun';
-        break;
-      case 'swat':
-        L.top = 'swat'; L.topCol = 0x1d232b; L.sleeves = 'long'; L.bottom = 'pants'; L.botCol = 0x141414; L.shoeCol = 0x0a0a0a; L.boots = true;
-        L.hat = 'helmet'; L.gloves = 0x111111; L.prop = 'gun'; L.belt = 0x0a0a0a; L.kid = false; L.elder = false; L.build = 'muscle'; L.bw = 1.1;
-        break;
-      default: // casual
-        L.top = pick(['tee', 'tee', 'shirt', 'polo', 'hoodie', 'tank']); L.sleeves = L.top === 'tank' ? 'none' : (L.top === 'hoodie' ? 'long' : (Math.random() < 0.6 ? 'short' : 'long'));
-        L.bottom = fem && Math.random() < 0.35 ? 'skirt' : (Math.random() < 0.35 ? 'shorts' : 'pants');
-        L.botCol = L.bottom === 'shorts' ? pick(SHORTS) : pick(PANTS);
-        if (r < 0.15) L.hat = 'cap'; else if (r < 0.22) L.hat = 'beanie';
-        if (Math.random() < 0.15) L.glasses = Math.random() < 0.5 ? 'sun' : 'reg';
-        var r2 = Math.random(); if (r2 < 0.14) L.backpack = pick(CASUAL); else if (r2 < 0.28) L.sidebag = pick(CASUAL);
-        if (!fem && Math.random() < 0.12) L.chain = true;
-        if (Math.random() < 0.25) L.print = pick(BRIGHT);
+  function chance(p) { return Math.random() < p; }
+  const ARCH = {
+    business(L, fem) {
+      Object.assign(L, {
+        top: 'suit', topCol: pick(SUITS), topCol2: pick(TIES), sleeves: 'long',
+        bottom: fem && chance(0.5) ? 'skirt' : 'pants'
+      });
+      Object.assign(L, {
+        botCol: L.topCol, shoeCol: 0x111111, belt: 0x111111
+      });
+      if (chance(0.25)) L.glasses = 'reg';
+      if (L.hairStyle === 'afro' || L.hairStyle === 'curly') L.hairStyle = fem ? 'bun' : 'short';
+      if (chance(0.3)) L.sidebag = 0x3a2a1a;
+    },
+    tourist(L) {
+      Object.assign(L, {
+        top: 'hawaii', topCol: pick(BRIGHT), topCol2: pick([0xffffff, 0xfff3b0, 0xffb703, 0x8ecae6]),
+        bottom: 'shorts', botCol: pick(SHORTS), shoeCol: pick([0xf0f0f0, 0x5a3a1a, 0x2a9df4]),
+        hat: pick(['sun', 'bucket', 'cap', null]), hatCol: pick([0xe9d8a6, 0xf4f1de, 0x2a9df4, 0xffffff])
+      });
+      if (chance(0.7)) L.camera = true;
+      if (chance(0.3)) L.backpack = pick(BRIGHT);
+      if (chance(0.5)) L.glasses = 'sun';
+      if (chance(0.3)) L.skin = 0xf2a08a;
+    },
+    jogger(L) {
+      L.top = chance(0.5) ? 'tank' : 'tee';
+      Object.assign(L, {
+        sleeves: L.top === 'tank' ? 'none' : 'short', topCol: pick(BRIGHT), bottom: 'shorts',
+        botCol: pick([0x111111, 0x2c3e50, 0x555555]), shoeCol: pick(BRIGHT),
+        hat: chance(0.4) ? 'cap' : (chance(0.5) ? 'band' : null), hatCol: pick(BRIGHT)
+      });
+      if (chance(0.4)) L.glasses = 'sun';
+      L.prop = 'phone';
+    },
+    swim(L, fem) {
+      Object.assign(L, {
+        top: fem ? 'bikini' : 'none', bottom: fem ? 'bikini' : 'trunks', sleeves: 'none', swimCol: pick(SWIM)
+      });
+      Object.assign(L, {
+        botCol: L.swimCol, topCol: L.swimCol, barefoot: chance(0.5), shoeCol: pick(BRIGHT)
+      });
+      if (chance(0.55)) L.glasses = 'sun';
+      if (chance(0.25)) Object.assign(L, { hat: 'sun', hatCol: pick([0xe9d8a6, 0xf4f1de, 0xffffff]) });
+    },
+    beachwear(L, fem) {
+      Object.assign(L, {
+        top: 'tank', sleeves: 'none', topCol: pick(BRIGHT.concat(PASTEL)),
+        bottom: fem && chance(0.4) ? 'skirt' : 'shorts', botCol: pick(SHORTS), shoeCol: pick(BRIGHT)
+      });
+      if (chance(0.6)) L.glasses = 'sun';
+      L.hat = pick(['cap', 'sun', null, null]);
+      L.hatCol = pick(BRIGHT);
+      if (!fem && chance(0.3)) L.chain = true;
+    },
+    sailor(L, fem) {
+      Object.assign(L, {
+        top: chance(0.6) ? 'stripe' : 'polo', topCol: 0xf4f4f4, topCol2: 0x1d3557,
+        bottom: chance(0.5) ? 'pants' : 'shorts', botCol: pick([0x1d3557, 0xf0f0f0, 0x23395d]), shoeCol: 0x6b4226,
+        hat: chance(0.35) ? 'captain' : (chance(0.5) ? 'cap' : null), hatCol: 0x1d3557
+      });
+      if (!fem && chance(0.4)) L.beard = 'full';
+    },
+    yacht(L) {
+      Object.assign(L, {
+        top: 'polo', topCol: pick(PASTEL), topCol2: 0xffffff, bottom: 'shorts',
+        botCol: pick([0xf0f0f0, 0xc8b48a, 0x1d3557]), shoeCol: 0x8a5a2b, glasses: 'sun'
+      });
+      if (chance(0.3)) Object.assign(L, { hat: 'cap', hatCol: 0xffffff });
+    },
+    hunter(L, fem) {
+      const cm = pick(CAMO);
+      Object.assign(L, {
+        top: 'camo', topCol: cm[0], topCol2: cm[1], topCol3: 0x4a3b28, sleeves: 'long', bottom: 'pants',
+        botCol: chance(0.5) ? cm[0] : 0x4a3b28, shoeCol: 0x3a2a18, boots: true,
+        hat: pick(['trucker', 'cap', 'bucket']), hatCol: chance(0.5) ? cm[1] : 0xff6f00
+      });
+      if (!fem && chance(0.55)) L.beard = 'full';
+    },
+    overalls(L, fem) {
+      const fl = pick(FLANNEL);
+      Object.assign(L, {
+        top: 'overalls', topCol: fl[0], topCol2: fl[1], sleeves: chance(0.5) ? 'long' : 'short', bottom: 'pants',
+        botCol: 0x3b5b8a, shoeCol: 0x3a2a18, boots: true
+      });
+      if (chance(0.6)) Object.assign(L, { hat: 'trucker', hatCol: pick([0x2e7d32, 0xb01818, 0x1d3557, 0xff6f00]) });
+      if (!fem && chance(0.5)) L.beard = pick(['full', 'stubble']);
+    },
+    worker(L) {
+      Object.assign(L, {
+        top: 'hivis', topCol: pick([0x5a6b7a, 0x2c3e50, 0xe0e0e0, 0x3b5b8a]),
+        vestCol: pick([0xff7b00, 0xd4ff00, 0xffd000]), sleeves: chance(0.5) ? 'long' : 'short', bottom: 'pants',
+        botCol: pick([0x3a3a3a, 0x2c3e50, 0x3b5b8a, 0x4a3b28]), shoeCol: 0x3a2a18, boots: true, belt: 0x222222
+      });
+      if (chance(0.8)) Object.assign(L, { hat: 'hard', hatCol: pick([0xffd000, 0xf4f4f4, 0xff7b00, 0x2a9df4]) });
+      if (chance(0.4)) L.gloves = 0x8a6a3a;
+    },
+    elder(L, fem) {
+      Object.assign(L, {
+        elder: true, top: chance(0.5) ? 'shirt' : 'polo', topCol: pick(PASTEL.concat([0xc8b48a, 0x95a5a6])),
+        topCol2: 0xffffff, bottom: fem && chance(0.5) ? 'skirt' : 'pants',
+        botCol: pick([0xc8b48a, 0x7f8c8d, 0x34495e]), shoeCol: 0xf0f0f0
+      });
+      if (chance(0.5)) L.glasses = 'reg';
+      if (chance(0.4)) Object.assign(L, { hat: fem ? 'sun' : 'bucket', hatCol: 0xe9d8a6 });
+    },
+    gang(L, fem, zone) {
+      const gg = GANGS[zone] || GANGS.def;
+      Object.assign(L, {
+        gangCol: gg.col, top: chance(0.5) ? 'tank' : 'hoodie'
+      });
+      Object.assign(L, {
+        sleeves: L.top === 'tank' ? 'none' : 'long', topCol: chance(0.5) ? gg.col : pick([0xf4f4f4, 0x111111]),
+        topCol2: shade(gg.col, 0.6), bottom: 'pants', botCol: pick([0x1b1b1b, 0x3b5b8a, 0x4a4a4a]),
+        shoeCol: pick([0xf0f0f0, 0x111111]), hat: chance(0.6) ? 'bandana' : 'cap', capBack: true, hatCol: gg.col
+      });
+      if (chance(0.6)) L.chain = true;
+      if (chance(0.5)) L.glasses = 'sun';
+      L.prop = 'gun';
+      if (L.hairStyle === 'long' || L.hairStyle === 'bun') L.hairStyle = 'pony';
+    },
+    vendor(L) {
+      Object.assign(L, {
+        top: 'tee', topCol: pick([0xffffff, 0xe63946, 0x2a9df4, 0xffbe0b]), apron: true, hat: 'cap',
+        hatCol: pick([0xe63946, 0xffffff, 0x2a9df4]), bottom: 'pants', botCol: pick(PANTS)
+      });
+    },
+    cop(L) {
+      Object.assign(L, {
+        top: 'police', topCol: 0x1f3a7a, topCol2: 0xd4af37, sleeves: 'short', bottom: 'pants', botCol: 0x14213d,
+        shoeCol: 0x0a0a0a, belt: 0x0a0a0a, hat: 'police', hatCol: 0x10151f, prop: 'gun', kid: false, elder: false
+      });
+      if (chance(0.3)) L.glasses = 'sun';
+    },
+    swat(L) {
+      Object.assign(L, {
+        top: 'swat', topCol: 0x1d232b, sleeves: 'long', bottom: 'pants', botCol: 0x141414, shoeCol: 0x0a0a0a,
+        boots: true, hat: 'helmet', gloves: 0x111111, prop: 'gun', belt: 0x0a0a0a, kid: false, elder: false,
+        build: 'muscle', bw: 1.1
+      });
+    },
+    casual(L, fem, zone, r) {
+      L.top = pick(['tee', 'tee', 'shirt', 'polo', 'hoodie', 'tank']);
+      Object.assign(L, {
+        sleeves: L.top === 'tank' ? 'none' : (L.top === 'hoodie' ? 'long' : (chance(0.6) ? 'short' : 'long')),
+        bottom: fem && chance(0.35) ? 'skirt' : (chance(0.35) ? 'shorts' : 'pants')
+      });
+      L.botCol = L.bottom === 'shorts' ? pick(SHORTS) : pick(PANTS);
+      if (r < 0.15) L.hat = 'cap';
+      else if (r < 0.22) L.hat = 'beanie';
+      if (chance(0.15)) L.glasses = chance(0.5) ? 'sun' : 'reg';
+      const r2 = Math.random();
+      if (r2 < 0.14) L.backpack = pick(CASUAL);
+      else if (r2 < 0.28) L.sidebag = pick(CASUAL);
+      if (!fem && chance(0.12)) L.chain = true;
+      if (chance(0.25)) L.print = pick(BRIGHT);
     }
-    if (L.topCol === 0xffffff) L.topCol = 0xf2f2f2; // keep distinct from material white (story tintPed)
-    L.shirt = L.topCol; L.pants = L.botCol; // v1 field names
+  };
+
+  // Multiplayer avatars replay this random sequence from their outfit seed.
+  const builds = [['slim', 25], ['avg', 45], ['heavy', 18], ['muscle', 12]];
+  const hairStyles = {
+    f: ['long', 'long', 'pony', 'bun', 'short', 'curly', 'afro', 'long'],
+    m: ['short', 'short', 'buzz', 'bald', 'curly', 'afro', 'short', 'buzz']
+  };
+  function genLook(zone, kind) {
+    let fem = chance(0.5);
+    if (kind === 'gang' || kind === 'worker' || kind === 'hunter') fem = chance(0.18);
+    if (kind === 'cop' || kind === 'swat') fem = chance(0.2);
+    const skin = pick(SKIN);
+    const L = {
+      sex: fem ? 'f' : 'm', kind, zone, skin, eyeCol: pick(EYES),
+      lip: fem ? pick([0xb5485a, 0xc06070, 0xa8404f, 0xd07a7a]) : shade(skin, 0.72),
+      hairCol: pick(HAIRC), build: wpick(builds), height: rand(0.94, 1.07) * (fem ? 0.96 : 1),
+      elder: kind === 'elder' || (chance(0.06) && !/^(gang|jogger|cop|swat)$/.test(kind))
+    };
+    L.bw = BW_MAP[L.build];
+    L.kid = !L.elder && /^(casual|tourist|swim)$/.test(kind) && chance(0.07);
+    if (L.elder) L.hairCol = pick([0xbbbbbb, 0xdddddd, 0x999999, 0xeeeeee]);
+    L.hairStyle = pick(hairStyles[L.sex]);
+    if (L.elder && !fem && chance(0.5)) L.hairStyle = 'bald';
+    Object.assign(L, {
+      beard: !fem && !L.kid && chance(0.3) ? pick(['full', 'goatee', 'stubble']) : null,
+      top: 'tee', topCol: pick(CASUAL), topCol2: pick(CASUAL), sleeves: 'short',
+      bottom: 'pants', botCol: pick(PANTS), shoeCol: pick([0x111111, 0xf0f0f0, 0x5a3a1a, 0x2c3e50, 0x8b0000]),
+      hat: null, hatCol: pick(CASUAL), glasses: null, prop: 'phone'
+    });
+    (ARCH[kind] || ARCH.casual)(L, fem, zone, Math.random());
+    if (L.topCol === 0xffffff) L.topCol = 0xf2f2f2;
+    L.shirt = L.topCol;
+    L.pants = L.botCol;
     return L;
   }
 
-  // ---------- human mesh: one SkinnedMesh, 13 bones ----------
-  // bones: 0 root, 1 hips, 2 thL, 3 shL, 4 thR, 5 shR, 6 spine, 7 head, 8 uaL, 9 faL, 10 uaR, 11 faR, 12 prop
-  function humanGeo(L) {
-    var g = new GB(true), sk = L.skin, fem = L.sex === 'f', bw = L.bw || 1, hair = L.hairCol;
-    var shW = (fem ? 0.38 : 0.44) * bw * (L.build === 'muscle' ? 1.1 : 1);
-    var waistW = (fem ? 0.3 : 0.34) * bw * (L.build === 'heavy' ? 1.16 : 1);
-    var hipW = (fem ? 0.36 : 0.34) * bw * (L.build === 'heavy' ? 1.1 : 1);
-    var sx = shW / 2 + 0.05, lx = Math.max(0.085, hipW * 0.29), i, s;
-    var swimB = L.bottom === 'trunks' || L.bottom === 'bikini';
-    var longLegs = L.bottom === 'pants';
-    var shorts = L.bottom === 'shorts' || L.bottom === 'trunks';
-    // ---- legs
-    for (s = -1; s <= 1; s += 2) {
-      var x = s * lx, bt = s > 0 ? 2 : 4, bs = s > 0 ? 3 : 5;
-      if (longLegs) g.box(x, 0.70, 0, 0.17, 0.44, 0.19, L.botCol, bt, { tw: 0.19, td: 0.2 });
-      else if (shorts) {
-        g.box(x, L.bottom === 'trunks' ? 0.83 : 0.79, 0, 0.185, L.bottom === 'trunks' ? 0.18 : 0.26, 0.2, L.botCol, bt, { tw: 0.195, td: 0.21 });
-        g.box(x, 0.6, 0, 0.15, 0.25, 0.17, sk, bt, { tw: 0.17, td: 0.18 });
-      } else g.box(x, 0.70, 0, 0.155, 0.44, 0.175, sk, bt, { tw: 0.18, td: 0.19 });
-      g.box(x, 0.29, 0, 0.13, 0.38, 0.15, longLegs ? L.botCol : sk, bs, { tw: 0.15, td: 0.165 });
-      if (L.boots) g.box(x, 0.15, 0.005, 0.155, 0.2, 0.175, L.shoeCol, bs);
-      if (L.barefoot) g.box(x, 0.035, 0.03, 0.11, 0.07, 0.23, sk, bs);
-      else {
-        g.box(x, 0.055, 0.04, 0.145, 0.1, 0.27, L.shoeCol, bs);
-        if (!L.boots && L.kind !== 'business') g.box(x, 0.012, 0.04, 0.15, 0.024, 0.275, 0xf4f4f4, bs);
+  // ---------- shared bind geometry, per-instance colors and skeleton ----------
+  // Minimal fallback only when Game.charRig is absent in headless unit tests.
+  function humanGeoFallback(L) {
+    var g = new PropBuilder(true);
+    g.box(0, 0.95, 0, 0.36, 0.7, 0.22, L.topCol || 0x888888, 6);
+    g.box(0, 1.66, 0, 0.22, 0.25, 0.22, L.skin || 0xe0ac80, 7);
+    return { geo: g.build(), lx: 0.1, sx: 0.25 };
+  }
+
+  function lookPalette(L) {
+    return {
+      skin: L.skin, hair: L.hairCol, lip: L.lip, stubble: shade(L.skin, 0.63),
+      top: L.topCol, top2: L.topCol2, top3: L.topCol3 || L.topCol2, lapel: shade(L.topCol, 1.32),
+      vest: L.vestCol, bot: L.botCol, shoe: L.shoeCol, belt: L.belt, backpack: L.backpack,
+      sidebag: L.sidebag, print: L.print, gloves: L.gloves, hat: L.hatCol
+    };
+  }
+  // Only geometry variations belong in the key. Height and age scale the mesh.
+  const templates = new Map();
+  const optionalParts = ['barefoot', 'boots', 'apron', 'belt', 'backpack', 'sidebag',
+    'chain', 'camera', 'print', 'gloves', 'capBack', 'vestCol'];
+  function humanTemplate(L) {
+    let flags = 0;
+    for (let i = 0; i < optionalParts.length; i++) {
+      if (L[optionalParts[i]]) flags |= 1 << i;
+    }
+    const key = [L.sex, L.build, L.bw || 1, L.top, L.bottom, L.sleeves,
+      L.prop, L.glasses, L.beard, L.hairStyle, L.hat, flags].join('|');
+    let template = templates.get(key);
+    if (template) templates.delete(key);
+    else {
+      template = humanGeoOrganic(L);
+      // Eviction drops only the cache reference. Live wrappers still own their buffers.
+      if (templates.size >= 96) templates.delete(templates.keys().next().value);
+    }
+    templates.set(key, template);
+    return template;
+  }
+
+  // r128 removes every attached VBO on geometry disposal. Install this listener
+  // before the renderer's, including for network avatars disposed outside ai.js.
+  function detachSharedBuffers() {
+    this.index = null;
+    this.attributes = { color: this.attributes.color };
+  }
+
+  // Tubes have no shared seams. Cache them separately so a new combination of
+  // clothes, hair and accessories can reuse their normals, UVs and weights.
+  const profiles = new Map();
+  function assembleHuman(parts) {
+    const geo = new THREE.BufferGeometry();
+    const regions = geo.userData.colorRegions = Object.create(null);
+    const attributes = parts[0].attributes;
+    let vertices = 0, indices = 0;
+    for (const part of parts) {
+      vertices += part.attributes.position.count;
+      indices += part.index.count;
+    }
+    for (const key in attributes) {
+      if (key === 'uv2') continue;
+      const { array, itemSize } = attributes[key];
+      const buffer = new array.constructor(vertices * itemSize);
+      let offset = 0;
+      for (const part of parts) {
+        const data = part.attributes[key].array;
+        buffer.set(data, offset);
+        offset += data.length;
       }
+      geo.setAttribute(key, new THREE.BufferAttribute(buffer, itemSize));
     }
-    // ---- hips
-    var hipCol = swimB ? L.botCol : (L.bottom === 'skirt' ? L.botCol : L.botCol);
-    g.box(0, 0.975, 0, hipW, 0.19, 0.22, hipCol, 1, { tw: waistW, td: 0.215 });
-    if (L.bottom === 'skirt') g.box(0, 0.8, 0, hipW * 1.35, 0.36, 0.3, L.botCol, 1, { tw: hipW * 1.02, td: 0.235 });
-    if (L.belt) { g.box(0, 1.055, 0, waistW + 0.012, 0.04, 0.225, L.belt, 1); g.box(0, 1.055, 0.114, 0.05, 0.035, 0.01, 0xd4af37, 1); }
-    // ---- torso (spine bone 6)
-    var bare = L.top === 'none' || L.top === 'bikini';
-    var tcol = bare ? sk : L.topCol;
-    g.box(0, 1.25, 0, waistW, 0.5, 0.21, tcol, 6, { tw: shW, td: 0.23 });
-    if (fem) g.box(0, 1.33, 0.1, shW * 0.72, 0.13, 0.07, L.top === 'bikini' ? L.swimCol : tcol, 6);
-    if (L.build === 'heavy') g.box(0, 1.13, 0.09, waistW * 0.9, 0.24, 0.1, tcol, 6);
-    g.box(0, 1.53, 0, 0.1, 0.09, 0.1, sk, 6);
-    var fz = 0.113; // torso front surface (approx)
-    switch (L.top) {
-      case 'polo': case 'shirt':
-        g.box(0, 1.49, 0.03, 0.2, 0.045, 0.2, L.top === 'polo' ? L.topCol2 : L.topCol, 6);
-        g.box(0, 1.3, fz, 0.025, 0.3, 0.01, shade(L.topCol, 0.8), 6);
-        break;
-      case 'suit':
-        g.box(0, 1.39, fz - 0.003, 0.1, 0.19, 0.012, 0xf2f2f2, 6, { tw: 0.17 });
-        g.box(0, 1.31, fz + 0.004, 0.035, 0.3, 0.01, L.topCol2, 6, { tw: 0.05 });
-        g.box(-0.07, 1.36, fz + 0.002, 0.05, 0.2, 0.01, shade(L.topCol, 0.75), 6, { rz: -0.35 });
-        g.box(0.07, 1.36, fz + 0.002, 0.05, 0.2, 0.01, shade(L.topCol, 0.75), 6, { rz: 0.35 });
-        break;
-      case 'hawaii':
-        for (i = 0; i < 7; i++) {
-          var px = rand(-0.12, 0.12), py = rand(1.06, 1.44), side = i % 2 ? 1 : -1;
-          g.box(px, py, side * fz, 0.06, 0.06, 0.012, i % 3 ? L.topCol2 : 0xffffff, 6);
+    geo.setAttribute('uv2', geo.attributes.uv);
+    // Preserve the rig's material and triangle order.
+    const index = new Uint16Array(indices);
+    let cursor = 0;
+    for (let slot = 0; slot < Game.charRig.slots.length; slot++) {
+      let base = 0, start = cursor;
+      for (const part of parts) {
+        if (part.groups[0].materialIndex === slot) {
+          for (const i of part.index.array) index[cursor++] = base + i;
+          for (const key in part.userData.colorRegions) {
+            const region = regions[key] ||= [];
+            for (const i of part.userData.colorRegions[key]) region.push(base + i);
+          }
         }
-        g.box(0, 1.49, 0.03, 0.2, 0.04, 0.2, L.topCol, 6);
-        break;
-      case 'stripe':
-        for (i = 0; i < 4; i++) {
-          var sy = 1.08 + i * 0.11, f = (sy - 1.0) / 0.5, sw = waistW + (shW - waistW) * f + 0.012;
-          g.box(0, sy, 0, sw, 0.035, 0.235, L.topCol2, 6);
-        }
-        break;
-      case 'hivis':
-        g.box(0, 1.25, 0, waistW + 0.02, 0.44, 0.235, L.vestCol, 6, { tw: shW * 0.86, td: 0.245 });
-        g.box(0, 1.13, 0, waistW + 0.035, 0.035, 0.25, 0xd8d8d8, 6);
-        g.box(0, 1.3, 0, waistW + (shW - waistW) * 0.6 + 0.035, 0.035, 0.25, 0xd8d8d8, 6);
-        break;
-      case 'overalls':
-        g.box(0, 1.2, fz, waistW * 0.72, 0.3, 0.014, L.botCol, 6);
-        g.box(-0.08, 1.4, fz, 0.04, 0.16, 0.012, L.botCol, 6); g.box(0.08, 1.4, fz, 0.04, 0.16, 0.012, L.botCol, 6);
-        g.box(-0.08, 1.33, -fz, 0.04, 0.3, 0.012, L.botCol, 6); g.box(0.08, 1.33, -fz, 0.04, 0.3, 0.012, L.botCol, 6);
-        g.box(0, 1.42, 0, shW * 0.9 + 0.01, 0.025, 0.235, L.topCol2, 6);
-        g.box(0, 1.47, 0, shW * 0.95 + 0.01, 0.02, 0.237, L.topCol2, 6);
-        break;
-      case 'camo':
-        for (i = 0; i < 9; i++) g.box(rand(-0.12, 0.12), rand(1.05, 1.45), (i % 2 ? 1 : -1) * fz, rand(0.05, 0.1), rand(0.04, 0.08), 0.012, i % 3 ? L.topCol2 : L.topCol3, 6);
-        break;
-      case 'hoodie':
-        g.box(0, 1.5, -0.12, 0.26, 0.15, 0.09, L.topCol, 6);
-        g.box(0, 1.12, fz, 0.22, 0.1, 0.014, shade(L.topCol, 0.8), 6);
-        g.box(-0.04, 1.38, fz, 0.012, 0.12, 0.01, 0xeeeeee, 6); g.box(0.04, 1.38, fz, 0.012, 0.12, 0.01, 0xeeeeee, 6);
-        break;
-      case 'bikini':
-        g.box(0, 1.33, 0.005, shW * 0.8, 0.1, 0.24, L.swimCol, 6);
-        break;
-      case 'police':
-        g.box(0.1, 1.36, fz, 0.05, 0.06, 0.012, 0xd4af37, 6);
-        g.box(-0.11, 1.38, fz, 0.05, 0.08, 0.02, 0x111111, 6);
-        g.box(0, 1.49, 0.03, 0.2, 0.045, 0.2, L.topCol, 6);
-        g.box(0.07, 1.31, fz, 0.06, 0.018, 0.01, 0xd8d8d8, 6);
-        g.box(-waistW / 2 - 0.03, 0.98, 0.02, 0.06, 0.16, 0.1, 0x0a0a0a, 1); // holster
-        break;
-      case 'swat':
-        g.box(0, 1.24, 0, waistW + 0.06, 0.48, 0.28, 0x0d0d0d, 6, { tw: shW + 0.02, td: 0.3 });
-        g.box(-0.08, 1.12, 0.15, 0.08, 0.1, 0.04, 0x1a1a1a, 6); g.box(0.08, 1.12, 0.15, 0.08, 0.1, 0.04, 0x1a1a1a, 6);
-        g.box(0, 1.3, -0.152, 0.22, 0.06, 0.01, 0xd8d8d8, 6);
-        break;
-      default:
-        if (L.print) g.box(0, 1.32, fz, 0.13, 0.09, 0.01, L.print, 6);
-    }
-    if (L.apron) g.box(0, 1.08, fz + 0.005, waistW * 0.85, 0.46, 0.012, 0xf4f4f4, 6);
-    if (L.chain) { g.box(0, 1.45, fz + 0.002, 0.14, 0.018, 0.01, 0xd4af37, 6); g.box(0, 1.41, fz + 0.004, 0.03, 0.04, 0.012, 0xd4af37, 6); }
-    if (L.camera) {
-      g.box(-0.07, 1.37, fz, 0.018, 0.22, 0.01, 0x111111, 6, { rz: 0.35 }); g.box(0.07, 1.37, fz, 0.018, 0.22, 0.01, 0x111111, 6, { rz: -0.35 });
-      g.box(0, 1.22, 0.15, 0.14, 0.085, 0.06, 0x1a1a1a, 6); g.box(0, 1.215, 0.19, 0.06, 0.06, 0.04, 0x333333, 6);
-    }
-    if (L.backpack) {
-      g.box(0, 1.25, -0.17, 0.28, 0.36, 0.13, L.backpack, 6);
-      g.box(-0.1, 1.33, fz, 0.035, 0.24, 0.012, shade(L.backpack, 0.7), 6); g.box(0.1, 1.33, fz, 0.035, 0.24, 0.012, shade(L.backpack, 0.7), 6);
-    }
-    if (L.sidebag) {
-      g.box(hipW / 2 + 0.05, 1.0, 0.02, 0.07, 0.2, 0.22, L.sidebag, 1);
-      g.box(0, 1.27, fz + 0.003, 0.03, 0.55, 0.01, L.sidebag, 6, { rz: 0.6 });
-    }
-    // ---- arms
-    var upCol = L.sleeves === 'none' ? sk : L.topCol, foreCol = L.sleeves === 'long' ? L.topCol : sk;
-    if (L.top === 'hivis' && L.sleeves !== 'none') upCol = L.topCol;
-    if (L.top === 'none' || L.top === 'bikini') { upCol = sk; foreCol = sk; }
-    for (s = -1; s <= 1; s += 2) {
-      var ax = s * sx, ua = s > 0 ? 8 : 10, fa = s > 0 ? 9 : 11;
-      if (L.sleeves === 'short' && upCol !== sk) {
-        g.box(ax, 1.37, 0, 0.14, 0.16, 0.15, upCol, ua);
-        g.box(ax, 1.22, 0, 0.11, 0.17, 0.12, sk, ua, { tw: 0.12 });
-      } else g.box(ax, 1.29, 0, 0.115, 0.31, 0.125, upCol, ua, { tw: 0.135, td: 0.14 });
-      g.box(ax, 1.0, 0, 0.1, 0.27, 0.11, foreCol, fa, { tw: 0.112, td: 0.12 });
-      g.box(ax, 0.82, 0.01, 0.085, 0.1, 0.1, L.gloves || sk, fa);
-      if (s > 0 && (L.kind === 'business' || L.kind === 'yacht')) g.box(ax, 0.9, 0, 0.112, 0.03, 0.122, 0xd4af37, fa);
-    }
-    // ---- prop (bone 12, hidden by scaling bone to ~0 when unused)
-    if (L.prop === 'gun') {
-      g.box(-sx, 0.75, 0.075, 0.045, 0.22, 0.05, 0x151515, 12);
-      g.box(-sx, 0.817, 0.02, 0.04, 0.05, 0.12, 0x151515, 12);
-    } else {
-      g.box(-sx, 0.86, 0.07, 0.075, 0.14, 0.018, 0x1a1a1a, 12);
-      g.box(-sx, 0.86, 0.08, 0.06, 0.115, 0.004, 0x6ec6ff, 12);
-    }
-    // ---- head (bone 7) with face
-    var hy = 1.665;
-    g.box(0, hy, 0, 0.2, 0.27, 0.235, sk, 7, { tw: 0.235, td: 0.25 });
-    g.box(-0.122, 1.66, 0, 0.03, 0.07, 0.05, sk, 7); g.box(0.122, 1.66, 0, 0.03, 0.07, 0.05, sk, 7);
-    g.box(0, 1.645, 0.128, 0.045, 0.07, 0.04, shade(sk, 0.92), 7, { tw: 0.03 });
-    for (s = -1; s <= 1; s += 2) {
-      g.box(s * 0.052, 1.69, 0.121, 0.052, 0.03, 0.01, 0xc8beb2, 7);
-      g.box(s * 0.052, 1.69, 0.127, 0.025, 0.028, 0.006, L.eyeCol, 7);
-      g.box(s * 0.055, 1.722, 0.124, 0.062, 0.016, 0.012, shade(L.elder ? 0x888888 : hair, 0.8), 7, { rz: s * (fem ? -0.12 : 0.05) });
-      if (fem) g.box(s * 0.075, 1.7, 0.124, 0.012, 0.02, 0.008, 0x111111, 7);
-    }
-    var mz = 0.12;
-    if (L.beard === 'full') {
-      g.box(0, 1.585, 0.06, 0.215, 0.12, 0.15, hair, 7, { tw: 0.23 });
-      g.box(0, 1.612, 0.128, 0.09, 0.022, 0.02, hair, 7);
-      mz = 0.138;
-    } else if (L.beard === 'goatee') { g.box(0, 1.565, 0.115, 0.06, 0.06, 0.03, hair, 7); g.box(0, 1.612, 0.124, 0.08, 0.018, 0.012, hair, 7); }
-    else if (L.beard === 'stubble') g.box(0, 1.585, 0.05, 0.205, 0.08, 0.15, shade(sk, 0.78), 7);
-    g.box(0, 1.592, mz, 0.075, 0.016, 0.012, L.lip, 7);
-    if (L.glasses === 'sun') {
-      g.box(0, 1.69, 0.133, 0.19, 0.045, 0.012, 0x0a0a0a, 7);
-      g.box(-0.105, 1.7, 0.06, 0.008, 0.015, 0.14, 0x0a0a0a, 7); g.box(0.105, 1.7, 0.06, 0.008, 0.015, 0.14, 0x0a0a0a, 7);
-    } else if (L.glasses === 'reg') {
-      g.box(0, 1.708, 0.133, 0.19, 0.012, 0.01, 0x222222, 7);
-      g.box(-0.052, 1.69, 0.132, 0.06, 0.04, 0.004, 0xbcd4e6, 7); g.box(0.052, 1.69, 0.132, 0.06, 0.04, 0.004, 0xbcd4e6, 7);
-    }
-    var covered = L.hat === 'helmet' || L.hat === 'beanie' || L.hat === 'hard';
-    var hs = L.hairStyle;
-    if (hs !== 'bald' && !covered) {
-      if (hs === 'afro') g.box(0, 1.79, -0.015, 0.31, 0.2, 0.31, hair, 7, { tw: 0.27, td: 0.27 });
-      else if (hs === 'buzz') { g.box(0, 1.795, -0.005, 0.24, 0.03, 0.255, hair, 7); g.box(0, 1.71, -0.12, 0.235, 0.15, 0.02, hair, 7); }
-      else {
-        g.box(0, 1.8, -0.01, 0.245, 0.06, 0.26, hair, 7);
-        g.box(0, 1.71, -0.118, 0.24, 0.18, 0.03, hair, 7);
-        g.box(-0.118, 1.75, -0.03, 0.015, 0.09, 0.19, hair, 7); g.box(0.118, 1.75, -0.03, 0.015, 0.09, 0.19, hair, 7);
-        if (!L.hat) g.box(fem ? 0.03 : 0, 1.775, 0.12, fem ? 0.17 : 0.22, 0.03, 0.02, hair, 7);
-        if (hs === 'long') {
-          g.box(0, 1.57, -0.13, 0.25, 0.36, 0.05, hair, 7, { tw: 0.245 });
-          g.box(-0.124, 1.64, -0.03, 0.02, 0.26, 0.18, hair, 7); g.box(0.124, 1.64, -0.03, 0.02, 0.26, 0.18, hair, 7);
-        } else if (hs === 'pony') g.box(0, 1.64, -0.165, 0.07, 0.24, 0.07, hair, 7, { rx: 0.25 });
-        else if (hs === 'bun') g.box(0, 1.845, -0.07, 0.11, 0.1, 0.11, hair, 7);
-        else if (hs === 'curly') for (i = 0; i < 5; i++) g.box(rand(-0.09, 0.09), 1.83, rand(-0.1, 0.08), 0.08, 0.05, 0.08, hair, 7);
+        base += part.attributes.position.count;
       }
-    } else if (hs === 'bald' && L.elder && !covered) g.box(0, 1.69, -0.118, 0.24, 0.07, 0.03, hair, 7);
-    // hats
-    var hc = L.hatCol;
-    switch (L.hat) {
-      case 'cap': case 'trucker': case 'police':
-        g.box(0, 1.815, -0.005, 0.255, 0.08, 0.27, hc, 7, { tw: 0.24, td: 0.25 });
-        g.box(0, 1.785, L.capBack ? -0.19 : 0.19, 0.22, 0.02, 0.13, L.hat === 'police' ? 0x0a0a0a : hc, 7);
-        if (L.hat === 'trucker') g.box(0, 1.82, 0.13, 0.2, 0.07, 0.01, 0xf0f0f0, 7);
-        if (L.hat === 'police') g.box(0, 1.83, 0.132, 0.05, 0.04, 0.01, 0xd4af37, 7);
-        break;
-      case 'sun':
-        g.cyl(0, 1.79, 0, 0.3, 0.3, 0.02, 10, hc, 7);
-        g.cyl(0, 1.85, 0, 0.13, 0.14, 0.12, 10, hc, 7);
-        g.cyl(0, 1.805, 0, 0.145, 0.145, 0.03, 10, shade(hc, 0.55), 7);
-        break;
-      case 'bucket':
-        g.cyl(0, 1.84, 0, 0.14, 0.16, 0.12, 8, hc, 7);
-        g.cyl(0, 1.77, 0, 0.17, 0.22, 0.05, 8, hc, 7);
-        break;
-      case 'beanie': g.box(0, 1.8, -0.01, 0.255, 0.15, 0.27, hc, 7, { tw: 0.22, td: 0.23 }); break;
-      case 'hard':
-        g.cyl(0, 1.835, 0, 0.12, 0.145, 0.11, 8, hc, 7);
-        g.cyl(0, 1.785, 0.02, 0.175, 0.175, 0.02, 8, hc, 7);
-        break;
-      case 'captain':
-        g.box(0, 1.835, 0, 0.27, 0.075, 0.28, 0xf5f5f5, 7, { tw: 0.29, td: 0.3 });
-        g.box(0, 1.795, 0, 0.255, 0.03, 0.265, 0x111111, 7);
-        g.box(0, 1.78, 0.17, 0.2, 0.015, 0.1, 0x111111, 7);
-        g.box(0, 1.815, 0.142, 0.06, 0.03, 0.01, 0xd4af37, 7);
-        break;
-      case 'bandana':
-        g.box(0, 1.785, -0.005, 0.252, 0.075, 0.267, hc, 7);
-        g.box(0, 1.77, -0.15, 0.06, 0.05, 0.05, hc, 7);
-        break;
-      case 'band': g.box(0, 1.76, 0, 0.25, 0.04, 0.265, hc, 7); break;
-      case 'helmet':
-        g.box(0, 1.79, -0.01, 0.29, 0.17, 0.31, 0x151a20, 7, { tw: 0.26, td: 0.27 });
-        g.box(0, 1.69, 0.135, 0.24, 0.07, 0.02, 0x050505, 7);
-        break;
+      if (cursor > start) geo.addGroup(start, cursor - start, slot);
     }
-    return { geo: g.build(), sx: sx, lx: lx };
+    geo.setIndex(new THREE.BufferAttribute(index, 1));
+    return geo;
   }
 
   function humanGeoOrganic(L) {
-    var R = Game.charRig, b = R.createBuilder(12), blend = R.smoothBlendWeight;
+    var R = Game.charRig, parts = [], blend = R.smoothBlendWeight;
     var fem = L.sex === 'f', heavy = L.build === 'heavy', muscle = L.build === 'muscle', bw = L.bw || 1;
-    var sh = (fem?190:220)*bw*(muscle?1.1:1), waist = (fem?150:170)*bw*(heavy?1.16:1);
-    var hip = (fem?180:170)*bw*(heavy?1.1:1), sx = sh+50, lx = Math.max(85,hip*.58);
-    var skin = L.skin, hair = L.hairCol, top = L.top, dark = 0x17191e, gold = 0xe3b84a;
-    var cloth = /^(suit|swat|police|camo|hivis)$/.test(top)?'fabric':'cotton';
-    var pants = cloth==='fabric'?cloth:'denim', belly = heavy?168:119, chest = muscle?149:fem?139:126;
-    var vest = top==='swat'?0x303840:L.vestCol, bare = top==='none'||top==='bikini';
-    // Horizontal profiles in mm [height, width radius, depth radius, forward offset, lateral offset].
-    function tube(bone, mat, col, x, rows, n, weights, thin, uv, open) {
-      R.loftTube(b, { bone:bone, matSlot:mat, col:col, segments:n, thin:thin, tile:mat==='skin'?12:4.5, uv:uv,
-        seamGroup:mat, capStart:open!=='start', capEnd:open!=='end',
-        rings:rows.map(function (r) {
-          return { p:[(x+(r[4]||0))/1000,r[0]/1000,(r[3]||0)/1000], rx:r[1]/1000, rz:r[2]/1000,
-            weights:weights && weights(r[0]) };
+    var sh = (fem ? 190 : 220) * bw * (muscle ? 1.1 : 1), waist = (fem ? 150 : 170) * bw * (heavy ? 1.16 : 1);
+    var hip = (fem ? 180 : 170) * bw * (heavy ? 1.1 : 1), sx = sh + 50, lx = Math.max(85, hip * 0.58);
+    var top = L.top, dark = 0x17191e, gold = 0xe3b84a;
+    var cloth = /^(suit|swat|police|camo|hivis)$/.test(top) ? 'fabric' : 'cotton';
+    var pants = cloth === 'fabric' ? cloth : 'denim', belly = heavy ? 168 : 119, chest = muscle ? 149 : fem ? 139 : 126;
+    var vest = top === 'swat' ? 0x303840 : L.vestCol, bare = top === 'none' || top === 'bikini';
+
+    // Horizontal profiles in mm [height, x radius, z radius, forward, sideways].
+    // A paint is a palette key for the instance or a fixed RGB value for every copy.
+    function tube(bn, mat, paint, x, rows, n, weights, thin, uv, open) {
+      // Blend weights are determined by bone and ring height, eye UVs by x/y.
+      const key = JSON.stringify([bn, mat, paint, x, rows, n, !!weights, thin, !!uv, open]);
+      if (profiles.has(key)) return parts.push(profiles.get(key));
+      const profile = R.createBuilder(12);
+      const fixed = typeof paint === 'number';
+      R.loftTube(profile, {
+        bone: bn, matSlot: mat, col: fixed ? paint : 0xffffff, region: fixed ? 'fixed' : paint, segments: n, thin,
+        tile: mat === 'skin' ? 12 : 4.5, uv: uv, seamGroup: mat,
+        capStart: open !== 'start', capEnd: open !== 'end',
+        rings: rows.map(function (r) {
+          return { p: [(x + (r[4] || 0)) / 1000, r[0] / 1000, (r[3] || 0) / 1000], rx: r[1] / 1000, rz: r[2] / 1000, weights: weights && weights(r[0]) };
         }),
-        shape:function (p,a,i) {
+        shape: function (p, a, i) {
           var r = rows[i];
-          p.set((x+(r[4]||0)+r[1]*Math.sin(a))/1000,r[0]/1000,((r[3]||0)+r[2]*Math.cos(a))/1000);
+          p.set((x + (r[4] || 0) + r[1] * Math.sin(a)) / 1000, r[0] / 1000, ((r[3] || 0) + r[2] * Math.cos(a)) / 1000);
         }
       });
+      if (profiles.size >= 1024) profiles.delete(profiles.keys().next().value);
+      const geo = profile.build();
+      profiles.set(key, geo);
+      parts.push(geo);
     }
-    // Duplicate the cuff row so skin and cloth have independent colors and UV scales.
-    function limb(bone, x, rows, n, weights, hem, mat, col) {
-      var edge = rows.findIndex(function (r) { return r[0]>=hem; });
-      if (edge!==0) tube(bone,'skin',skin,x,edge<0?rows:rows.slice(0,edge+1),n,weights,null,null,edge>0?'end':null);
-      if (edge>=0) tube(bone,mat,col,x,rows.slice(edge),n,weights,null,null,edge>0?'start':null);
+    // Duplicate cuff row so skin and cloth keep independent colors and UV scales (0 cuff bleed).
+    function limb(bn, x, rows, n, weights, hem, mat, paint) {
+      var edge = rows.findIndex(function (r) { return r[0] >= hem; });
+      if (edge !== 0) tube(bn, 'skin', 'skin', x, edge < 0 ? rows : rows.slice(0, edge + 1), n, weights, null, null, edge > 0 ? 'end' : null);
+      if (edge >= 0) tube(bn, mat, paint, x, rows.slice(edge), n, weights, null, null, edge > 0 ? 'start' : null);
     }
-    function oval(bone, mat, col, x,y,z,w,h,d,thin) {
-      tube(bone,mat,col,x,[[y-h,w*.32,d*.32,z],[y-h*.45,w*.9,d*.9,z],
-        [y+h*.3,w,d,z],[y+h,w*.36,d*.36,z]],6,null,thin,
-        mat==='eye'?function (p) { return [.5+(p.x*1000-x)/44,.5+(p.y*1000-y)/44]; }:null);
+    function oval(bn, mat, paint, x, y, z, w, h, d, thin) {
+      tube(bn, mat, paint, x, [
+        [y - h, w * 0.32, d * 0.32, z], [y - h * 0.45, w * 0.9, d * 0.9, z],
+        [y + h * 0.3, w, d, z], [y + h, w * 0.36, d * 0.36, z]
+      ], 6, null, thin, mat === 'eye' ? function (p) { return [0.5 + (p.x * 1000 - x) / 44, 0.5 + (p.y * 1000 - y) / 44]; } : null);
     }
-    function trunk(y) { return blend(y-1010,105,1,6); }
-    tube(1,pants,L.botCol,0,[[810,hip*.73,83],[866,hip+10,118,-9],[926,hip+8,121,-6],[996,waist,111]],14);
-    if (L.bottom==='skirt') tube(1,pants,L.botCol,0,[[548,hip+72,235],[790,hip+32,142],[940,hip+15,127],[986,waist+5,116]],14);
-    tube(6,bare?'skin':vest?'fabric':cloth,bare?skin:vest||L.topCol,0,
-      [[964,waist+9,119],[1040,waist+3,belly],[1120,waist,belly],[1210,waist+9,belly*.94],
-       [1280,sh*.9,chest*.94],[1350,sh,chest,fem?9:4],[1415,sh+9,119],[1450,sh,99],
-       [1480,sh*.69,muscle?95:81],[1504,76,72]],14,trunk);
-    tube(6,'skin',skin,0,[[1480,72,69],[1528,60,63],[1592,68,69]],10);
-    if (top==='bikini') tube(6,'fabric',L.topCol,0,[[1260,sh*.94,140,9],[1350,sh+5,chest+6,9],[1380,sh+10,145,6]],14);
-    if (!bare) tube(6,cloth,top==='polo'?L.topCol2:L.topCol,0,[[1483,110,90],[1513,77,78]],12);
-    if (top==='hoodie') oval(6,cloth,L.topCol,0,1420,-109,163,99,70);
-    if (top==='stripe'||L.vestCol) {
-      for (var j=0;j<3;j++) {
-        var y=1050+j*144, w=j===2?sh+5:waist+15, d=j===2?chest+9:belly+9;
-        tube(6,cloth,L.vestCol?0xe5ebdf:L.topCol2,0,[[y,w,d,3],[y+30,w+3,d,3]],14,trunk);
+    function trunk(y) { return blend(y - 1010, 105, 1, 6); }
+
+    // Hips, skirt, torso & neck
+    tube(1, pants, 'bot', 0, [[810, hip * 0.73, 83], [866, hip + 10, 118, -9], [926, hip + 8, 121, -6], [996, waist, 111]], 14);
+    if (L.bottom === 'skirt') tube(1, pants, 'bot', 0, [[548, hip + 72, 235], [790, hip + 32, 142], [940, hip + 15, 127], [986, waist + 5, 116]], 14);
+    const torso = bare ? 'skin' : top === 'swat' ? 0x303840 : vest ? 'vest' : 'top';
+    tube(6, bare ? 'skin' : vest ? 'fabric' : cloth, torso, 0, [
+      [964, waist + 9, 119], [1040, waist + 3, belly], [1120, waist, belly], [1210, waist + 9, belly * 0.94],
+      [1280, sh * 0.9, chest * 0.94], [1350, sh, chest, fem ? 9 : 4], [1415, sh + 9, 119], [1450, sh, 99],
+      [1480, sh * 0.69, muscle ? 95 : 81], [1504, 76, 72]
+    ], 14, trunk);
+    tube(6, 'skin', 'skin', 0, [[1480, 72, 69], [1528, 60, 63], [1592, 68, 69]], 10);
+
+    // Torso clothing details & accessories
+    if (top === 'bikini') tube(6, 'fabric', 'top', 0, [[1260, sh * 0.94, 140, 9], [1350, sh + 5, chest + 6, 9], [1380, sh + 10, 145, 6]], 14);
+    if (!bare) tube(6, cloth, top === 'polo' ? 'top2' : 'top', 0, [[1483, 110, 90], [1513, 77, 78]], 12);
+    if (top === 'hoodie') oval(6, cloth, 'top', 0, 1420, -109, 163, 99, 70);
+    if (top === 'stripe' || L.vestCol) {
+      for (var j = 0; j < 3; j++) {
+        var sy = 1050 + j * 144, sw = j === 2 ? sh + 5 : waist + 15, sd = j === 2 ? chest + 9 : belly + 9;
+        tube(6, cloth, L.vestCol ? 0xe5ebdf : 'top2', 0, [[sy, sw, sd, 3], [sy + 30, sw + 3, sd, 3]], 14, trunk);
       }
     }
-    if (top==='suit') {
-      tube(6,'cotton',0xfaf6ef,0,[[1260,15,12,chest],[1456,94,28,98]],8);
-      tube(6,'fabric',L.topCol2,0,[[1210,6,9,belly+16],[1270,30,15,chest+12],[1440,16,13,126],[1460,25,11,117]],6);
+    if (top === 'suit') {
+      tube(6, 'cotton', 0xfaf6ef, 0, [[1260, 15, 12, chest], [1456, 94, 28, 98]], 8);
+      tube(6, 'fabric', 'top2', 0, [[1210, 6, 9, belly + 16], [1270, 30, 15, chest + 12], [1440, 16, 13, 126], [1460, 25, 11, 117]], 6);
     }
-    if (L.apron||top==='overalls'||top==='swat') {
-      tube(6,L.apron?'cotton':top==='swat'?'fabric':'denim',L.apron?0xf4efe2:top==='swat'?dark:L.botCol,0,
-        [[L.apron?680:990,waist+8,42,109],[1120,waist,44,belly-11],[1390,124,38,chest-12]],10,trunk);
+    if (L.apron || top === 'overalls' || top === 'swat') {
+      tube(6, L.apron ? 'cotton' : top === 'swat' ? 'fabric' : 'denim', L.apron ? 0xf4efe2 : top === 'swat' ? dark : 'bot', 0,
+        [[L.apron ? 680 : 990, waist + 8, 42, 109], [1120, waist, 44, belly - 11], [1390, 124, 38, chest - 12]], 10, trunk);
     }
     if (L.belt) {
-      tube(1,'leather',L.belt,0,[[946,Math.max(hip,waist)+14,128],[988,waist+14,132]],14);
-      oval(1,'metal',0xb8ad96,0,967,131,35,22,8);
+      tube(1, 'leather', 'belt', 0, [[946, Math.max(hip, waist) + 14, 128], [988, waist + 14, 132]], 14);
+      oval(1, 'metal', 0xb8ad96, 0, 967, 131, 35, 22, 8);
     }
-    if (L.prop==='gun') oval(1,'leather',dark,-hip-17,898,5,46,100,54);
-    if (top==='police') oval(6,'metal',gold,84,1360,chest,29,37,12);
-    if (L.backpack) oval(6,'fabric',L.backpack,0,1260,-165,173,237,93);
-    if (L.sidebag) oval(1,'leather',L.sidebag,hip+29,908,12,56,134,132);
-    if (L.chain) oval(6,'metal',gold,0,1320,chest+18,22,27,9);
-    if (L.camera) {
-      oval(6,'metal',dark,0,1190,belly+33,100,64,50);
-      oval(6,'metal',0x475567,0,1190,belly+78,40,39,22);
+    var accOvals = [
+      [L.prop === 'gun', 1, 'leather', dark, -hip - 17, 898, 5, 46, 100, 54],
+      [top === 'police', 6, 'metal', gold, 84, 1360, chest, 29, 37, 12],
+      [L.backpack, 6, 'fabric', 'backpack', 0, 1260, -165, 173, 237, 93],
+      [L.sidebag, 1, 'leather', 'sidebag', hip + 29, 908, 12, 56, 134, 132],
+      [L.chain, 6, 'metal', gold, 0, 1320, chest + 18, 22, 27, 9],
+      [L.camera, 6, 'metal', dark, 0, 1190, belly + 33, 100, 64, 50],
+      [L.camera, 6, 'metal', 0x475567, 0, 1190, belly + 78, 40, 39, 22],
+      [L.print, 6, cloth, 'print', 0, 1330, chest + 8, 71, 61, 12]
+    ];
+    for (const [enabled, ...part] of accOvals) {
+      if (enabled) oval(...part);
     }
-    if (L.print) oval(6,cloth,L.print,0,1330,chest+8,71,61,12);
-    [-1,1].forEach(function (s) {
-      var x=s*lx, a=s*sx, thigh=s>0?2:4, arm=s>0?8:10;
-      var hem = {pants:0,shorts:650,trunks:740}[L.bottom];
-      var legs = [[79,51,57],[156,52,59],[284,69,78,-12],[360,74,82,-11],[445,65,70],
-        [480,69,77,8],[525,70,78,5],[650,83,94],[740,88,101],[831,94,112,-4],[920,90,103],[964,70,80]];
-      // End inside the skirt, above the hem even at full stride.
-      if (L.bottom==='skirt') legs.splice(7,5,[620,70,75]);
+
+    // Symmetric limbs (+X Left, -X Right), feet, hands, straps & patterns
+    [-1, 1].forEach(function (s) {
+      var x = s * lx, a = s * sx, thigh = s > 0 ? 2 : 4, arm = s > 0 ? 8 : 10;
+      var hem = { pants: 0, shorts: 650, trunks: 740 }[L.bottom];
+      var legs = [[79, 51, 57], [156, 52, 59], [284, 69, 78, -12], [360, 74, 82, -11], [445, 65, 70],
+        [480, 69, 77, 8], [525, 70, 78, 5], [650, 83, 94], [740, 88, 101], [831, 94, 112, -4], [920, 90, 103], [964, 70, 80]];
+      if (L.bottom === 'skirt') legs.splice(7, 5, [620, 70, 75]);
       legs.forEach(function (r) { r[1] *= bw; });
-      limb(thigh,x,legs,10,function (y) {
-        return y<700?blend(y-480,83,thigh+1,thigh):blend(y-891,78,thigh,1);
-      },hem,pants,L.botCol);
-      tube(thigh+1,L.barefoot?'skin':'leather',L.barefoot?skin:L.shoeCol,x,
-        [[0,64,131,46],[25,73,141,46],[55,71,138,43],[85,62,101,17],[113,55,70],[L.boots?222:129,L.boots?70:49,L.boots?79:56]],10);
-      if (L.barefoot) for (var t=0;t<4;t++) oval(thigh+1,'skin',skin,x+s*(t*29-44),23,179-t*5,16,19,27);
-      var arms = [[866,36,39,16],[951,43,49,9],[1040,55,62],[1110,49,55],[1140,49,54,-4],
-        [1190,53,57],[1260,61,70],[1340,66,76],[1380,72,81,0,-s*10],[1416,69,77,0,-s*26],
-        [1441,57,65,0,-s*51],[1457,34,44,0,-s*81],[1464,18,28,0,-s*111]];
+      limb(thigh, x, legs, 10, function (y) {
+        return y < 700 ? blend(y - 480, 83, thigh + 1, thigh) : blend(y - 891, 78, thigh, 1);
+      }, hem, pants, 'bot');
+      tube(thigh + 1, L.barefoot ? 'skin' : 'leather', L.barefoot ? 'skin' : 'shoe', x, [
+        [0, 64, 131, 46], [25, 73, 141, 46], [55, 71, 138, 43], [85, 62, 101, 17],
+        [113, 55, 70], [L.boots ? 222 : 129, L.boots ? 70 : 49, L.boots ? 79 : 56]
+      ], 10);
+      if (L.barefoot) for (var t = 0; t < 4; t++) oval(thigh + 1, 'skin', 'skin', x + s * (t * 29 - 44), 23, 179 - t * 5, 16, 19, 27);
+      var arms = [[866, 36, 39, 16], [951, 43, 49, 9], [1040, 55, 62], [1110, 49, 55], [1140, 49, 54, -4],
+        [1190, 53, 57], [1260, 61, 70], [1340, 66, 76], [1380, 72, 81, 0, -s * 10], [1416, 69, 77, 0, -s * 26],
+        [1441, 57, 65, 0, -s * 51], [1457, 34, 44, 0, -s * 81], [1464, 18, 28, 0, -s * 111]];
       arms.forEach(function (r) { r[1] *= bw; });
-      limb(arm,a,arms,9,function (y) {
-        return y<1300?blend(y-1140,72,arm+1,arm):blend(y-1416,48,arm,6);
-      },L.sleeves==='long'?0:L.sleeves==='short'?1260:Infinity,cloth,L.topCol);
-      oval(arm+1,L.gloves?'leather':'skin',L.gloves||skin,a,817,23,41,82,50);
-      oval(arm+1,L.gloves?'leather':'skin',L.gloves||skin,a-s*26,833,63,20,42,23);
-      if (s>0&&/^(suit|polo|police)$/.test(top)) tube(arm+1,'metal',dark,a,[[880,43,47,15],[906,44,49,15]],8);
-      if (top==='suit'||top==='overalls'||L.apron||L.backpack||L.chain||L.camera) {
-        var lapel=top==='suit', chain=L.chain, strap=top==='overalls'?'denim':chain?'metal':'fabric';
-        tube(6,strap,lapel?shade(L.topCol,1.32):chain?gold:L.apron?0xffffff:top==='overalls'?L.botCol:dark,0,
-          [[L.camera?1200:1315,chain?5:20,12,chest+14,s*(L.backpack?127:15)],
-           [1400,lapel?36:chain?5:19,15,123,s*(L.backpack?130:65)],[1475,chain?5:23,20,72,s*101]],6);
+      limb(arm, a, arms, 9, function (y) {
+        return y < 1300 ? blend(y - 1140, 72, arm + 1, arm) : blend(y - 1416, 48, arm, 6);
+      }, L.sleeves === 'long' ? 0 : L.sleeves === 'short' ? 1260 : Infinity, cloth, 'top');
+      var hMat = L.gloves ? 'leather' : 'skin', hCol = L.gloves ? 'gloves' : 'skin';
+      oval(arm + 1, hMat, hCol, a, 817, 23, 41, 82, 50);
+      oval(arm + 1, hMat, hCol, a - s * 26, 833, 63, 20, 42, 23);
+      if (s > 0 && /^(suit|polo|police)$/.test(top)) tube(arm + 1, 'metal', dark, a, [[880, 43, 47, 15], [906, 44, 49, 15]], 8);
+      if (top === 'suit' || top === 'overalls' || L.apron || L.backpack || L.chain || L.camera) {
+        var lapel = top === 'suit', chain = L.chain, strap = top === 'overalls' ? 'denim' : chain ? 'metal' : 'fabric';
+        const stCol = lapel ? 'lapel' : chain ? gold : L.apron ? 0xffffff : top === 'overalls' ? 'bot' : dark;
+        tube(6, strap, stCol, 0, [
+          [L.camera ? 1200 : 1315, chain ? 5 : 20, 12, chest + 14, s * (L.backpack ? 127 : 15)],
+          [1400, lapel ? 36 : chain ? 5 : 19, 15, 123, s * (L.backpack ? 130 : 65)],
+          [1475, chain ? 5 : 23, 20, 72, s * 101]
+        ], 6);
       }
-      if (top==='hawaii'||top==='camo'||top==='overalls'||top==='swat') {
-        for (var k=0;k<4;k++) oval(6,cloth,top==='swat'?0x414850:k%2?L.topCol2:L.topCol3||L.topCol2,s*(82+34*(k%2)),1100+80*k,k<2?belly-5:chest-7,36,27,16);
-      }
-    });
-    tube(7,'skin',skin,0,[[1532,46,55,39],[1551,73,85,21],[1600,96,104,7],[1653,107,117],
-      [1705,108,119,-4],[1752,96,108,-9],[1790,65,77,-9],[1803,25,32,-9]],14);
-    tube(7,'skin',skin,0,[[1618,14,11,116],[1632,17,20,117],[1678,8,9,111]],7,null,.30);
-    oval(7,'skin',L.lip,0,1589,111,31,7,6);
-    [-1,1].forEach(function (s) {
-      oval(7,'skin',skin,s*105,1638,0,17,35,19,.85);
-      oval(7,'eye',0xc8beb2,s*42,1661,104,23,11,10);
-      oval(7,'skin',skin,s*42,1672,106,25,6,9);
-      oval(7,'hair',hair,s*43,1686,106,29,6,8);
-      if (L.glasses) oval(7,'metal',L.glasses==='sun'?dark:0x829aa3,s*46,1661,121,45,26,8);
-    });
-    if (L.glasses) oval(7,'metal',dark,0,1669,125,17,4,5);
-    if (L.beard) oval(7,'hair',L.beard==='stubble'?shade(skin,.63):hair,0,1556,81,L.beard==='goatee'?36:77,L.beard==='full'?43:25,34);
-    var style=L.hairStyle, hat=L.hat;
-    if (style!=='bald') {
-      var puff=hat||style==='long'?0:style==='afro'?46:style==='curly'?24:style==='buzz'?0:10;
-      tube(7,'hair',hair,0,[[1699,112,123,-6],[1745,110+puff,121+puff,-9],[1788+puff,78+puff,91+puff,-9],[1811+puff,29,39,-9]],style==='long'?14:12);
-      if (style==='pony'||style==='bun') oval(7,'hair',hair,0,style==='bun'?1760:1580,-148,58,style==='bun'?60:171,57);
-      if (style==='long') {
-        // Bridge the gaps between the locks below the rear edge of the crown.
-        tube(7,'hair',hair,0,[[1580,94,48,-75],[1630,109,75,-56],
-          [1699,111,93,-40],[1730,99,83,-37]],14);
-        for (var h=-2;h<=2;h++) {
-          var side=Math.abs(h);
-          tube(7,'hair',hair,h*45,[[1380+side*23,11,15,-145+side*27],
-            [1480,32,37,-120+side*31],[1630,38,49,-98+side*34],
-            [1710,33,42,-84+side*30,-h*4],[1760,19,24,-65+side*23,-h*12]],8);
+      if (/^(hawaii|camo|overalls|swat)$/.test(top)) {
+        for (var k = 0; k < 4; k++) {
+          const pCol = top === 'swat' ? 0x414850 : k % 2 ? 'top2' : 'top3';
+          oval(6, cloth, pCol, s * (82 + 34 * (k % 2)), 1100 + 80 * k, k < 2 ? belly - 5 : chest - 7, 36, 27, 16);
         }
-      } else if (style!=='buzz') for (var jh=-2;jh<=2;jh++) oval(7,'hair',hair,jh*46,1701+puff/2,-73+Math.abs(jh)*26,35+puff/2,72+puff,60+puff);
+      }
+    });
+
+    // Head, face, hair, hats & prop
+    tube(7, 'skin', 'skin', 0, [[1532, 46, 55, 39], [1551, 73, 85, 21], [1600, 96, 104, 7], [1653, 107, 117],
+      [1705, 108, 119, -4], [1752, 96, 108, -9], [1790, 65, 77, -9], [1803, 25, 32, -9]], 14);
+    tube(7, 'skin', 'skin', 0, [[1618, 14, 11, 116], [1632, 17, 20, 117], [1678, 8, 9, 111]], 7, null, 0.30);
+    oval(7, 'skin', 'lip', 0, 1589, 111, 31, 7, 6);
+    [-1, 1].forEach(function (s) {
+      oval(7, 'skin', 'skin', s * 105, 1638, 0, 17, 35, 19, 0.85);
+      oval(7, 'eye', 0xc8beb2, s * 42, 1661, 104, 23, 11, 10);
+      oval(7, 'skin', 'skin', s * 42, 1672, 106, 25, 6, 9);
+      oval(7, 'hair', 'hair', s * 43, 1686, 106, 29, 6, 8);
+      if (L.glasses) oval(7, 'metal', L.glasses === 'sun' ? dark : 0x829aa3, s * 46, 1661, 121, 45, 26, 8);
+    });
+    if (L.glasses) oval(7, 'metal', dark, 0, 1669, 125, 17, 4, 5);
+    if (L.beard) oval(7, 'hair', L.beard === 'stubble' ? 'stubble' : 'hair',
+      0, 1556, 81, L.beard === 'goatee' ? 36 : 77, L.beard === 'full' ? 43 : 25, 34);
+    var style = L.hairStyle, hat = L.hat;
+    if (style !== 'bald') {
+      var puff = hat || style === 'long' ? 0 : style === 'afro' ? 46 : style === 'curly' ? 24 : style === 'buzz' ? 0 : 10;
+      tube(7, 'hair', 'hair', 0, [[1699, 112, 123, -6], [1745, 110 + puff, 121 + puff, -9],
+        [1788 + puff, 78 + puff, 91 + puff, -9], [1811 + puff, 29, 39, -9]], style === 'long' ? 14 : 12);
+      if (style === 'pony' || style === 'bun') oval(7, 'hair', 'hair', 0, style === 'bun' ? 1760 : 1580, -148, 58, style === 'bun' ? 60 : 171, 57);
+      if (style === 'long') {
+        // Rear scalp bridge + 5 hair locks (0 rear-scalp exposure).
+        tube(7, 'hair', 'hair', 0, [[1580, 94, 48, -75], [1630, 109, 75, -56], [1699, 111, 93, -40], [1730, 99, 83, -37]], 14);
+        for (var h = -2; h <= 2; h++) {
+          var side = Math.abs(h);
+          tube(7, 'hair', 'hair', h * 45, [
+            [1380 + side * 23, 11, 15, -145 + side * 27], [1480, 32, 37, -120 + side * 31],
+            [1630, 38, 49, -98 + side * 34], [1710, 33, 42, -84 + side * 30, -h * 4],
+            [1760, 19, 24, -65 + side * 23, -h * 12]
+          ], 8);
+        }
+      } else if (style !== 'buzz') {
+        for (var jh = -2; jh <= 2; jh++) oval(7, 'hair', 'hair', jh * 46, 1701 + puff / 2, -73 + Math.abs(jh) * 26, 35 + puff / 2, 72 + puff, 60 + puff);
+      }
     }
     if (hat) {
-      var hc=hat==='helmet'?dark:L.hatCol, band=hat==='band'||hat==='bandana', brim=hat==='sun'?213:hat==='bucket'?162:139;
-      if (!band) tube(7,'fabric',hat==='captain'||hat==='trucker'?0xf5f5f5:hc,0,[[1706,129,144],[1760,132,145],[hat==='beanie'?1860:1813,99,109],[hat==='beanie'?1880:1832,41,51]],12);
-      tube(7,'fabric',hc,0,[[1698,130,145],[1731,133,146]],12);
-      if (/^(sun|bucket|hard)$/.test(hat)) tube(7,'fabric',hc,0,[[1694,brim,brim+14],[1715,131,145]],14);
-      if (/^(cap|trucker|captain|police)$/.test(hat)) oval(7,'fabric',/captain|police/.test(hat)?dark:hc,0,1702,L.capBack?-141:141,117,11,91);
-      if (/captain|police/.test(hat)) oval(7,'metal',gold,0,1757,145,24,28,7);
-      if (hat==='bandana') oval(7,'fabric',hc,0,1714,-149,38,28,28);
-      if (hat==='helmet') oval(7,'metal',0x263749,0,1661,113,111,44,36);
+      const hc = hat === 'helmet' ? dark : 'hat';
+      var isBand = hat === 'band' || hat === 'bandana', brim = hat === 'sun' ? 213 : hat === 'bucket' ? 162 : 139;
+      if (!isBand) {
+        var whiteCrown = hat === 'captain' || hat === 'trucker';
+        tube(7, 'fabric', whiteCrown ? 0xf5f5f5 : hc, 0, [
+          [1706, 129, 144], [1760, 132, 145], [hat === 'beanie' ? 1860 : 1813, 99, 109], [hat === 'beanie' ? 1880 : 1832, 41, 51]
+        ], 12);
+      }
+      tube(7, 'fabric', hc, 0, [[1698, 130, 145], [1731, 133, 146]], 12);
+      if (/^(sun|bucket|hard)$/.test(hat)) tube(7, 'fabric', hc, 0, [[1694, brim, brim + 14], [1715, 131, 145]], 14);
+      if (/^(cap|trucker|captain|police)$/.test(hat)) {
+        var darkVisor = /captain|police/.test(hat);
+        oval(7, 'fabric', darkVisor ? dark : hc, 0, 1702, L.capBack ? -141 : 141, 117, 11, 91);
+      }
+      if (/captain|police/.test(hat)) oval(7, 'metal', gold, 0, 1757, 145, 24, 28, 7);
+      if (hat === 'bandana') oval(7, 'fabric', hc, 0, 1714, -149, 38, 28, 28);
+      if (hat === 'helmet') oval(7, 'metal', 0x263749, 0, 1661, 113, 111, 44, 36);
     }
-    if (L.prop==='gun') {
-      tube(12,'metal',dark,-sx,[[787,19,62,20],[844,22,66,20]],6);
-      tube(12,'metal',0x32363d,-sx,[[634,24,24,83],[868,24,24,83]],8);
-    } else if (L.prop==='phone') tube(12,'metal',dark,-sx,[[770,13,38,59],[905,13,38,59]],6);
-    var geo = b.build();
-    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,.95,0),2.3);
-    return { geo:geo, lx:lx/1000, sx:sx/1000 };
+    if (L.prop === 'gun') {
+      tube(12, 'metal', dark, -sx, [[787, 19, 62, 20], [844, 22, 66, 20]], 6);
+      tube(12, 'metal', 0x32363d, -sx, [[634, 24, 24, 83], [868, 24, 24, 83]], 8);
+    } else if (L.prop === 'phone') {
+      tube(12, 'metal', dark, -sx, [[770, 13, 38, 59], [905, 13, 38, 59]], 6);
+    }
+
+    return { geo: assembleHuman(parts), lx: lx / 1000, sx: sx / 1000 };
   }
 
   function makeHumanRig(lx, sx) {
@@ -804,22 +767,32 @@
     var thL = bone(hips, lx, 0, 0), shL = bone(thL, 0, -0.44, 0), thR = bone(hips, -lx, 0, 0), shR = bone(thR, 0, -0.44, 0);
     var spine = bone(hips, 0, 0.08, 0), head = bone(spine, 0, 0.52, 0);
     var uaL = bone(spine, sx, 0.44, 0), faL = bone(uaL, 0, -0.3, 0), uaR = bone(spine, -sx, 0.44, 0), faR = bone(uaR, 0, -0.3, 0);
-    var prop = bone(faR, 0, -0.32, 0.04);
-    return [root, hips, thL, shL, thR, shR, spine, head, uaL, faL, uaR, faR, prop];
+    return [root, hips, thL, shL, thR, shR, spine, head, uaL, faL, uaR, faR, bone(faR, 0, -0.32, 0.04)];
   }
 
   function makeHuman(L) {
-    var hg = Game.charRig ? humanGeoOrganic(L) : humanGeo(L), arr = makeHumanRig(hg.lx, hg.sx);
-    var mesh = makeSkinned(hg.geo, arr, Game.charRig && Game.charRig.getMaterials(true));
-    var rig = { root: arr[0], hips: arr[1], thL: arr[2], shL: arr[3], thR: arr[4], shR: arr[5], spine: arr[6], head: arr[7], uaL: arr[8], faL: arr[9], uaR: arr[10], faR: arr[11], prop: arr[12] };
+    const R = Game.charRig;
+    const template = R ? humanTemplate(L) : humanGeoFallback(L);
+    const geo = R ? R.ensureUniqueColors(template.geo) : template.geo;
+    if (R) {
+      geo.addEventListener('dispose', detachSharedBuffers);
+      R.paintSlots(geo, lookPalette(L));
+    }
+    if (THREE.Sphere) geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.65);
+    const arr = makeHumanRig(template.lx, template.sx);
+    // npc-pbr-r128-v1 omits the skin wrap, eye clearcoat and clothing maps.
+    // Keep the original groups so every surface retains its authored shader.
+    const mesh = makeSkinned(geo, arr, R && R.getMaterials(true));
+    var rig = {
+      root: arr[0], hips: arr[1], thL: arr[2], shL: arr[3], thR: arr[4], shR: arr[5],
+      spine: arr[6], head: arr[7], uaL: arr[8], faL: arr[9], uaR: arr[10], faR: arr[11], prop: arr[12]
+    };
     rig.prop.scale.set(0.001, 0.001, 0.001);
-    // v1/v3 compat (story.js handsUp uses userData.armL/armR)
-    mesh.userData.legL = rig.thL; mesh.userData.legR = rig.thR; mesh.userData.armL = rig.uaL; mesh.userData.armR = rig.uaR;
-    mesh.userData.rig = rig;
-    var hs = L.height || 1, ws = L.kid ? 0.82 : 1;
-    if (L.kid) hs *= 0.72;
+    Object.assign(mesh.userData, { legL: rig.thL, legR: rig.thR, armL: rig.uaL, armR: rig.uaR, rig });
+    var hs = (L.height || 1) * (L.kid ? 0.72 : 1), ws = L.kid ? 0.82 : 1;
     mesh.scale.set(hs * ws, hs, hs * ws);
     mesh.castShadow = false;
+    mesh.frustumCulled = true;
     return { mesh: mesh, rig: rig };
   }
 
@@ -919,12 +892,17 @@
     return l;
   }
   function heatFromLevel(l) { return l <= 0 ? 0 : HEAT_LEVELS[Math.min(l, 5) - 1]; }
+  function resetWantedUi() {
+    S.search = null;
+    S.wantedSeen = false;
+    S.evadeProgress = 0;
+  }
   function applyWanted(level) {
     var p = plr();
     if (Game.setWanted) Game.setWanted(level);
     else { p.wanted = level; emit('wantedChanged', { level: level }); }
     lastLevel = level;
-    if (level <= 0) { S.search = null; S.wantedSeen = false; S.evadeProgress = 0; }
+    if (level <= 0) resetWantedUi();
   }
   function spotted() {
     var pp = ppos();
@@ -951,7 +929,7 @@
     if (l >= 4 && lastLevelAnnounced < 4) feed('無線電：請求直升機支援');
     if (l >= 3 && l > lastLevelAnnounced) chaos(l >= 5 ? 'wanted5' : 'chase', ppos().x, ppos().z);
     if (l > lastLevelAnnounced) spotted();
-    if (l <= 0) { S.search = null; S.wantedSeen = false; S.evadeProgress = 0; }
+    if (l <= 0) resetWantedUi();
     lastLevelAnnounced = l;
   }
   function heliOccluded(h, pp) {
@@ -1053,8 +1031,7 @@
       if (radioT <= 0) { radioT = rand(10, 16); dispatchLine(w); }
     } else {
       heat = 0; lostT = 0; hideT = 0; radioT = 6; seen = true;
-      if (S.search) S.search = null;
-      S.wantedSeen = false; S.evadeProgress = 0;
+      resetWantedUi();
     }
   }
 
@@ -1088,12 +1065,12 @@
   var billGeo = null, sparkGeo = null, ringGeo = null, sparkMat = null, ringMat = null;
   function makePickupMesh() {
     if (!billGeo) {
-      var g = new GB(false);
+      var g = new PropBuilder(false);
       g.box(0, 0, 0, 0.5, 0.03, 0.26, 0x2ecc40);
       g.box(0, 0.04, 0, 0.5, 0.03, 0.26, 0x27ae38, 0, { ry: 0.5 });
       g.box(0, 0.02, 0, 0.16, 0.05, 0.28, 0xd8f5d0);
       billGeo = g.build();
-      var s = new GB(false);
+      var s = new PropBuilder(false);
       for (var i = 0; i < 3; i++) { var a = i * 2.094; s.box(Math.cos(a) * 0.42, i * 0.1 - 0.1, Math.sin(a) * 0.42, 0.09, 0.09, 0.09, 0xfff7a0, 0, { rx: 0.78, rz: 0.78 }); }
       sparkGeo = s.build();
       sparkMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true });
@@ -1274,21 +1251,24 @@
   function playerFists() { var P = Game.player; return !!(P && P.weapon && P.weapon.id === 'fists'); }
 
   function initPed(p, x, z, zone, kind) {
-    var L = p.look;
-    p.pos.set(x, groundY(x, z), z); p.yaw = Math.random() * 6.283;
-    p.hp = (L.build === 'heavy' ? 50 : 40) + (p.brave ? 10 : 0); p.alive = true; p.state = 'walk';
-    p.zone = zone; p.beach = zone === 'beach'; p.kind = kind;
-    p.baseMode = kind === 'jogger' ? 'jog' : (Math.random() < 0.18 && kind !== 'gang' && kind !== 'vendor' ? 'phone' : 'normal');
-    p.mode = p.baseMode;
-    p.speed = p.mode === 'jog' ? rand(3.0, 3.8) : (L.elder ? rand(0.9, 1.2) : (p.mode === 'phone' ? rand(1.0, 1.4) : rand(1.3, 2.0)));
-    p.tx = x; p.tz = z; p.idle = rand(0, 2); p.fleeT = 0; p.thx = 0; p.thz = 0; p.panic = false;
-    p.ph = Math.random() * 6; p.scan = Math.random() * 0.2; p.vx = 0; p.vz = 0; p.deadT = 0; p.fall = 0; p.curSpeed = 0;
-    p.talkT = Math.random() * 6; p.cx = 0; p.cz = 0; p.acc = 0; p.filmT = 0; p.filmPost = 0; p.filmEv = -1; p.filmEvSeen = -1;
-    p.partner = null; p.isFollower = false; p.seat = null; p.seatY = 0; p.sitT = 0; p.fightT = 0; p.punchT = 0; p.atkCool = 0;
-    p.hostileT = 0; p.cool = rand(0.8, 1.6); p.waving = 0; p.waveT = rand(1, 4); p.lookX = x; p.lookZ = z; p.cart = null;
-    p.handsUp = false; p.persist = false; p.aiming = false; p.strafe = Math.random() < 0.5 ? -1 : 1;
-    var m = p.mesh; m.rotation.set(0, p.yaw, 0); placeHuman(p); m.visible = true;
-    var B = p.rig; B.root.position.y = 0;
+    const L = p.look, yaw = Math.random() * 6.283;
+    const mode = kind === 'jogger' ? 'jog' : chance(.18) && kind !== 'gang' && kind !== 'vendor' ? 'phone' : 'normal';
+    p.pos.set(x, groundY(x, z), z);
+    Object.assign(p, {
+      yaw, zone, kind, beach: zone === 'beach', mode, baseMode: mode, alive: true, state: 'walk',
+      hp: (L.build === 'heavy' ? 50 : 40) + (p.brave ? 10 : 0),
+      speed: mode === 'jog' ? rand(3, 3.8) : L.elder ? rand(.9, 1.2) : mode === 'phone' ? rand(1, 1.4) : rand(1.3, 2),
+      tx: x, tz: z, idle: rand(0, 2), fleeT: 0, thx: 0, thz: 0, panic: false,
+      ph: Math.random() * 6, scan: Math.random() * .2, vx: 0, vz: 0, deadT: 0, fall: 0, curSpeed: 0,
+      talkT: Math.random() * 6, cx: 0, cz: 0, acc: 0, filmT: 0, filmPost: 0, filmEv: -1, filmEvSeen: -1,
+      partner: null, isFollower: false, seat: null, seatY: 0, sitT: 0, fightT: 0, punchT: 0, atkCool: 0,
+      hostileT: 0, cool: rand(.8, 1.6), waving: 0, waveT: rand(1, 4), lookX: x, lookZ: z, cart: null,
+      handsUp: false, persist: false, aiming: false, strafe: chance(.5) ? -1 : 1
+    });
+    p.mesh.rotation.set(0, p.yaw, 0);
+    placeHuman(p);
+    p.mesh.visible = true;
+    p.rig.root.position.y = 0;
     pickWanderTarget(p);
   }
 
@@ -1374,34 +1354,44 @@
     }
   }
 
+  function turnTowards(o, dx, dz, dt, rate) {
+    o.yaw += wrap(Math.atan2(dx, dz) - o.yaw) * Math.min(1, dt * rate);
+  }
+
   function moveHuman(o, dt, dx, dz, speed, turnRate) {
-    var l = Math.sqrt(dx * dx + dz * dz);
-    if (l > 0.001) {
-      dx /= l; dz /= l;
-      // Armed NPCs turn toward their target even when backing up or moving to cover.
-      if (!(o.aiming && (o.isCop || o.state === 'hostile'))) o.yaw += wrap(Math.atan2(dx, dz) - o.yaw) * Math.min(1, dt * (turnRate || 10));
-      var ox = o.pos.x, oz = o.pos.z;
-      o.pos.x += dx * speed * dt; o.pos.z += dz * speed * dt;
-      var hit = collide(o.pos, o.radius);
-      if (!o.amphib && isWater(o.pos.x, o.pos.z)) { o.pos.x = ox; o.pos.z = oz; hit = true; }
-      o.curSpeed = speed;
-      return hit;
+    const length = Math.sqrt(dx * dx + dz * dz);
+    if (length <= 0.001) {
+      o.curSpeed = 0;
+      return false;
     }
-    o.curSpeed = 0;
-    return false;
+    dx /= length;
+    dz /= length;
+    // Armed NPCs keep looking at their target when reversing or moving to cover.
+    if (!(o.aiming && (o.isCop || o.state === 'hostile'))) turnTowards(o, dx, dz, dt, turnRate || 10);
+    const { x, z } = o.pos;
+    o.pos.x += dx * speed * dt;
+    o.pos.z += dz * speed * dt;
+    o.curSpeed = speed;
+    const hit = collide(o.pos, o.radius);
+    if (o.amphib || !isWater(o.pos.x, o.pos.z)) return hit;
+    o.pos.x = x;
+    o.pos.z = z;
+    return true;
   }
 
   function vehicleScare(p) {
-    var vs = S.vehicles;
-    for (var i = 0; i < vs.length; i++) {
-      var v = vs[i];
-      if (!v || v.dead || !v.pos || Math.abs(v.speed || 0) < 4) continue;
-      var d2 = dist2(p.pos.x, p.pos.z, v.pos.x, v.pos.z);
-      if (d2 < 14 * 14) {
-        if (p.state === 'fight' && v.driver !== 'player') continue;
-        if (p.state !== 'flee' || p.fleeT < 2) scare(p, v.pos.x, v.pos.z, rand(3, 5), false);
-        return;
-      }
+    const vendor = p.mode === 'vendor';
+    for (let i = 0; i < S.vehicles.length; i++) {
+      const v = S.vehicles[i];
+      if (!v?.pos || v.dead) continue;
+      const speed = Math.abs(v.speed || 0);
+      if (vendor ? speed <= 6 : speed < 4) continue;
+      const { x, z } = v.pos;
+      if (dist2(p.pos.x, p.pos.z, x, z) >= (vendor ? 8 * 8 : 14 * 14)) continue;
+      if (vendor) return scare(p, x, z, 4, true);
+      if (p.state === 'fight' && v.driver !== 'player') continue;
+      if (p.state !== 'flee' || p.fleeT < 2) scare(p, x, z, rand(3, 5), false);
+      return;
     }
   }
 
@@ -1438,7 +1428,10 @@
       return;
     }
     if (d > 1.25) moveHuman(p, dt, dx, dz, 4.3, 12);
-    else { p.curSpeed = 0; p.yaw += wrap(Math.atan2(dx, dz) - p.yaw) * Math.min(1, dt * 10); }
+    else {
+      p.curSpeed = 0;
+      turnTowards(p, dx, dz, dt, 10);
+    }
     p.atkCool -= dt;
     if (p.atkCool <= 0 && d < 1.6) {
       p.atkCool = rand(0.8, 1.25); p.punchT = 0.25;
@@ -1486,7 +1479,7 @@
       p.pos.x += (dz / d) * p.strafe * 1.8 * dt; p.pos.z -= (dx / d) * p.strafe * 1.8 * dt;
       if (collide(p.pos, p.radius)) p.strafe = -p.strafe;
     }
-    p.yaw += wrap(Math.atan2(dx, dz) - p.yaw) * Math.min(1, dt * 10);
+    turnTowards(p, dx, dz, dt, 10);
     p.cool -= dt;
     if (p.cool <= 0 && d < 35) {
       p.cool = rand(0.7, 1.4);
@@ -1526,7 +1519,7 @@
       p.filmT -= dt; p.curSpeed = 0;
       var pp = ppos(), fx = chaosEv.x, fz = chaosEv.z;
       if (dist2(pp.x, pp.z, p.pos.x, p.pos.z) < 80 * 80) { fx = pp.x; fz = pp.z; }
-      if (p.mode !== 'sit') p.yaw += wrap(Math.atan2(fx - p.pos.x, fz - p.pos.z) - p.yaw) * Math.min(1, dt * 4);
+      if (p.mode !== 'sit') turnTowards(p, fx - p.pos.x, fz - p.pos.z, dt, 4);
       p.lookX = fx; p.lookZ = fz;
       if (p.filmPost > 0) { p.filmPost -= dt; if (p.filmPost <= 0) tryPost(p); }
       return;
@@ -1541,7 +1534,7 @@
       p.curSpeed = 0; p.waveT -= dt;
       var q = ppos(), d2 = dist2(q.x, q.z, p.pos.x, p.pos.z);
       if (d2 < 12 * 12) {
-        p.yaw += wrap(Math.atan2(q.x - p.pos.x, q.z - p.pos.z) - p.yaw) * Math.min(1, dt * 3);
+        turnTowards(p, q.x - p.pos.x, q.z - p.pos.z, dt, 3);
         if (p.waveT <= 0) { p.waveT = rand(4, 7); p.waving = 1.4; if (Math.random() < 0.3) feed(pick(['小販：「熱狗！快來買熱狗！」', '小販：「冰涼飲料，索拉拉最好喝！」', '小販：「新鮮貨，便宜賣啦！」'])); }
       } else p.yaw += wrap(p.homeYaw - p.yaw) * Math.min(1, dt * 2);
       p.lookX = q.x; p.lookZ = q.z;
@@ -1551,13 +1544,22 @@
     if (m === 'couple' && p.isFollower) { if (followPartner(p, dt)) return; }
     if (m === 'chat') {
       p.curSpeed = 0;
-      p.yaw += wrap(Math.atan2(p.cx - p.pos.x, p.cz - p.pos.z) - p.yaw) * Math.min(1, dt * 3);
+      turnTowards(p, p.cx - p.pos.x, p.cz - p.pos.z, dt, 3);
       return;
     }
     if (p.idle > 0) { p.idle -= dt; p.curSpeed = 0; return; }
     var tdx = p.tx - p.pos.x, tdz = p.tz - p.pos.z;
     if (tdx * tdx + tdz * tdz < 1.6 * 1.6) { p.idle = p.mode === 'jog' ? rand(0, 0.4) : rand(0.3, 3); pickWanderTarget(p); }
     else if (moveHuman(p, dt, tdx, tdz, p.speed, 8)) pickWanderTarget(p);
+  }
+
+  function updateHumanMesh(o, dt, animate, grounded = animate) {
+    const { x, z } = o.pos;
+    const ground = groundY(x, z);
+    if (grounded) o.pos.y = ground;
+    placeHuman(o, ground);
+    o.mesh.rotation.y = o.yaw;
+    if (animate) poseHuman(o, dt, o.curSpeed);
   }
 
   // peds owned by story.js (p.role) only get cosmetic updates
@@ -1576,11 +1578,9 @@
     p._lx = p.pos.x; p._lz = p.pos.z;
     p.curSpeed = mv > 0.3 ? Math.min(mv, 5) : 0;
     if (typeof p.cx === 'number' && typeof p.cz === 'number' && (p.cx || p.cz)) {
-      p.yaw += wrap(Math.atan2(p.cx - p.pos.x, p.cz - p.pos.z) - p.yaw) * Math.min(1, dt * 6);
+      turnTowards(p, p.cx - p.pos.x, p.cz - p.pos.z, dt, 6);
     }
-    placeHuman(p);
-    p.mesh.rotation.y = p.yaw;
-    if (near && !p.handsUpExternal) poseHuman(p, dt, p.curSpeed);
+    updateHumanMesh(p, dt, near && !p.handsUpExternal, false);
   }
 
   function updatePed(p, dt, near) {
@@ -1590,8 +1590,7 @@
     p.scan -= dt;
     if (p.scan <= 0) {
       p.scan = near ? 0.15 : 0.5;
-      if (p.state !== 'hostile' && p.mode !== 'vendor') vehicleScare(p);
-      else if (p.mode === 'vendor') { var vs = S.vehicles; for (var i = 0; i < vs.length; i++) { var v = vs[i]; if (v && v.pos && !v.dead && Math.abs(v.speed || 0) > 6 && dist2(v.pos.x, v.pos.z, p.pos.x, p.pos.z) < 8 * 8) { scare(p, v.pos.x, v.pos.z, 4, true); break; } } }
+      if (p.state !== 'hostile' || p.mode === 'vendor') vehicleScare(p);
       if (p.gang && p.state !== 'hostile') gangWatch(p);
       if (p.state === 'walk' && p.filmT <= 0 && p.mode !== 'vendor') filmCheck(p, 0.25);
     }
@@ -1600,10 +1599,7 @@
     else if (st === 'fight') updateFight(p, dt);
     else if (st === 'hostile') updateHostile(p, dt);
     else updateCalm(p, dt);
-    if (near) p.pos.y = groundY(p.pos.x, p.pos.z);
-    placeHuman(p);
-    p.mesh.rotation.y = p.yaw;
-    if (near) poseHuman(p, dt, p.curSpeed);
+    updateHumanMesh(p, dt, near);
   }
 
   function removePed(p) {
@@ -1616,10 +1612,7 @@
     p.partner = null;
     if (p.alive && p._aiPed && !p.role && !p.gang && p.zone && pooled < 20 && p.mode !== 'vendor' && p.look.kind !== 'vendor') {
       (pedPool[p.zone] || (pedPool[p.zone] = [])).push(p); pooled++;
-    } else if (p.mesh && p.mesh.geometry) {
-      p.mesh.geometry.dispose();
-      if (p.mesh.skeleton && p.mesh.skeleton.dispose) p.mesh.skeleton.dispose();
-    }
+    } else disposeObj(p.mesh, true);
   }
 
   // groups / special spawns
@@ -1677,7 +1670,7 @@
   var cartGeos = {};
   function cartGeo(type) {
     if (cartGeos[type]) return cartGeos[type];
-    var g = new GB(false);
+    var g = new PropBuilder(false);
     if (type === 'fruit') {
       g.box(0, 0.45, 0, 1.6, 0.9, 0.8, 0x8a5a2b);
       for (var i = 0; i < 6; i++) g.box(-0.6 + i * 0.24, 0.95, 0, 0.22, 0.12, 0.7, [0xe63946, 0xffbe0b, 0x80b918, 0xfb5607, 0x9b2226, 0xf4d35e][i]);
@@ -1754,7 +1747,7 @@
   var gatorGeoC = null;
   function gatorGeo() {
     if (gatorGeoC) return gatorGeoC;
-    var g = new GB(true), OL = 0x3d4a26, DK = 0x2a331a, BL = 0x9a9a6a, TH = 0xeeeedd, s, k;
+    var g = new PropBuilder(true), OL = 0x3d4a26, DK = 0x2a331a, BL = 0x9a9a6a, TH = 0xeeeedd, s, k;
     g.box(0, 0.22, 0, 0.62, 0.26, 1.6, OL, 1, { tw: 0.5, td: 1.5 });
     g.box(0, 0.11, 0, 0.56, 0.05, 1.5, BL, 1);
     for (k = -3; k <= 3; k++) { g.box(-0.12, 0.36, k * 0.2, 0.07, 0.05, 0.12, DK, 1); g.box(0.12, 0.36, k * 0.2, 0.07, 0.05, 0.12, DK, 1); }
@@ -1865,7 +1858,7 @@
     if (spd > 0) {
       var mx = tx - g.pos.x, mz = tz - g.pos.z, ml = Math.sqrt(mx * mx + mz * mz);
       if (ml > 0.2) {
-        g.yaw += wrap(Math.atan2(mx, mz) - g.yaw) * Math.min(1, dt * 3);
+        turnTowards(g, mx, mz, dt, 3);
         g.pos.x += Math.sin(g.yaw) * spd * dt; g.pos.z += Math.cos(g.yaw) * spd * dt;
         collide(g.pos, g.radius * 0.7);
       } else spd = 0;
@@ -1907,22 +1900,22 @@
   // ---------- wildlife: birds (instanced, 4 draw calls total) ----------
   var birds = [], birdIM = null, birdSpawnT = 1, _o3 = null, MAXG = 14, MAXF = 10;
   function birdGeos() {
-    var gb = new GB(false), W = 0xf4f4f4;
+    var gb = new PropBuilder(false), W = 0xf4f4f4;
     gb.box(0, 0.18, 0, 0.16, 0.14, 0.38, W); gb.box(0, 0.24, -0.02, 0.165, 0.04, 0.3, 0xa9b3bd);
     gb.box(0, 0.27, 0.2, 0.1, 0.1, 0.11, W); gb.box(0, 0.26, 0.29, 0.03, 0.03, 0.08, 0xf2c12e);
     gb.box(-0.045, 0.29, 0.23, 0.012, 0.02, 0.02, 0x111111); gb.box(0.045, 0.29, 0.23, 0.012, 0.02, 0.02, 0x111111);
     gb.box(0, 0.2, -0.24, 0.12, 0.03, 0.1, 0x9aa4ae);
     gb.box(-0.04, 0.06, 0, 0.02, 0.12, 0.02, 0xe8a33a); gb.box(0.04, 0.06, 0, 0.02, 0.12, 0.02, 0xe8a33a);
-    var gw = new GB(false);
+    var gw = new PropBuilder(false);
     gw.box(-0.27, 0.05, 0, 0.42, 0.015, 0.16, 0xc5ced6, 0, { rz: -0.22 }); gw.box(0.27, 0.05, 0, 0.42, 0.015, 0.16, 0xc5ced6, 0, { rz: 0.22 });
     gw.box(-0.52, 0.1, -0.02, 0.12, 0.016, 0.12, 0x222222, 0, { rz: -0.22 }); gw.box(0.52, 0.1, -0.02, 0.12, 0.016, 0.12, 0x222222, 0, { rz: 0.22 });
-    var P = 0xf48fb1, fb = new GB(false);
+    var P = 0xf48fb1, fb = new PropBuilder(false);
     fb.box(0, 1.0, 0, 0.26, 0.24, 0.45, P); fb.box(0, 1.02, -0.26, 0.15, 0.08, 0.12, 0xe76b95);
     fb.box(-0.04, 0.5, 0, 0.025, 1.0, 0.025, 0xe57399); fb.box(0.04, 0.5, 0, 0.025, 1.0, 0.025, 0xe57399);
     fb.box(0, 1.25, 0.2, 0.05, 0.4, 0.05, P, 0, { rx: 0.3 }); fb.box(0, 1.5, 0.17, 0.05, 0.18, 0.05, P);
     fb.box(0, 1.6, 0.22, 0.08, 0.08, 0.12, P); fb.box(0, 1.57, 0.31, 0.035, 0.05, 0.09, 0x222222, 0, { rx: 0.6 });
     fb.box(0, 1.59, 0.285, 0.036, 0.04, 0.03, 0xf0e0d0);
-    var fw = new GB(false);
+    var fw = new PropBuilder(false);
     fw.box(-0.33, 0.05, 0, 0.46, 0.015, 0.22, 0xf06292, 0, { rz: -0.15 }); fw.box(0.33, 0.05, 0, 0.46, 0.015, 0.22, 0xf06292, 0, { rz: 0.15 });
     fw.box(-0.6, 0.09, -0.03, 0.14, 0.016, 0.18, 0x111111, 0, { rz: -0.15 }); fw.box(0.6, 0.09, -0.03, 0.14, 0.016, 0.18, 0x111111, 0, { rz: 0.15 });
     return [gb.build(), gw.build(), fb.build(), fw.build()];
@@ -2141,7 +2134,7 @@
           collide(c.pos, c.radius);
         }
       }
-      if (d < 26) c.yaw += wrap(Math.atan2(dx, dz) - c.yaw) * Math.min(1, dt * 10);
+      if (d < 26) turnTowards(c, dx, dz, dt, 10);
       c.cool -= dt;
       if (c.cool <= 0 && d < 26) {
         c.cool = rand(0.8, 1.5) * (c.swat ? 0.75 : 1);
@@ -2155,17 +2148,13 @@
         }
       }
     }
-    if (near) c.pos.y = groundY(c.pos.x, c.pos.z);
-    placeHuman(c);
-    c.mesh.rotation.y = c.yaw;
-    if (near) poseHuman(c, dt, c.curSpeed);
+    updateHumanMesh(c, dt, near);
   }
 
   function removeCop(c) {
-    rmFromScene(c.mesh);
-    var i = S.cops.indexOf(c); if (i >= 0) S.cops.splice(i, 1);
-    if (c.mesh.geometry) c.mesh.geometry.dispose();
-    if (c.mesh.skeleton && c.mesh.skeleton.dispose) c.mesh.skeleton.dispose();
+    disposeObj(c.mesh, true);
+    const i = S.cops.indexOf(c);
+    if (i >= 0) S.cops.splice(i, 1);
   }
 
   // ---------- vehicle driving ----------
@@ -2289,40 +2278,43 @@
       yieldT: 0, noYield: 0, honkT: 0, honkCool: rand(0, 3) };
   }
   var trafficSpawnT = 0;
-  function spawnTrafficCar() {
-    if (!vehOK() || !worldOK()) return null;
-    var roads = Game.world.roads;
-    if (!roads || !roads.length) return null;
-    var pp = ppos(), mn = TRAFFIC_SPAWN_MIN * TRAFFIC_SPAWN_MIN, mx = TRAFFIC_SPAWN_MAX * TRAFFIC_SPAWN_MAX;
-    // reservoir-sample a waypoint from ALL loops within the spawn ring
-    var bl = null, bi = 0, cnt = 0, i, j;
-    for (i = 0; i < roads.length; i++) {
-      var lp = roads[i];
-      if (!lp || lp.length < 3) continue;
-      for (j = 0; j < lp.length; j++) {
-        var d2 = dist2(lp[j].x, lp[j].z, pp.x, pp.z);
-        if (d2 < mn || d2 > mx) continue;
-        cnt++;
-        if (Math.random() < 1 / cnt) { bl = lp; bi = j; }
+  // Reservoir sampling gives every eligible waypoint the same chance.
+  function spawnOnLoop(loops, min, max, boat) {
+    const pp = ppos();
+    let loop, start, count = 0;
+    for (const route of loops) {
+      const points = boat ? route.pts : route;
+      if (!points || points.length < 3) continue;
+      for (let i = 0; i < points.length; i++) {
+        const { x, z } = points[i], d2 = dist2(x, z, pp.x, pp.z);
+        if (d2 < min * min || d2 > max * max) continue;
+        count++;
+        if (chance(1 / count)) {
+          loop = points;
+          start = i;
+        }
       }
     }
-    if (!bl) return null;
-    var wp = bl[bi];
-    if (isWater(wp.x, wp.z) && groundY(wp.x, wp.z) <= 0) return null;
-    for (i = 0; i < S.vehicles.length; i++) {
-      var o = S.vehicles[i];
-      if (o.pos && dist2(o.pos.x, o.pos.z, wp.x, wp.z) < 49) return null;
+    if (!loop) return null;
+    const { x, z } = loop[start], idx = (start + 1) % loop.length, next = loop[idx];
+    if (!boat && isWater(x, z) && groundY(x, z) <= 0) return null;
+    for (const o of S.vehicles) {
+      if (o.pos && dist2(o.pos.x, o.pos.z, x, z) < (boat ? 100 : 49)) return null;
     }
-    var nx = bl[(bi + 1) % bl.length];
-    var yaw = yawForHeading(Math.atan2(nx.x - wp.x, nx.z - wp.z));
-    var v = Game.vehicle.spawn(pickCarType(), wp.x, wp.z, yaw, { ai: true });
+    const yaw = yawForHeading(Math.atan2(next.x - x, next.z - z));
+    const v = Game.vehicle.spawn(boat ? 'boat' : pickCarType(), x, z, yaw, { ai: true });
     if (!v) return null;
     v.driver = 'ai';
-    v.speed = 0;
-    v.control = v.control || { throttle: 0, steer: 0, brake: 0 };
-    var t = makeTrafficEntry(v, bl, (bi + 1) % bl.length, (v.type === 'motorbike' ? rand(10, 15) : rand(8, 13)));
-    traffic.push(t);
-    return t;
+    if (!boat) v.speed = 0;
+    v.control ||= { throttle: 0, steer: 0, brake: 0 };
+    const entry = boat ? { v, loop, idx, cruise: rand(7, 12), stuckT: 0 }
+      : makeTrafficEntry(v, loop, idx, v.type === 'motorbike' ? rand(10, 15) : rand(8, 13));
+    (boat ? boats : traffic).push(entry);
+    return entry;
+  }
+  function spawnTrafficCar() {
+    if (!vehOK() || !Game.world?.roads?.length) return null;
+    return spawnOnLoop(Game.world.roads, TRAFFIC_SPAWN_MIN, TRAFFIC_SPAWN_MAX, false);
   }
 
   function updateTrafficCar(t, dt) {
@@ -2383,23 +2375,37 @@
     }
   }
 
+  function activeVehicle(list, i, dt, pp, radius) {
+    const entry = list[i], v = entry.v, police = list === copCars;
+    const missing = v._aiRemoved || S.vehicles.indexOf(v) < 0;
+    if (missing || (police ? entry.mode === 'done' : v.driver !== 'ai')) {
+      list.splice(i, 1);
+      return false;
+    }
+    const d2 = dist2(v.pos.x, v.pos.z, pp.x, pp.z);
+    if (v.dead) {
+      if (list === traffic) {
+        v.control.throttle = 0;
+        v.control.brake = 1;
+      }
+      v._wreckT = (v._wreckT || 0) + dt;
+      if ((v._wreckT > 20 && d2 > 45 * 45) || (list === traffic && v._wreckT > 60)) removeVehicle(v);
+      if (v._aiRemoved || (list !== boats && v._wreckT > 3)) list.splice(i, 1);
+      return false;
+    }
+    if (v.driver !== 'player' && d2 <= radius * radius) return true;
+    if (v.driver !== 'player') removeVehicle(v);
+    list.splice(i, 1);
+    return false;
+  }
+
   function manageTraffic(dt) {
     if (!vehOK()) return;
-    var pp = ppos(), i, count = 0, target = trafficTarget();
-    for (i = traffic.length - 1; i >= 0; i--) {
-      var t = traffic[i], v = t.v;
-      if (v._aiRemoved || S.vehicles.indexOf(v) < 0) { traffic.splice(i, 1); continue; }
-      if (v.driver !== 'ai') { traffic.splice(i, 1); continue; }
-      if (v.dead) {
-        v.control.throttle = 0; v.control.brake = 1;
-        v._wreckT = (v._wreckT || 0) + dt;
-        if (v._wreckT > 20 && dist2(v.pos.x, v.pos.z, pp.x, pp.z) > 45 * 45) removeVehicle(v);
-        else if (v._wreckT > 60) removeVehicle(v);
-        if (v._aiRemoved || v._wreckT > 3) traffic.splice(i, 1);
-        continue;
-      }
-      if (dist2(v.pos.x, v.pos.z, pp.x, pp.z) > TRAFFIC_DESPAWN * TRAFFIC_DESPAWN) { removeVehicle(v); traffic.splice(i, 1); continue; }
-      updateTrafficCar(t, dt);
+    const pp = ppos(), target = trafficTarget();
+    let count = 0;
+    for (let i = traffic.length - 1; i >= 0; i--) {
+      if (!activeVehicle(traffic, i, dt, pp, TRAFFIC_DESPAWN)) continue;
+      updateTrafficCar(traffic[i], dt);
       count++;
     }
     trafficSpawnT -= dt;
@@ -2435,31 +2441,14 @@
     return boatLoops;
   }
   function spawnBoat() {
-    if (!boatsEnabled()) return null;
-    var loops = buildBoatLoops(), pp = ppos(), bl = null, bi = 0, cnt = 0, i, j;
-    for (i = 0; i < loops.length; i++) for (j = 0; j < loops[i].pts.length; j++) {
-      var q = loops[i].pts[j], d2 = dist2(q.x, q.z, pp.x, pp.z);
-      if (d2 < 40 * 40 || d2 > 180 * 180) continue;
-      cnt++; if (Math.random() < 1 / cnt) { bl = loops[i]; bi = j; }
-    }
-    if (!bl) return null;
-    var wp = bl.pts[bi], nx = bl.pts[(bi + 1) % bl.pts.length];
-    for (i = 0; i < S.vehicles.length; i++) { var o = S.vehicles[i]; if (o.pos && dist2(o.pos.x, o.pos.z, wp.x, wp.z) < 100) return null; }
-    var v = Game.vehicle.spawn('boat', wp.x, wp.z, yawForHeading(Math.atan2(nx.x - wp.x, nx.z - wp.z)), { ai: true });
-    if (!v) return null;
-    v.driver = 'ai'; v.control = v.control || { throttle: 0, steer: 0, brake: 0 };
-    var b = { v: v, loop: bl.pts, idx: (bi + 1) % bl.pts.length, cruise: rand(7, 12), stuckT: 0 };
-    boats.push(b);
-    return b;
+    return boatsEnabled() ? spawnOnLoop(buildBoatLoops(), 40, 180, true) : null;
   }
   function manageBoats(dt) {
     if (!boatsEnabled()) return;
     var pp = ppos(), i, n = 0;
     for (i = boats.length - 1; i >= 0; i--) {
-      var b = boats[i], v = b.v;
-      if (v._aiRemoved || S.vehicles.indexOf(v) < 0 || v.driver !== 'ai') { boats.splice(i, 1); continue; }
-      if (v.dead) { v._wreckT = (v._wreckT || 0) + dt; if (v._wreckT > 20 && dist2(v.pos.x, v.pos.z, pp.x, pp.z) > 45 * 45) { removeVehicle(v); boats.splice(i, 1); } continue; }
-      if (dist2(v.pos.x, v.pos.z, pp.x, pp.z) > 230 * 230) { removeVehicle(v); boats.splice(i, 1); continue; }
+      if (!activeVehicle(boats, i, dt, pp, 230)) continue;
+      const b = boats[i], v = b.v;
       calibrate(v);
       var L = b.loop, wp = L[b.idx];
       if (dist2(wp.x, wp.z, v.pos.x, v.pos.z) < 9 * 9) { b.idx = (b.idx + 1) % L.length; wp = L[b.idx]; }
@@ -2585,16 +2574,8 @@
   function manageCopCars(dt) {
     var p = plr(), pp = ppos(), w = p.wanted || 0, i, active = 0, boatsN = 0;
     for (i = copCars.length - 1; i >= 0; i--) {
-      var ent = copCars[i], v = ent.v;
-      if (ent.mode === 'done' || v._aiRemoved || S.vehicles.indexOf(v) < 0) { copCars.splice(i, 1); continue; }
-      if (v.dead) {
-        v._wreckT = (v._wreckT || 0) + dt;
-        if (v._wreckT > 20 && dist2(v.pos.x, v.pos.z, pp.x, pp.z) > 45 * 45) removeVehicle(v);
-        if (v._wreckT > 3 || v._aiRemoved) copCars.splice(i, 1);
-        continue;
-      }
-      if (v.driver === 'player') { copCars.splice(i, 1); continue; }
-      if (dist2(v.pos.x, v.pos.z, pp.x, pp.z) > 220 * 220) { removeVehicle(v); copCars.splice(i, 1); continue; }
+      if (!activeVehicle(copCars, i, dt, pp, 220)) continue;
+      const ent = copCars[i];
       updateCopCar(ent, dt);
       if (ent.boat) boatsN++; else active++;
     }
@@ -2713,7 +2694,7 @@
   var heliT = 5;
   var coneGeo = null, coneMat = null, heliGeos = null;
   function makeHeliGeos() {
-    var g = new GB(false), N = 0x1d2a44, K = 0x222222;
+    var g = new PropBuilder(false), N = 0x1d2a44, K = 0x222222;
     g.box(0, 0, 0, 2.2, 1.8, 4.6, N); g.box(0, 0.35, 2.1, 1.9, 1.0, 1.7, 0x7fd0ff);
     g.box(0, -0.2, 0, 2.22, 0.3, 4.0, 0xf0f0f0);
     g.box(0, 0.4, -4.4, 0.55, 0.55, 5.2, N); g.box(0, 1.0, -6.7, 0.15, 1.3, 0.9, N);
@@ -2722,8 +2703,11 @@
     g.box(-1.0, -1.05, -1.3, 0.1, 0.5, 0.1, K); g.box(1.0, -1.05, -1.3, 0.1, 0.5, 0.1, K);
     g.box(0.5, 0.95, 0.4, 0.3, 0.25, 0.4, 0xff2020); g.box(-0.5, 0.95, 0.4, 0.3, 0.25, 0.4, 0x2040ff);
     g.box(0, 1.2, 0, 0.25, 0.7, 0.25, 0x333333);
-    var r = new GB(false); r.box(0, 0, 0, 10, 0.06, 0.45, 0x151515); r.box(0, 0, 0, 0.45, 0.06, 10, 0x151515);
-    var t = new GB(false); t.box(0, 0, 0, 0.05, 2.0, 0.22, 0x151515);
+    const r = new PropBuilder(false);
+    r.box(0, 0, 0, 10, 0.06, 0.45, 0x151515);
+    r.box(0, 0, 0, 0.45, 0.06, 10, 0x151515);
+    const t = new PropBuilder(false);
+    t.box(0, 0, 0, 0.05, 2.0, 0.22, 0x151515);
     heliGeos = [g.build(), r.build(), t.build()];
   }
   function makeHeliMesh() {
@@ -2982,11 +2966,12 @@
     roadblocks.length = 0;
     for (i = 0; i < S.helis.length; i++) if (S.helis[i].alive) S.helis[i].leave = true;
     bustT = 0;
-    S.search = null;
-    S.wantedSeen = false; S.evadeProgress = 0; hideT = 0; lostT = 0;
+    resetWantedUi();
+    hideT = lostT = 0;
   }
   function onRespawn() {
-    heat = 0; lostT = 0; hideT = 0; lastLevel = 0; lastLevelAnnounced = 0; S.search = null; S.wantedSeen = false; S.evadeProgress = 0;
+    heat = lostT = hideT = lastLevel = lastLevelAnnounced = 0;
+    resetWantedUi();
     clearCops();
     for (var i = 0; i < S.peds.length; i++) {
       var o = S.peds[i];
@@ -3000,17 +2985,14 @@
   function init(game) {
     if (inited) return;
     inited = true;
-    if (Game.on) {
-      Game.on('crime', onCrime);
-      Game.on('shoot', onShoot);
-      Game.on('explosion', onExplosion);
-      Game.on('honk', onHonk);
-      Game.on('vehicleCrash', onCrash);
-      Game.on('settingsChanged', onSettings);
-      Game.on('wantedChanged', onWantedChanged);
-      Game.on('playerRespawn', onRespawn);
-      Game.on('playerDied', function () { heat = 0; lostT = 0; hideT = 0; bustT = 0; S.search = null; S.wantedSeen = false; S.evadeProgress = 0; });
-    }
+    bindEvents([], [
+      ['crime', onCrime], ['shoot', onShoot], ['explosion', onExplosion], ['honk', onHonk],
+      ['vehicleCrash', onCrash], ['settingsChanged', onSettings], ['wantedChanged', onWantedChanged],
+      ['playerRespawn', onRespawn], ['playerDied', () => {
+        heat = lostT = hideT = bustT = 0;
+        resetWantedUi();
+      }]
+    ]);
   }
 
   function update(dt, game) {
@@ -3041,35 +3023,14 @@
     get search() { return S.search; },
     get heat() { return heat; },
     get seen() { return seen; },
-    traffic: traffic,
-    copCars: copCars,
-    roadblocks: roadblocks,
-    pickups: pickups,
-    boats: boats,
-    gators: gators,
-    birds: birds,
-    vendors: vendors,
-    reportCrime: crime,
-    dropCash: dropCash,
-    spawnPed: makePed,                 // (x, z, beach|zoneType, {kind, look, persist})
-    spawnCop: makeCop,
-    spawnHeli: spawnHeli,
-    spawnRoadblock: spawnRoadblock,
-    spawnTrafficCar: spawnTrafficCar,
-    spawnCopCar: spawnCopCar,
-    spawnBoat: spawnBoat,
-    spawnGator: spawnGator,
-    spawnBirds: spawnBirds,
+    traffic: traffic, copCars: copCars, roadblocks: roadblocks, pickups: pickups,
+    boats: boats, gators: gators, birds: birds, vendors: vendors,
+    reportCrime: crime, dropCash: dropCash, spawnPed: makePed, spawnCop: makeCop,
+    spawnHeli: spawnHeli, spawnRoadblock: spawnRoadblock, spawnTrafficCar: spawnTrafficCar,
+    spawnCopCar: spawnCopCar, spawnBoat: spawnBoat, spawnGator: spawnGator, spawnBirds: spawnBirds,
     spawnGroup: function (x, z, zone, gang) { spawnGroup({ x: x, z: z }, zone || zoneType(x, z), !!gang); },
-    clearCops: clearCops,
-    levelFromHeat: levelFromHeat,
-    chaos: chaos,                      // (kind, x, z) -> nearby NPCs film it + maybe a Swarmgram post
-    makeHuman: makeHuman,              // (look) -> {mesh: SkinnedMesh, rig}
-    genLook: genLook,
-    recolor: recolor,
-    poseHuman: poseHuman
+    clearCops: clearCops, levelFromHeat: levelFromHeat, chaos: chaos,
+    makeHuman: makeHuman, genLook: genLook, recolor: recolor, poseHuman: poseHuman
   };
-
   Game.modules.ai = { init: init, update: update };
 })();
-
