@@ -61,7 +61,7 @@ const g = validate(builder.build()), a = g.attributes;
 assert.strictEqual(a.skinIndex.getX(0),2);
 assert.strictEqual(a.skinWeight.getX(13),.5);
 assert.strictEqual(a.skinIndex.getX(26),7);
-assert.strictEqual(a.uv.getY(13),.25);
+assert.strictEqual(a.uv.getY(13),1.125);
 assert(a.uv.getX(12) > .9);
 assert(a.position.getZ(13) > .16);
 for (const i of [0,13,26]) {
@@ -86,8 +86,45 @@ const thin = head.attributes.skinThin.array;
 for (const value of [0,.15,.30,.85]) assert(thin.some(t => Math.abs(t-value)<1e-5));
 assert(head.groups.some(group => group.materialIndex===1 && group.count>100));
 assert(head.attributes.skinIndex.array.every((x,i) => i%4 || x===2));
-for (const style of ['long','pony','bun','short','buzz','curly','afro'])
-  part('addLayeredHair',{style,bones:[3,4,5,6]});
+head.computeBoundingBox();
+assert(head.boundingBox.min.y>=.020);
+const doubleSide = new T.MeshBasicMaterial({side:T.DoubleSide});
+function crossSection(mesh,y,angle=0,x=0,z=0) {
+  const ray = new T.Raycaster(new T.Vector3(x,y,z),new T.Vector3(Math.sin(angle),0,Math.cos(angle)));
+  return ray.intersectObject(mesh);
+}
+const face = new T.Mesh(head,doubleSide);
+for (const x of [-.051,-.041,-.031,.031,.041,.051]) {
+  for (const y of [.096,.101,.106]) {
+    const hits = crossSection(face,y,0,x);
+    assert.strictEqual(hits.length,1,'separate cheek surface');
+  }
+}
+for (const y of [.078,.082,.086,.091,.097,.11,.13]) {
+  const hits = crossSection(face,y,0,.001);
+  const skin = hits.find(h=>thin[h.face.a]===0);
+  const nose = hits.filter(h=>Math.abs(thin[h.face.a]-.30)<1e-5);
+  assert(skin && nose.length>=2 && nose[0].distance<skin.distance-.01,'nose root at '+y);
+  assert(nose[nose.length-1].distance>skin.distance,'nose tip at '+y);
+}
+for (const style of ['long','pony','bun','short','buzz','curly','afro']) {
+  const b = R.createBuilder(7);
+  R.addLayeredHair(b,{bone:2,style,bones:[3,4,5,6]});
+  const hair = new T.Mesh(validate(b.build()),doubleSide);
+  if (style!=='pony' && style!=='short') continue;
+  // Test the continuous shell alone, excluding the end caps and individual locks.
+  const rows = b.seams.findIndex(([start],i)=>i && start!==b.seams[i-1][1]+1);
+  hair.geometry.setDrawRange(0,(rows-1)*b.seams[0][1]*6);
+  for (const y of [.112,.139,.158,.181,.202,.22,.231,.236]) {
+    for (let i=0;i<48;i++) {
+      const angle = (i+.3)*Math.PI/24, c = Math.cos(angle);
+      if (y<.138+.034*c+.010*Math.max(0,c)**2) continue;
+      const skull = crossSection(face,y,angle,0,-.007).find(h=>thin[h.face.a]===0);
+      const shell = crossSection(hair,y,angle,0,-.007)[0];
+      assert(skull && shell && shell.distance>skull.distance,style+' scalp at '+y+', '+i);
+    }
+  }
+}
 assert(part('addPonytail',{bones:[3,4,5,6]}).attributes.skinWeight.array.some(w => w>0 && w<1));
 for (const pose of ['relaxed','grip']) part('addArticulatedHand',{pose});
 for (const style of ['sneaker','boot','loafer','barefoot']) part('addSculptedFoot',{style});
@@ -113,14 +150,21 @@ for (const skinned of [true,false]) {
   });
   assert.strictEqual(set[1].map.encoding,T.sRGBEncoding);
   assert.strictEqual(set[3].normalMap.encoding,T.LinearEncoding);
-  assert.strictEqual(set[0].roughnessMap.image.width,256);
+  assert(set[0].envMapIntensity<=.40 && set[0].normalScale.x<=.10);
+  const {width,data} = set[0].roughnessMap.image;
+  assert.strictEqual(width,256);
+  let sum = 0;
+  for (let i=0;i<data.length;i+=4) sum+=data[i];
+  const mean = sum/(data.length/4);
+  assert(mean>=150 && mean<=185);
+  for (const cloth of set.slice(3,7)) assert(cloth.normalScale.x<=.24);
 }
 handlers.forEach(fn => fn({quality:'low'}));
 assert(R.getMaterials(true).every(m => !m.normalScale.length()));
 R.setQuality(false);
-assert.strictEqual(R.getMaterials(false)[4].normalScale.x,.35);
+assert.strictEqual(R.getMaterials(false)[4].normalScale.x,.22);
 R.syncEnvIntensity(.5);
-assert.strictEqual(R.getMaterials(true)[0].envMapIntensity,.275);
+assert.strictEqual(R.getMaterials(true)[0].envMapIntensity,.18);
 
 const palette = Object.freeze({shirt:0x808080});
 R.paintSlots(g,palette);
@@ -160,7 +204,7 @@ for (const mesh of meshes) {
   assert.strictEqual(mesh.castShadow,true);
   const variants = new Set(), names = player.outfitNames(id);
   assert.strictEqual(names.length,5);
-  assert(mesh.geometry.index.count/3 <= 18000);
+  assert(mesh.geometry.index.count/3 >= 10000 && mesh.geometry.index.count/3 <= 20000);
   const first = mesh.geometry.attributes.color.array.slice();
   for (const name of names) {
     assert(player.setOutfit(name,id));
@@ -215,4 +259,4 @@ for (const mesh of meshes) {
   if (luna) assert(player.switchTo('jason',{instant:true,force:true}));
 }
 Game.modules.player.update(1/60,Game);
-assert(Math.abs(R.getMaterials(true)[0].envMapIntensity-.385)<1e-6);
+assert(Math.abs(R.getMaterials(true)[0].envMapIntensity-.252)<1e-6);
