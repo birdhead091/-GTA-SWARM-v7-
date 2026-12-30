@@ -11,10 +11,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-try:
-    from PIL import Image
-except ImportError:
-    Image = None
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 USER_AGENT = "GTA-SWARM-v7-AssetFetcher/1.0"
@@ -32,6 +29,9 @@ POLYHAVEN_SETS = [
     ("coast_sand_01", "sand"),
     ("brown_planks_03", "wood"),
     ("bark_brown_01", "bark"),
+    ("cotton_jersey", "cotton"),
+    ("denim_fabric_03", "denim"),
+    ("brown_leather", "leather"),
 ]
 POLYHAVEN_MAPS = [
     ("Diffuse", "diff.jpg"),
@@ -44,6 +44,7 @@ AMBIENTCG_SETS = [
     ("PavingStones036", "sidewalk"),
     ("Bricks059", "bricks"),
     ("Grass001", "grass"),
+    ("Fabric048", "fabric"),
 ]
 AMBIENTCG_MAPS = [
     ("Color.jpg", "diff.jpg"),
@@ -53,6 +54,8 @@ AMBIENTCG_MAPS = [
 ]
 
 EXPECTED_MAP_FILES = ("diff.jpg", "nor_gl.jpg", "rough.jpg", "ao.jpg")
+CHARACTER_SETS = {"cotton", "denim", "leather", "fabric"}
+CHARACTER_SIZE = (1024, 1024)
 
 
 def fetch_bytes(url: str) -> bytes:
@@ -102,13 +105,31 @@ def is_valid_jpg(path: Path) -> bool:
     data = path.read_bytes()
     if not (data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
         return False
-    if Image is not None:
-        try:
-            with Image.open(io.BytesIO(data)) as img:
-                img.verify()
-        except Exception:
-            return False
+    try:
+        with Image.open(io.BytesIO(data), formats=["JPEG"]) as img:
+            if path.parent.name in CHARACTER_SETS:
+                if img.size != CHARACTER_SIZE:
+                    return False
+                img.load()
+            img.verify()
+    except Exception:
+        return False
     return True
+
+
+def save_texture(dest: Path, data: bytes) -> None:
+    if dest.parent.name in CHARACTER_SETS:
+        with Image.open(io.BytesIO(data), formats=["JPEG"]) as img:
+            if img.size != CHARACTER_SIZE:
+                resized = img.convert("RGB").resize(CHARACTER_SIZE, Image.Resampling.LANCZOS)
+                options = {"quality": 92, "subsampling": 0} if dest.name == "nor_gl.jpg" else {"quality": 88}
+                buf = io.BytesIO()
+                resized.save(buf, "JPEG", optimize=True, **options)
+                data = buf.getvalue()
+    write_atomic(dest, data)
+    if not is_valid_jpg(dest):
+        raise RuntimeError(f"JPEG failed verification: {dest.relative_to(ROOT)}")
+    print(f"OK  : {dest.relative_to(ROOT)} ({len(data):,} bytes)")
 
 
 def fetch_rgbe_loader() -> None:
@@ -155,12 +176,7 @@ def fetch_polyhaven() -> None:
                     f"Poly Haven {asset_id} missing {api_key}.1k.jpg.url (keys: {list(meta.keys())})"
                 ) from exc
             print(f"GET : {tex_url}")
-            data = fetch_bytes(tex_url)
-            dest = out_dir / fname
-            write_atomic(dest, data)
-            if not is_valid_jpg(dest):
-                raise RuntimeError(f"Downloaded JPEG failed verification: {dest.relative_to(ROOT)}")
-            print(f"OK  : {dest.relative_to(ROOT)} ({len(data):,} bytes)")
+            save_texture(out_dir / fname, fetch_bytes(tex_url))
 
 
 def fetch_ambientcg() -> None:
@@ -184,12 +200,7 @@ def fetch_ambientcg() -> None:
                     raise RuntimeError(
                         f"Missing '{expected_name}' in {asset_id}_1K-JPG.zip (entries: {sorted(members_by_name)})"
                     )
-                data = zf.read(members_by_name[expected_name])
-                dest = out_dir / fname
-                write_atomic(dest, data)
-                if not is_valid_jpg(dest):
-                    raise RuntimeError(f"Extracted JPEG failed verification: {dest.relative_to(ROOT)}")
-                print(f"OK  : {dest.relative_to(ROOT)} ({len(data):,} bytes)")
+                save_texture(out_dir / fname, zf.read(members_by_name[expected_name]))
 
 
 def verify_all() -> None:
@@ -211,7 +222,7 @@ def verify_all() -> None:
     hdr_bytes = HDRI_PATH.stat().st_size
     jpg_bytes = sum(p.stat().st_size for p in jpg_paths)
     total_bytes = rgbe_bytes + hdr_bytes + jpg_bytes
-    pil_note = "SOI/EOI + Pillow" if Image is not None else "SOI/EOI"
+    pil_note = "SOI/EOI + Pillow"
 
     print("\n=== Asset Verification Summary ===")
     print(f"RGBELoader.js : 1 file,  {rgbe_bytes:>10,} bytes (node --check OK)")

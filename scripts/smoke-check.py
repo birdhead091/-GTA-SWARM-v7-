@@ -12,7 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HDRI_REL = "assets/hdri/urban_street_01_1k.hdr"
-TEXTURE_SETS = ("asphalt", "sidewalk", "bricks", "sand", "grass", "wood", "bark")
+TEXTURE_SETS = ("asphalt", "sidewalk", "bricks", "sand", "grass", "wood", "bark",
+                "cotton", "denim", "leather", "fabric")
 TEXTURE_MAPS = ("diff.jpg", "nor_gl.jpg", "rough.jpg", "ao.jpg")
 UNIT_TESTS = (
     "core-bus.test.js",

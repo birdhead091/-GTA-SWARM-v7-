@@ -14,7 +14,8 @@ SRC = ROOT / "index.html"
 OUT = ROOT / "dist" / "GTA-SWARM-v7.html"
 
 HDRI_REL = "assets/hdri/urban_street_01_1k.hdr"
-TEXTURE_SETS = ("asphalt", "sidewalk", "bricks", "sand", "grass", "wood", "bark")
+TEXTURE_SETS = ("asphalt", "sidewalk", "bricks", "sand", "grass", "wood", "bark",
+                "cotton", "denim", "leather", "fabric")
 TEXTURE_MAPS = {
     "diff.jpg": (512, {"quality": 84, "optimize": True}),
     # 4:4:4 chroma subsampling prevents RG normal channel distortion.

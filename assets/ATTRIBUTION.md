@@ -13,6 +13,9 @@
 | PBR 貼圖 (1K JPG) | `coast_sand_01` | `assets/textures/sand/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
 | PBR 貼圖 (1K JPG) | `brown_planks_03` | `assets/textures/wood/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
 | PBR 貼圖 (1K JPG) | `bark_brown_01` | `assets/textures/bark/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
+| PBR 貼圖 (1K JPG) | `cotton_jersey` | `assets/textures/cotton/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
+| PBR 貼圖 (1K JPG) | `denim_fabric_03` | `assets/textures/denim/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
+| PBR 貼圖 (1K JPG) | `brown_leather` | `assets/textures/leather/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
 
 ## ambientCG — CC0 1.0 Universal（公眾領域貢獻）
 
@@ -23,6 +26,7 @@
 | PBR 貼圖 (1K JPG, OpenGL Normal) | `PavingStones036` | `assets/textures/sidewalk/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
 | PBR 貼圖 (1K JPG, OpenGL Normal) | `Bricks059` | `assets/textures/bricks/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
 | PBR 貼圖 (1K JPG, OpenGL Normal) | `Grass001` | `assets/textures/grass/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
+| PBR 貼圖 (1K JPG, OpenGL Normal) | `Fabric048` | `assets/textures/fabric/` (`diff.jpg`, `nor_gl.jpg`, `rough.jpg`, `ao.jpg`) |
 
 ## Three.js r128 `RGBELoader.js` — MIT License
 
