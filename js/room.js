@@ -126,12 +126,30 @@
         wp:wpStr(m.wp), hp:r2n(m.hp,0,100,100), sw:!!m.sw, veh:null
       };
       var v = m.veh;
-      if (v && typeof v === 'object') {
-        s.veh = {
-          ty:wpStr(v.ty) || 'car', c:intn(v.c,0,0xffffff,0), y:r2n(v.y,-1000,1000,s.yaw),
-          sp:r2n(v.sp,-500,500,0), ln:r2n(v.ln,-10,10,0), st:r2n(v.st,-1,1,0)
-        };
+      if (v && typeof v === 'object' && !Array.isArray(v) && s.hp && s.an !== 5) {
+        if (v.of != null && v.of !== 0) {
+          var driver = relay.players.get(v.of), car = driver?.state?.veh;
+          var occupied = Array.from(relay.players.values()).some(q =>
+            q !== p && q.state?.veh?.of === v.of && q.state.veh.seat === v.seat);
+          if (!Number.isInteger(v.of) || !Number.isInteger(v.seat)) return;
+          if (!car || driver === p || driver.dead || car.of || occupied ||
+              v.seat < 1 || v.seat > (car.ty === 'motorbike' ? 1 : 3)) {
+            sendJson(p, { t:'unseat', of:v.of, seat:v.seat });
+          } else {
+            s.veh = { ...car, of:driver.id, seat:v.seat };
+            s.p = driver.state.p;
+            s.yaw = driver.state.yaw;
+          }
+        } else {
+          s.veh = {
+            ty:wpStr(v.ty) || 'car', c:intn(v.c,0,0xffffff,0), y:r2n(v.y,-1000,1000,s.yaw),
+            sp:r2n(v.sp,-500,500,0), ln:r2n(v.ln,-10,10,0), st:r2n(v.st,-1,1,0),
+            pitch:r2n(v.pitch,-2,2,0), bank:r2n(v.bank,-2,2,0), rotorSpeed:r2n(v.rotorSpeed,0,1,0),
+            thr:r2n(v.thr,0,1,0), gY:r2n(v.gY,-20000,20000,0), roof:!!v.roof
+          };
+        }
       }
+      if (p.state?.veh && !p.state.veh.of && (s.veh?.of || p.state.veh.ty !== s.veh?.ty)) relay._unseat(p);
       p.state = s;
       p.dirty = true;
       if (p.dead && s.hp > 0 && s.an !== 5 && relay.now() - p.deadAt > 500) p.dead = false;
@@ -142,7 +160,7 @@
     },
     shoot: function (relay, p, m) {
       var sp = vec3(m.p, 20000), sd = vec3(m.d, 10);
-      if (sp && sd) relay._broadcast({ t:'shoot', id:p.id, p:sp, d:sd, wp:wpStr(m.wp) }, p);
+      if (sp && sd) relay._broadcast({ t:'shoot', id:p.id, p:sp, d:sd, wp:wpStr(m.wp), silenced:m.silenced === true }, p);
     },
     hit: function (relay, p, m) {
       var dmg = m.dmg, victim = relay.players.get(m.to);
@@ -161,6 +179,8 @@
     died: function (relay, p, m) {
       var now = relay.now();
       if (p.dead && now - p.deadAt < 1500) return;
+      relay._unseat(p);
+      if (p.state) { p.state.veh = null; p.dirty = true; }
       p.dead = true;
       p.deadAt = now;
       var k = m.by != null ? relay.players.get(m.by) : null;
@@ -253,12 +273,22 @@
       this._drop(p);
       if (f) try { f(); } catch (e) {}
     },
+    _unseat: function (driver) {
+      for (const p of this.players.values()) {
+        const v = p.state?.veh;
+        if (v?.of !== driver.id) continue;
+        p.state.veh = null;
+        p.dirty = true;
+        sendJson(p, { t:'unseat', of:driver.id, seat:v.seat });
+      }
+    },
     _drop: function (p) {
       if (p.dropped) return;
       p.dropped = true;
       this.clients.delete(p);
       if (!p.joined || this.players.get(p.id) !== p) return;
       this.players.delete(p.id);
+      this._unseat(p);
       if (!this.closing) {
         this._broadcast({ t:'leave', id:p.id });
         this._system(p.name + ' 離開了房間');
@@ -294,6 +324,7 @@
       try { m = JSON.parse(text); } catch (e) { return; }
       if (!m || typeof m !== 'object' || typeof m.t !== 'string') return;
       if (!p.joined) return this._onJoin(p, m);
+      if (!Object.hasOwn(MSG_HANDLERS, m.t)) return;
       var handler = MSG_HANDLERS[m.t], rl = MSG_RL[m.t];
       if (handler && (!rl || this._bucket(p, m.t, rl[0], rl[1]))) handler(this, p, m);
     },
