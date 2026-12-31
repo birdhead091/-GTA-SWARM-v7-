@@ -4,7 +4,8 @@
   const G = window.Game, V3 = THREE.Vector3;
   const { clamp, lerp, wrap, num, r2, linCol, mkRng, bindEvents } = G.u;
   const { disposeObj } = G.gfx;
-  const { abs, sin, cos, sqrt, min, max, hypot, fround } = Math;
+  const { abs, sin, cos, sqrt, min, max, fround } = Math;
+  const length2D = (x, z) => sqrt(x * x + z * z);
   const BUF = 8, DELAY = 0.1, SEND_DT = 1 / 15, STALE_S = 15, DEAD_SHOW = 3;
   const COLORS = [0xe63946, 0x2a9df4, 0x2ec4b6, 0xffbe0b, 0xfb5607, 0xff006e, 0x8338ec, 0x06d6a0];
   const WDMG = {
@@ -59,8 +60,8 @@
         id, name: '', ch: 'luna', outfit: 0, k: 0, d: 0, ping: 0, color: colorOf(id),
         pos: new V3(), yaw: 0, hp: 100, an: 0, wp: 'pistol', veh: null, sw: false, dist: 9999,
         _n: 0, _head: 0, samples: Array.from({ length: BUF }, () => ({ pos: new V3(), yaw: 0, time: 0 })),
-        _spd: 0, _seen: 0, _av: null, _ghost: null, _ghostKey: '', pose: {},
-        _deadAt: 0, _aimT: 0, _ramCd: 0, _has: false, _hidden: false, _sh: false
+        _spd: 0, _seen: 0, _av: null, _ghost: null, pose: {},
+        _deadAt: 0, _aimT: 0, _ramCd: 0, _hidden: false, _sh: false
       };
       plist.push(p);
     }
@@ -82,7 +83,6 @@
       next.time = p._seen = time;
       p._head = (p._head + 1) % BUF;
       p._n = min(BUF, p._n + 1);
-      p._has = true;
       if (!p.pos.x && !p.pos.z && p._n === 1) p.pos.set(x, y, z);
     } else if (s.yaw !== undefined) p.yaw = num(+s.yaw);
     if (s.an !== undefined) p.an = s.an | 0;
@@ -118,16 +118,20 @@
         p.pos.x += vx * ex * damp;
         p.pos.y += (p.pos.y - last.pos.y) / span * ex * damp * 0.5;
         p.pos.z += vz * ex * damp;
-        speed = hypot(vx, vz) * damp;
+        speed = length2D(vx, vz) * damp;
       }
     } else {
-      let i = p._n - 2;
-      while (i > 0 && recent(p, i).time < rt) i--;
-      const a = recent(p, i + 1), b = recent(p, i), span = b.time - a.time;
+      // Render time usually lies between the most recent two or three samples.
+      let i = 1, b = newest, a = recent(p, i);
+      while (i < p._n - 1 && a.time >= rt) {
+        b = a;
+        a = recent(p, ++i);
+      }
+      const span = b.time - a.time;
       const t = span > 1e-4 ? (rt - a.time) / span : 1;
       p.pos.copy(a.pos).lerp(b.pos, t);
       yaw = a.yaw + wrap(b.yaw - a.yaw) * t;
-      if (span > 1e-4) speed = hypot((b.pos.x - a.pos.x) / span, (b.pos.z - a.pos.z) / span);
+      if (span > 1e-4) speed = length2D((b.pos.x - a.pos.x) / span, (b.pos.z - a.pos.z) / span);
     }
     p.yaw = p._pinit ? p.yaw + wrap(yaw - p.yaw) * min(1, dt * 18) : yaw;
     p._pinit = true;
@@ -172,14 +176,12 @@
       }
     }
     mesh.frustumCulled = false;
-    G.scene?.add(mesh);
     return { mesh, rig: human?.rig, look, ph: 0, state: 'walk', mode: 0, alive: true, isCop: false, fallback };
   }
   function dropGhost(p) {
     if (!p._ghost) return;
     try { p._ghost.dispose(); } catch { disposeObj(p._ghost.mesh, true); }
     p._ghost = null;
-    p._ghostKey = '';
   }
   function removePlayer(id) {
     const p = players[id];
@@ -191,11 +193,16 @@
     plist.splice(plist.indexOf(p), 1);
     return p;
   }
-  function makeGhost(p) {
-    const color = p.veh.c || p.color;
+  function vehicleFor(p) {
+    const { ty, c } = p.veh, color = c || p.color;
+    if (p._ghost && p._ghostType === ty && p._ghostColor === c) return p._ghost;
+    dropGhost(p);
+    p._ghostType = ty;
+    p._ghostColor = c;
+    p._sh = false;
     try {
-      const ghost = G.vehicle?.createVisual?.(p.veh.ty, color);
-      if (ghost) return ghost;
+      p._ghost = G.vehicle?.createVisual?.(ty, color);
+      if (p._ghost) return p._ghost;
     } catch (e) { console.warn('[net] createVisual', e); }
     const mesh = new THREE.Group();
     const box = new THREE.Mesh(new THREE.BoxGeometry(2, 1, 4.2), new THREE.MeshStandardMaterial({
@@ -203,12 +210,12 @@
     }));
     box.position.y = 0.6;
     mesh.add(box);
-    return { mesh, update() {}, dispose: () => disposeObj(mesh, true) };
+    return p._ghost = { mesh, update() {}, dispose: () => disposeObj(mesh, true) };
   }
   function updatePlayer(p, dt, now, lp) {
-    if (p._has) sample(p, now - DELAY, dt);
+    if (p._n) sample(p, now - DELAY, dt);
     p.dist = sqrt((p.pos.x - lp.x) ** 2 + (p.pos.z - lp.z) ** 2 + (p.pos.y - lp.y) ** 2 * 0.25);
-    if (!p._has) return;
+    if (!p._n) return;
     const dead = p.an === 5 || p.hp <= 0;
     p._deadAt = dead ? p._deadAt || now : 0;
     const show = now - p._seen <= STALE_S && !(dead && now - p._deadAt > DEAD_SHOW);
@@ -216,32 +223,24 @@
     if (p._ghost) p._ghost.mesh.visible = show && driving;
     if (p._av) p._av.mesh.visible = show && !driving;
     if (!show) return;
+    const av = driving ? vehicleFor(p) : (p._av ||= buildAvatar(p));
+    const m = av.mesh;
+    if (!m.parent) G.scene?.add(m);
+    m.position.copy(p.pos);
+    if (m.rotation.y !== p.yaw) m.rotation.y = p.yaw;
     if (driving) {
-      const key = p.veh.ty + ':' + p.veh.c;
-      if (p._ghostKey !== key) {
-        dropGhost(p);
-        p._ghost = makeGhost(p);
-        p._ghostKey = key;
-        p._sh = false;
-      }
-      const gh = p._ghost;
-      if (!gh.mesh.parent) G.scene?.add(gh.mesh);
-      gh.mesh.position.copy(p.pos);
-      gh.mesh.rotation.y = p.yaw;
       if (p.dist < 120) {
-        gh.update(dt, p.pose);
-        if (shadows !== p._sh) gh.setShadows?.(shadows);
+        av.update(dt, p.pose);
+        if (shadows !== p._sh) av.setShadows?.(shadows);
         p._sh = shadows;
       }
       return;
     }
-    const av = (p._av ||= buildAvatar(p)), m = av.mesh;
-    m.position.copy(p.pos);
-    m.rotation.y = p.yaw;
     if (p.dist >= 90) return;
     const cast = shadows && G.settings?.quality !== 'low';
     if (cast !== !!p._avSh) m.castShadow = p._avSh = cast;
-    m.rotation.x = lerp(m.rotation.x, dead ? -1.5 : p.sw ? 1.15 : 0, min(1, dt * (dead || p.sw ? 8 : 10)));
+    const tilt = dead ? -1.5 : p.sw ? 1.15 : 0;
+    if (m.rotation.x !== tilt) m.rotation.x = lerp(m.rotation.x, tilt, min(1, dt * (tilt ? 8 : 10)));
     if (dead) {
       m.position.y += 0.18;
       if (av.rig) av.rig.root.position.y = lerp(av.rig.root.position.y, 0, min(1, dt * 8));
@@ -273,7 +272,7 @@
     attr.needsUpdate = tr.visible = true;
     tr._life = 0.07;
   }
-  const targetAlive = p => p._has && !p._hidden && p.an !== 5 && p.hp > 0 &&
+  const targetAlive = p => p._n && !p._hidden && p.an !== 5 && p.hp > 0 &&
     (p._av ? p._av.mesh.visible : p._ghost?.mesh.visible);
   function rayCapsule(o, d, range, x, y, z, rad, h) {
     const wx = o.x - x, wy = o.y - y, wz = o.z - z;
@@ -296,7 +295,6 @@
     return max(0, tc - sqrt(rad * rad - q));
   }
   function resolveShot(ev) {
-    if (!ev.dir) return;
     const wid = ev.weapon || 'pistol';
     const def = G.player?.weapons?.find(w => w.id === wid) || WDMG[wid] || WDMG.pistol;
     tD.copy(ev.dir).normalize();
@@ -347,7 +345,7 @@
     const st = G.state.player, fx = sin(st.yaw), fz = cos(st.yaw);
     for (const p of plist) {
       if (!targetAlive(p) || p.veh) continue;
-      const dx = p.pos.x - st.pos.x, dz = p.pos.z - st.pos.z, d = hypot(dx, dz);
+      const dx = p.pos.x - st.pos.x, dz = p.pos.z - st.pos.z, d = length2D(dx, dz);
       if (d <= 2.3 && abs(p.pos.y - st.pos.y) <= 1.6 && (d <= 0.5 || (dx * fx + dz * fz) / d >= 0.35)) {
         sendRaw({ t: 'hit', to: p.id, dmg: 18, wp: 'fists' });
       }
@@ -408,7 +406,7 @@
   function serverError(msg) {
     if (/full/i.test(msg)) return session.role ? G.room.ERR.full : '伺服器已滿（最多 8 人）';
     if (/bad name/i.test(msg)) return '名稱無效，請換一個名字';
-    if (/room closed/i.test(msg)) return G.room.ERR.hostClosed;
+    if (/room closed/i.test(msg)) return G.room?.ERR?.hostClosed || '房主已關閉房間';
     return String(msg ?? '') || '伺服器發生錯誤';
   }
   function setStatus(status, error = '') {
@@ -512,20 +510,20 @@
     try { handle?.close(); } catch {}
   }
   function closeTransport() {
-    const old = session;
-    if (!old) return;
+    if (!session) return;
+    const { timer, ping, request, host, relay, sock } = session;
     session = null;
-    clearTimeout(old.timer);
-    clearInterval(old.ping);
-    try { old.request?.cancel?.(); } catch {}
-    if (old.host) close(old.host);
-    else if (old.relay) {
-      try { old.relay.shutdown('room closed'); } catch {}
+    clearTimeout(timer);
+    clearInterval(ping);
+    try { request?.cancel?.(); } catch {}
+    if (host) close(host);
+    else if (relay) {
+      try { relay.shutdown('room closed'); } catch {}
     }
-    try { old.relay?.stop(); } catch {}
-    if (old.sock) {
-      old.sock.onopen = old.sock.onmessage = old.sock.onerror = old.sock.onclose = null;
-      close(old.sock);
+    try { relay?.stop(); } catch {}
+    if (sock) {
+      sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
+      close(sock);
     }
   }
   function reset(status, error) {
@@ -650,7 +648,7 @@
     if (st.rawDt > 0) dt = st.rawDt;
     clock += dt;
     if (prevInit && dt > 0) {
-      const speed = hypot(pos.x - prev.x, pos.z - prev.z) / dt;
+      const speed = length2D(pos.x - prev.x, pos.z - prev.z) / dt;
       locSpeed = lerp(locSpeed, speed > 60 ? 0 : speed, min(1, dt * 8));
     }
     prev.copy(pos);

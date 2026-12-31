@@ -10,20 +10,24 @@
   const emit = (event, data) => Game.emit(event, data);
   const shadowsOn = () => Game.settings?.shadows !== false;
 
-  // type specs
-  // L length(z), W width(x), bh body height, ch cabin height, clear ground clearance, wr wheel radius
-  var SPECS = {
-    sedan:  { L: 4.4, W: 1.9,  bh: 0.7,  ch: 0.55, clear: 0.35, wr: 0.36, cabZ: -0.1,  cabL: 2.2, maxSpeed: 38, accel: 14, hp: 240, grip: 8,   mass: 1.0, steer: 0.55 },
-    sports: { L: 4.4, W: 1.95, bh: 0.5,  ch: 0.4,  clear: 0.28, wr: 0.34, cabZ: -0.3,  cabL: 1.9, maxSpeed: 52, accel: 22, hp: 200, grip: 9.5, mass: 0.9, steer: 0.6 },
-    suv:    { L: 4.7, W: 2.0,  bh: 0.9,  ch: 0.7,  clear: 0.45, wr: 0.42, cabZ: -0.2,  cabL: 2.8, maxSpeed: 34, accel: 12, hp: 350, grip: 7,   mass: 1.4, steer: 0.5 },
-    truck:  { L: 6.2, W: 2.3,  bh: 0.6,  ch: 1.0,  clear: 0.6,  wr: 0.5,  cabZ: 1.85,  cabL: 1.8, maxSpeed: 28, accel: 8,  hp: 500, grip: 6,   mass: 2.4, steer: 0.45 },
-    police: { L: 4.5, W: 1.92, bh: 0.7,  ch: 0.55, clear: 0.35, wr: 0.36, cabZ: -0.1,  cabL: 2.2, maxSpeed: 44, accel: 17, hp: 300, grip: 8.5, mass: 1.1, steer: 0.56 },
-    muscle: { L: 4.9, W: 1.95, bh: 0.62, ch: 0.42, clear: 0.3,  wr: 0.38, cabZ: -0.35, cabL: 2.0, maxSpeed: 50, accel: 21, hp: 260, grip: 7.2, mass: 1.3, steer: 0.55 },
-    van:    { L: 5.2, W: 2.0,  bh: 1.0,  ch: 0.75, clear: 0.4,  wr: 0.4,  cabZ: -0.6,  cabL: 3.8, maxSpeed: 32, accel: 10, hp: 330, grip: 6.5, mass: 1.8, steer: 0.48 },
-    convertible: { L: 4.45, W: 1.92, bh: 0.55, ch: 0, clear: 0.3, wr: 0.35, cabZ: -0.3, cabL: 2.0, maxSpeed: 48, accel: 19, hp: 210, grip: 8.8, mass: 1.0, steer: 0.58 },
-    motorbike: { L: 2.15, W: 0.8, bh: 0.5, ch: 0, clear: 0.3, wr: 0.32, cabZ: 0, cabL: 0, maxSpeed: 56, accel: 24, hp: 150, grip: 9.5, mass: 0.35, steer: 0.75, bike: true },
-    boat:   { L: 6.2, W: 2.4,  bh: 0.8,  ch: 0.5,  clear: 0,    wr: 0.3,  cabZ: 0,     cabL: 0,   maxSpeed: 40, accel: 12, hp: 280, grip: 1.6, mass: 1.6, steer: 1.0, boat: true }
+  // Dimensions in metres, then speed, acceleration, durability, grip, mass and steering.
+  function spec([L, W, bh, ch, clear, wr, cabZ, cabL], [maxSpeed, accel, hp, grip, mass, steer]) {
+    return { L, W, bh, ch, clear, wr, cabZ, cabL, maxSpeed, accel, hp, grip, mass, steer };
+  }
+  const SPECS = {
+    //                  L     W     body  cab   gap   wheel  cabZ  cabL    max accel HP  grip mass steer
+    sedan:       spec([4.4,  1.9,  .7,   .55,  .35,  .36,  -.1,  2.2], [38, 14, 240, 8,   1,   .55]),
+    sports:      spec([4.4,  1.95, .5,   .4,   .28,  .34,  -.3,  1.9], [52, 22, 200, 9.5, .9,  .6]),
+    suv:         spec([4.7,  2,    .9,   .7,   .45,  .42,  -.2,  2.8], [34, 12, 350, 7,   1.4, .5]),
+    truck:       spec([6.2,  2.3,  .6,   1,    .6,   .5,   1.85, 1.8], [28,  8, 500, 6,   2.4, .45]),
+    police:      spec([4.5,  1.92, .7,   .55,  .35,  .36,  -.1,  2.2], [44, 17, 300, 8.5, 1.1, .56]),
+    muscle:      spec([4.9,  1.95, .62,  .42,  .3,   .38,  -.35, 2],   [50, 21, 260, 7.2, 1.3, .55]),
+    van:         spec([5.2,  2,    1,    .75,  .4,   .4,   -.6,  3.8], [32, 10, 330, 6.5, 1.8, .48]),
+    convertible: spec([4.45, 1.92, .55,  0,    .3,   .35,  -.3,  2],   [48, 19, 210, 8.8, 1,   .58]),
+    motorbike:   spec([2.15, .8,   .5,   0,    .3,   .32,  0,    0],   [56, 24, 150, 9.5, .35, .75]),
+    boat:        spec([6.2,  2.4,  .8,   .5,   0,    .3,   0,    0],   [40, 12, 280, 1.6, 1.6, 1])
   };
+  SPECS.motorbike.bike = SPECS.boat.boat = true;
   var COLORS = [0xc0392b, 0x2980b9, 0x27ae60, 0xf1c40f, 0xe67e22, 0x8e44ad, 0x1abc9c, 0xecf0f1, 0x2c3e50, 0x7f8c8d, 0xe84393, 0x16a085, 0x34495e, 0x111418, 0x9b1c1c];
   var PASTEL = [0xf7a8c4, 0x7fe0d0, 0xa8d8f0, 0xf9e79f, 0xd7b8f3, 0xfdfdfd, 0xffb38a, 0xff7eb6, 0x5fd3e8];
   var BOATC = [0x1b2a5c, 0xc0392b, 0x16a085, 0x111418, 0xe84393, 0x2980b9, 0xf39c12];
@@ -145,29 +149,29 @@
   }
   function drawReflection(g, f) {
     const S = 256;
+    function fill(coords, stops, x = 0, y = 0, w = S, h = S) {
+      g.fillStyle = gradient(g, coords, stops);
+      g.fillRect(x, y, w, h);
+    }
     let i;
     if (f === 2) {
       // top face: zenith sky gradient + soft layered cloud puffs
-      g.fillStyle = gradient(g, [S / 2, S / 2, 6, S / 2, S / 2, S * 0.72], [
+      fill([S / 2, S / 2, 6, S / 2, S / 2, S * 0.72], [
         [0, '#eef9ff'], [0.35, '#a6d5ff'], [0.72, '#4f93e0'],
         [1, '#2457a8']
       ]);
-      g.fillRect(0, 0, S, S);
       for (i = 0; i < 28; i++) {
         var px = Math.random() * S, py = Math.random() * S, pr = 16 + Math.random() * 48;
-        g.fillStyle = gradient(g, [px, py, 0, px, py, pr], [
+        const cloud = gradient(g, [px, py, 0, px, py, pr], [
           [0, 'rgba(255,255,255,' + (0.10 + Math.random() * 0.16).toFixed(2) + ')'], [0.55, 'rgba(255,255,255,0.05)'], [1, 'rgba(255,255,255,0)']
         ]);
-        g.beginPath();
-        g.arc(px, py, pr, 0, PI * 2);
-        g.fill();
+        disc(g, cloud, px, py, pr);
       }
     } else if (f === 3) {
       // bottom face: dark speckled asphalt aggregate
       g.fillStyle = '#232427';
       g.fillRect(0, 0, S, S);
-      g.fillStyle = gradient(g, [S / 2, S / 2, 8, S / 2, S / 2, S * 0.75], [[0, 'rgba(78,80,86,0.45)'], [1, 'rgba(14,15,18,0.15)']]);
-      g.fillRect(0, 0, S, S);
+      fill([S / 2, S / 2, 8, S / 2, S / 2, S * 0.75], [[0, 'rgba(78,80,86,0.45)'], [1, 'rgba(14,15,18,0.15)']]);
       for (i = 0; i < 1500; i++) {
         var ax = Math.random() * S, ay = Math.random() * S, asz = 1 + Math.random() * 2.2;
         var lum = 42 + ((Math.random() * 78) | 0);
@@ -176,17 +180,15 @@
       }
     } else {
       // side faces: golden-hour sky -> sunset horizon -> ocean/asphalt bounce
-      g.fillStyle = gradient(g, [0, 0, 0, S], [
+      fill([0, 0, 0, S], [
         [0, '#26467e'], [0.24, '#5b86c6'], [0.40, '#c7b0c4'],
         [0.49, '#ffb978'], [0.55, '#ffdba0'], [0.60, '#f08f68'],
         [0.66, '#5a4f6c'], [0.76, '#242838'], [1, '#12151f']
       ]);
-      g.fillRect(0, 0, S, S);
       var sunX = S * (0.24 + Math.random() * 0.52), sunY = S * 0.515;
-      g.fillStyle = gradient(g, [sunX, sunY, 2, sunX, sunY, 92], [
+      fill([sunX, sunY, 2, sunX, sunY, 92], [
         [0, 'rgba(255,248,214,0.95)'], [0.25, 'rgba(255,204,128,0.55)'], [1, 'rgba(255,150,80,0)']
-      ]);
-      g.fillRect(0, 0, S, S * 0.68);
+      ], 0, 0, S, S * 0.68);
       // soft distant clouds
       for (i = 0; i < 18; i++) {
         var cxx = Math.random() * S, cyy = S * (0.12 + Math.random() * 0.30), cw = 28 + Math.random() * 62, ch = 5 + Math.random() * 10;
@@ -198,10 +200,9 @@
         g.fill();
       }
       // horizon haze band
-      g.fillStyle = gradient(g, [0, S * 0.48, 0, S * 0.64], [
+      fill([0, S * 0.48, 0, S * 0.64], [
         [0, 'rgba(255,214,160,0)'], [0.45, 'rgba(255,214,160,0.34)'], [1, 'rgba(255,180,130,0)']
-      ]);
-      g.fillRect(0, S * 0.48, S, S * 0.16);
+      ], 0, S * 0.48, S, S * 0.16);
       // distant skyline layer
       g.fillStyle = 'rgba(74,82,112,0.55)';
       for (i = 0; i < 26; i++) {
@@ -216,13 +217,12 @@
         g.fillRect(bx, top, bw, bh + 6);
         g.fillStyle = 'rgba(54,60,86,0.55)';
         g.fillRect(bx, top, bw, 2);
-        blds.push([bx, top, bw, bh]);
+        blds.push([bx, top, bw]);
         bx += bw + Math.random() * 4;
       }
-      for (i = 0; i < blds.length; i++) {
-        var bd = blds[i];
-        for (var wy = bd[1] + 6; wy < horizon - 5; wy += 8) {
-          for (var wx = bd[0] + 3; wx < bd[0] + bd[2] - 3; wx += 7) {
+      for (const [left, y, width] of blds) {
+        for (let wy = y + 6; wy < horizon - 5; wy += 8) {
+          for (let wx = left + 3; wx < left + width - 3; wx += 7) {
             if (Math.random() > 0.36) continue;
             var neon = Math.random() < 0.24;
             g.fillStyle = neon ? 'rgba(110,238,255,' + (0.34 + Math.random() * 0.46).toFixed(2) + ')'
@@ -253,13 +253,11 @@
       var pCount = 2 + ((Math.random() * 2) | 0);
       for (i = 0; i < pCount; i++) palm(S * (0.08 + Math.random() * 0.84), horizon + 4 + Math.random() * 8, 0.9 + Math.random() * 0.35);
       // ocean/asphalt lower bounce reflection
-      g.fillStyle = gradient(g, [0, horizon + 4, 0, S], [
+      fill([0, horizon + 4, 0, S], [
         [0, 'rgba(255,196,140,0.20)'], [0.18, 'rgba(84,92,124,0.28)'], [0.5, 'rgba(34,38,54,0.55)'],
         [1, 'rgba(14,16,24,0.92)']
-      ]);
-      g.fillRect(0, horizon + 4, S, S - horizon - 4);
-      g.fillStyle = gradient(g, [0, horizon + 5, 0, S * 0.92], [[0, 'rgba(255,214,158,0.32)'], [1, 'rgba(255,214,158,0)']]);
-      g.fillRect(sunX - 18, horizon + 5, 36, S * 0.92 - horizon - 5);
+      ], 0, horizon + 4, S, S - horizon - 4);
+      fill([0, horizon + 5, 0, S * 0.92], [[0, 'rgba(255,214,158,0.32)'], [1, 'rgba(255,214,158,0)']], sunX - 18, horizon + 5, 36, S * 0.92 - horizon - 5);
     }
   }
   function shadowTexture() {
@@ -272,10 +270,9 @@
       [1, 'rgba(0,0,0,0)']
     ]);
     g.fillRect(0, 0, 128, 128);
-    var layers = [[18, 14, 92, 100, 26, 0.14], [24, 20, 80, 88, 22, 0.18], [30, 26, 68, 76, 18, 0.22]];
-    for (var i = 0; i < layers.length; i++) {
-      var l = layers[i], x = l[0], y = l[1], w = l[2], h = l[3], r = l[4];
-      g.fillStyle = 'rgba(0,0,0,' + l[5] + ')';
+    const layers = [[18, 14, 92, 100, 26, .14], [24, 20, 80, 88, 22, .18], [30, 26, 68, 76, 18, .22]];
+    for (const [x, y, w, h, r, alpha] of layers) {
+      g.fillStyle = 'rgba(0,0,0,' + alpha + ')';
       g.beginPath();
       g.moveTo(x + r, y);
       g.lineTo(x + w - r, y);
@@ -359,7 +356,7 @@
     const ranges = {}, geo = new THREE.BufferGeometry();
     let offset = 0;
     for (const p of parts) {
-      const g = p.g.index ? p.g.toNonIndexed() : p.g.clone();
+      const g = p.g.index ? p.g.toNonIndexed() : p.m ? p.g.clone() : p.g;
       if (p.m) g.applyMatrix4(p.m);
       const attrs = g.attributes, n = attrs.position.count, a = attrs.position.array;
       pos.set(a, offset * 3);
@@ -378,11 +375,11 @@
             if (paint) tone.fill(p.tone(x, y, z), start, start + 3);
             if (tint) rgb = p.col(x, y, z).map(s2l);
           }
-          if (col) for (let i = 0; i < 3; i++) col.set(rgb, (start + i) * 3);
+          if (col) for (let i = 0; i < 3; i++) putRgb(col, (start + i) * 3, rgb);
         }
       }
       offset += n;
-      g.dispose();
+      if (g !== p.g) g.dispose();
     }
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -483,7 +480,7 @@
   // per-type templates (built once)
   var TPL = {}, wheelGeoCache = {};
   var DARK = [0.06, 0.06, 0.07], GREY = [0.2, 0.21, 0.23], CHROME = [0.85, 0.87, 0.9], INT = [0.13, 0.12, 0.12], ALLOY = [0.6, 0.62, 0.66], CREAM = [0.9, 0.86, 0.76];
-  function isLow() { return !!(Game.settings && Game.settings.quality === 'low'); }
+  const isLow = () => Game.settings?.quality === 'low';
 
   function latheOut(prof, segs) { // lathe around Y with faces pointing away from the axis
     const pts = prof.map(([x, y]) => new THREE.Vector2(x, y));
@@ -528,21 +525,22 @@
   }
   // cheap static wheels baked into the trim mesh for far LOD
   function farWheelParts(slots, wr, tw, out) {
-    for (var i = 0; i < slots.length; i++) {
-      var sl = slots[i], xs = sl.dual ? [sl.x, sl.x - (sl.x > 0 ? 1 : -1) * 0.34] : [sl.x];
-      for (var k = 0; k < xs.length; k++) {
-        var t = new THREE.CylinderGeometry(wr, wr, tw, 10).rotateZ(PI / 2);
-        out.push({ g: t, m: mat4(xs[k], sl.y, sl.z), col: [0.05, 0.05, 0.055], name: (i === 0 && k === 0) ? 'farW0' : undefined });
-        var d = new THREE.CylinderGeometry(wr * 0.62, wr * 0.62, tw + 0.012, 8).rotateZ(PI / 2);
-        out.push({ g: d, m: mat4(xs[k], sl.y, sl.z), col: ALLOY });
+    const tire = new THREE.CylinderGeometry(wr, wr, tw, 10).rotateZ(PI / 2);
+    const rim = new THREE.CylinderGeometry(wr * .62, wr * .62, tw + .012, 8).rotateZ(PI / 2);
+    const start = out.length;
+    for (const { x, y, z, dual } of slots) {
+      const positions = dual ? [x, x - Math.sign(x) * .34] : [x];
+      for (const px of positions) {
+        const m = mat4(px, y, z);
+        out.push({ g: tire, m, col: [.05, .05, .055] }, { g: rim, m, col: ALLOY });
       }
     }
+    out[start].name = 'farW0';
   }
   function coneGeo(srcs) {
-    var cp = [], cc = [], seg = 10, len = 15, rad = 3.2, i, k;
-    for (k = 0; k < srcs.length; k++) {
-      var ax = srcs[k][0], ay = srcs[k][1], az = srcs[k][2];
-      for (i = 0; i < seg; i++) {
+    const cp = [], cc = [], seg = 10, len = 15, rad = 3.2;
+    for (const [ax, ay, az] of srcs) {
+      for (let i = 0; i < seg; i++) {
         var a0 = i / seg * PI * 2, a1 = (i + 1) / seg * PI * 2;
         cp.push(ax, ay, az, ax + cos(a0) * rad, ay - 0.9 + sin(a0) * rad * 0.55, az + len, ax + cos(a1) * rad, ay - 0.9 + sin(a1) * rad * 0.55, az + len);
         cc.push(0.6, 0.55, 0.38, 0, 0, 0, 0, 0, 0);
@@ -919,16 +917,19 @@
     return finishModel(T, bodyP, trimP, glassP, null, [[0, 1.12, 3]]);
   }
 
+  function putRgb(array, offset, rgb) {
+    put3(array, offset, rgb[0], rgb[1], rgb[2]);
+  }
   function setColors(geo, tone, cols) {
     const linear = cols.map(rgb => rgb.map(s2l));
     const colors = new Float32Array(tone.length * 3);
-    for (let i = 0; i < tone.length; i++) colors.set(linear[tone[i]], i * 3);
+    for (let i = 0; i < tone.length; i++) putRgb(colors, i * 3, linear[tone[i]]);
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
   function setLamp(geo, range, rgb) {
     if (!range) return;
     const a = geo.attributes.color.array, end = (range[0] + range[1]) * 3;
-    for (let i = range[0] * 3; i < end; i += 3) a.set(rgb, i);
+    for (let i = range[0] * 3; i < end; i += 3) putRgb(a, i, rgb);
   }
 
   // Metalness, roughness, base environment intensity.
@@ -1233,36 +1234,37 @@
     info.lastEnv = ENVI;
     syncIntensity(info.bodyMat, info.envBase);
   }
-  function updateContactShadow(info, pos, ground, sunk, parked = false) {
+  function updateContactShadow(info, pos, ground, sunk) {
     const { shadow, shadowMat } = info;
     if (!shadow) return;
-    const { x, y, z } = pos, height = max(0, y - ground), sun = shadowsOn();
+    // Terrain is static. The network and vehicle ticks often visit the same point.
+    const { x, y, z } = pos, world = Game.wq.world();
+    const cached = info.shadowX === x && info.shadowZ === z && info.shadowWorld === world &&
+      info.surface === world?.surfaceHeight && info.groundFn === world?.groundHeight;
+    if (ground === undefined) ground = cached ? info.ground : groundAt(x, z);
+    const height = max(0, y - ground);
     if (sunk || height >= 1.2) {
       shadow.visible = false;
       return;
     }
-    // Road heights are static. Invalidate when the car moves, leaves the LOD or changes world.
-    const world = Game.wq.world();
-    if (parked && shadow.visible && info.shadowWorld === world && info.surface === world?.surfaceHeight &&
-        info.shadowX === x && info.shadowZ === z && info.shadowY === y && info.ground === ground && info.sun === sun) return;
-    info.shadowWorld = parked ? world : null;
-    if (parked) {
+    if (!cached || info.ground !== ground) {
+      info.shadowWorld = world;
       info.surface = world?.surfaceHeight;
+      info.groundFn = world?.groundHeight;
       info.shadowX = x;
-      info.shadowY = y;
       info.shadowZ = z;
       info.ground = ground;
-      info.sun = sun;
+      info.roadY = max(ground, surfaceAt(x, z)) + .015;
     }
     shadow.visible = true;
-    shadow.position.y = max(ground, surfaceAt(x, z)) + .015 - y;
-    shadowMat.opacity = (sun ? .24 : .38) * (1 - height / 1.2);
+    shadow.position.y = info.roadY - y;
+    shadowMat.opacity = (shadowsOn() ? .24 : .38) * (1 - height / 1.2);
   }
-  function isBoat(type) { return !!(SPECS[type] && SPECS[type].boat); }
-  function isBike(type) { return !!(SPECS[type] && SPECS[type].bike); }
+  const isBoat = type => !!SPECS[type]?.boat;
+  const isBike = type => !!SPECS[type]?.bike;
 
   function spawn(type, x, z, yaw, opts) {
-    opts = opts || {};
+    opts ||= {};
     if (!Object.hasOwn(SPECS, type)) type = 'sedan';
     var s = SPECS[type];
     var pal = type === 'convertible' ? PASTEL : (s.boat ? BOATC : COLORS);
@@ -1298,8 +1300,7 @@
   }
 
   function worldCollide(x, z, r) {
-    if (!Game.world || !Game.world.collide) return null;
-    try { return Game.world.collide(x, z, r); } catch (e) { return null; }
+    try { return Game.world?.collide?.(x, z, r); } catch { return null; }
   }
 
   // damage / deformation
@@ -1353,12 +1354,11 @@
     }
   }
 
-  function ejectPlayer(v, hurt) {
-    var st = Game.state;
-    if (st.player?.vehicle === v) {
+  function ejectPlayer(v, hurt, reason) {
+    if (Game.state.player?.vehicle === v) {
       exitVehicle();
-      if (hurt && Game.damagePlayer) Game.damagePlayer(hurt, 'explosion');
-    } else if (v.driver === 'player') { v.driver = null; }
+      Game.damagePlayer?.(hurt, reason);
+    } else v.driver = null;
   }
 
   // motorbike: hard crash -> bike goes down, rider thrown off (player ejected + damaged)
@@ -1367,11 +1367,7 @@
     v.fallen = true;
     v.fallSide = Math.random() < 0.5 ? 1 : -1;
     v.signal = v.sigMan = v.sigAuto = 0;
-    var st = Game.state;
-    if (st.player?.vehicle === v) {
-      exitVehicle();
-      if (Game.damagePlayer) Game.damagePlayer(min(60, 6 + impact * 1.8), 'vehicle');
-    } else if (v.driver) v.driver = null;
+    ejectPlayer(v, min(60, 6 + impact * 1.8), 'vehicle');
     emit('bikeFall', { vehicle: v, speed: impact });
   }
 
@@ -1399,8 +1395,7 @@
     v.engineOn = false;
     v.signal = v.sigMan = v.sigAuto = 0;
     resetControl(v, .1);
-    var hadPlayer = v.driver === 'player';
-    if (hadPlayer) ejectPlayer(v, 45);
+    if (v.driver === 'player') ejectPlayer(v, 45, 'explosion');
     v.driver = null;
     v.vy = 7 + Math.random() * 3;
     v.tumX = rnd(-2, 2);
@@ -1427,8 +1422,7 @@
         info.hoodGone = true;
         info.body.geometry.setDrawRange(0, info.tpl.bodyCut);
       }
-      var np = info.pivots.length, idx = [];
-      for (i = 0; i < np; i++) idx.push(i);
+      const np = info.pivots.length, idx = info.pivots.map((_, i) => i);
       idx.sort(() => Math.random() - .5);
       var nw = min(np, (np > 2 ? 2 : 1) + ((Math.random() * 2) | 0));
       for (i = 0; i < nw; i++) {
@@ -1461,15 +1455,14 @@
         o.vel.z += nz * 8;
       }
     }
-    var lists = [st.peds, st.cops];
-    for (var li = 0; li < 2; li++) {
-      var arr = lists[li];
-      if (!arr) continue;
-      for (var pi = 0; pi < arr.length; pi++) {
-        var p = arr[pi], pp = pedPos(p);
-        if (!pp || p.alive === false || p.state === 'dead') continue;
-        var dd = sqrt(distance2(pp, v.pos));
-        if (dd < R && p.takeHit) p.takeHit((1 - dd / R) * 120 + 20, 'explosion');
+    for (const list of [st.peds, st.cops]) {
+      if (!list) continue;
+      for (const p of list) {
+        if (!p?.takeHit || p.alive === false || p.state === 'dead') continue;
+        const pos = pedPos(p);
+        if (!pos) continue;
+        const d = sqrt(distance2(pos, v.pos));
+        if (d < R) p.takeHit((1 - d / R) * 120 + 20, 'explosion');
       }
     }
     if (st.player?.pos && !st.player.vehicle) {
@@ -1543,13 +1536,13 @@
 
   // physics
   function readPlayerInput(v, dt) {
-    var k = Game.input?.keys;
+    const k = Game.input?.keys;
     if (!k) return;
-    var c = v.control;
-    var fwd = k.KeyW || k.ArrowUp, back = k.KeyS || k.ArrowDown;
-    var left = k.KeyA || k.ArrowLeft, right = k.KeyD || k.ArrowRight;
+    const c = v.control;
+    const fwd = k.KeyW || k.ArrowUp, back = k.KeyS || k.ArrowDown;
+    const left = k.KeyA || k.ArrowLeft, right = k.KeyD || k.ArrowRight;
     c.throttle = c.brake = 0;
-    if (fwd && !back) { c.throttle = 1; }
+    if (fwd && !back) c.throttle = 1;
     else if (back && !fwd) {
       if (v.speed > 1.5) c.brake = 1;
       else c.throttle = -1;
@@ -1557,7 +1550,7 @@
     c.steer = (left ? 1 : 0) - (right ? 1 : 0); // + = left (yaw increases)
     c.handbrake = !!k.Space;
     // turn signals: Q = left toggle, Z = right toggle; auto blink when steering hard at low speed
-    var qd = !!k.KeyQ, zd = !!k.KeyZ;
+    const qd = !!k.KeyQ, zd = !!k.KeyZ;
     if (qd && !v.kQ) {
       v.sigMan = v.sigMan === -1 ? 0 : -1;
       v.sigYaw0 = v.yaw;
@@ -1584,7 +1577,7 @@
   }
 
   const slow = (speed, delta) => abs(speed) <= delta ? 0 : speed - Math.sign(speed) * delta;
-  function step(v, dt) {
+  function drive(v, dt) {
     const s = v.spec, c = v.control, boat = !!s.boat;
     const fx = sin(v.yaw), fz = cos(v.yaw), lx = fz, lz = -fx;
     const vf0 = v.vel.x * fx + v.vel.z * fz;
@@ -1654,11 +1647,17 @@
 
     v.pos.x += v.vel.x * dt;
     v.pos.z += v.vel.z * dt;
+  }
 
-    // vertical: ground (incl. World ramps via groundHeight) / water surface for floating boats; sinking handled in waterCheck
+  function step(v, dt) {
+    const { boat, bike } = v.spec;
+    // A parked car still needs the ground, gravity, collision and water checks.
+    if (!boat && !v.driver && !v.dead && !v.steerSm && v.vel.x === 0 && v.vel.z === 0 && dt > 0) {
+      v.speed = v.slip = v.lastAcc = v.yawRate = 0;
+    } else drive(v, dt);
     if (v.sinkT > 0) return;
-    var gY = (boat && inW) ? WL : groundAt(v.pos.x, v.pos.z);
-    v.gY = gY;
+    const floating = boat && v.inWater;
+    const gY = v.gY = floating ? WL : groundAt(v.pos.x, v.pos.z);
     if (v.pos.y > gY + 0.002 || v.vy > 0) {
       v.vy -= 22 * dt;
       v.pos.y += v.vy * dt;
@@ -1671,15 +1670,15 @@
             v.tumX *= 0.3;
             v.tumZ *= 0.3;
           }
-          if (s.bike && imp > 12) bikeFall(v, imp);
-          if (boat && inW && imp > 3) for (var k = 0; k < 8; k++) foam(v.pos.x + rnd(-1, 1), WL + 0.1, v.pos.z + rnd(-2, 2), rnd(-2, 2), rnd(2, 4), rnd(-2, 2), 0xffffff, 0.8, 0.4, 1.2, 0.8, -9);
+          if (bike && imp > 12) bikeFall(v, imp);
+          if (floating && imp > 3) for (var k = 0; k < 8; k++) foam(v.pos.x + rnd(-1, 1), WL + 0.1, v.pos.z + rnd(-2, 2), rnd(-2, 2), rnd(2, 4), rnd(-2, 2), 0xffffff, 0.8, 0.4, 1.2, 0.8, -9);
         }
         v.pos.y = gY;
       }
     } else if (v.pos.y < gY) {
       var rise = gY - v.pos.y;
       // following a ramp upward keeps vertical speed so cars launch off the lip
-      v.vy = (!boat && rise <= max(0.12, abs(vf) * dt * 0.6)) ? min(12, rise / dt) : 0;
+      v.vy = (!boat && rise <= max(0.12, abs(v.speed) * dt * 0.6)) ? min(12, rise / dt) : 0;
       v.pos.y = gY;
     }
   }
@@ -1725,48 +1724,49 @@
 
   function collideWorld(v) {
     if (!Game.world || !Game.world.collide || v.sunk) return;
-    var s = v.spec, r = s.W * 0.5 + 0.05;
-    offsets[0] = s.L * .3;
+    const { spec, pos, vel } = v, r = spec.W * .5 + .05;
+    offsets[0] = spec.L * .3;
     offsets[2] = -offsets[0];
     const fx = sin(v.yaw), fz = cos(v.yaw);
     var maxImpact = 0, hitNx = 0, hitNz = 0, hitX = 0, hitZ = 0;
     for (var iter = 0; iter < 2; iter++) {
+      let contact = false;
       for (var i = 0; i < offsets.length; i++) {
-        var px = v.pos.x + fx * offsets[i], pz = v.pos.z + fz * offsets[i];
-        var c = worldCollide(px, pz, r);
+        const px = pos.x + fx * offsets[i], pz = pos.z + fz * offsets[i];
+        const c = worldCollide(px, pz, r);
         if (!c) continue;
-        var nx = c.nx, nz = c.nz, pen = c.pen;
+        contact = true;
+        const { nx, nz } = c;
         if (nx === undefined || nz === undefined) {
           if (c.x !== undefined) {
-            v.pos.x += c.x - px;
-            v.pos.z += c.z - pz;
-          } continue;
-        }
-        if (!(pen > 0)) pen = 0.01;
-        v.pos.x += nx * pen;
-        v.pos.z += nz * pen;
-        var vn = v.vel.x * nx + v.vel.z * nz;
-        if (vn < 0) {
-          v.vel.x -= (1.25) * vn * nx;
-          v.vel.z -= 1.25 * vn * nz;
-          v.vel.x *= 0.97;
-          v.vel.z *= 0.97;
-          var impact = -vn;
-          if (impact > maxImpact) {
-            maxImpact = impact;
-            hitNx = nx;
-            hitNz = nz;
-            hitX = px;
-            hitZ = pz;
+            pos.x += c.x - px;
+            pos.z += c.z - pz;
           }
+          continue;
+        }
+        const pen = c.pen > 0 ? c.pen : .01;
+        pos.x += nx * pen;
+        pos.z += nz * pen;
+        const impact = -(vel.x * nx + vel.z * nz);
+        if (!(impact > 0)) continue;
+        vel.x = (vel.x + 1.25 * impact * nx) * .97;
+        vel.z = (vel.z + 1.25 * impact * nz) * .97;
+        if (impact > maxImpact) {
+          maxImpact = impact;
+          hitNx = nx;
+          hitNz = nz;
+          hitX = px;
+          hitZ = pz;
         }
       }
+      // Without penetration the next pass would query the exact same three points.
+      if (!contact) break;
     }
     if (maxImpact > 6) {
       if (maxImpact > 13) bikeFall(v, maxImpact);
       dentHit(v, -hitNx, -hitNz, maxImpact);
       if (v.crashCd <= 0) {
-        damage(v, min(v.maxHp * 0.30, (maxImpact - 6) * 1.45 / (v.spec.bike ? 1.5 : (v.spec.mass * 0.55 + 0.45))));
+        damage(v, min(v.maxHp * .3, (maxImpact - 6) * 1.45 / (spec.bike ? 1.5 : spec.mass * .55 + .45)));
         crashEffects(v, maxImpact, hitX, hitZ);
       }
     }
@@ -1930,6 +1930,7 @@
       const v = list[i], info = v.info;
       if (!info.nearVis || v.dead) continue;
       const { ls, tpl } = info, by = v.pos.y + info.bodyG.position.y;
+      if (ls.head !== 2 && !ls.tail && !ls.sl && !ls.sr && !ls.pol && !ls.nav) continue;
       const parked = !v.driver && !v.speed && !v.sinkT;
       const key = info.lampKey | (ls.dark ? 1024 : 0);
       // The prefix ends at n. Only reuse untouched slots from the immediately preceding frame.
@@ -1944,7 +1945,7 @@
         const e = tpl.glow[k], kind = e[3], style = glowFor(ls, kind);
         if (!style) continue;
         put3(pos, n * 3, v.pos.x + fz * e[0] + fx * e[2], by + e[1], v.pos.z - fx * e[0] + fz * e[2]);
-        col.set(GLOWC[kind === 1 && ls.tail === 3 ? 8 : kind], n * 4);
+        putRgb(col, n * 4, GLOWC[kind === 1 && ls.tail === 3 ? 8 : kind]);
         col[n * 4 + 3] = style[0];
         siz[n++] = style[1];
       }
@@ -1970,23 +1971,24 @@
     const s = info.spec;
     let angle = steer * s.steer * .8;
     if (s.bike) angle *= .6 / (1 + abs(speed) / 8);
-    if (info.lastSpin === rotation && info.lastSteer === angle) return;
+    const spin = info.lastSpin !== rotation, turn = info.lastSteer !== angle;
+    if (!spin && !turn) return;
     info.lastSpin = rotation;
     info.lastSteer = angle;
     for (let i = 0; i < info.pivots.length; i++) {
       const rec = info.pivots[i];
       if (rec.gone) continue;
-      rec.mesh.rotation.x = rotation;
-      if (rec.extra) rec.extra.rotation.x = rotation;
-      if (rec.front) rec.pivot.rotation.y = angle;
+      if (spin) rec.mesh.rotation.x = rotation;
+      if (spin && rec.extra) rec.extra.rotation.x = rotation;
+      if (turn && rec.front) rec.pivot.rotation.y = angle;
     }
-    if (info.steerG) info.steerG.rotation.y = -steer * .45;
+    if (turn && info.steerG) info.steerG.rotation.y = -steer * .45;
   }
   let _pv = null;
   function visuals(v, dt, near, tod, d2) {
     var m = v.mesh, info = v.info, s = v.spec;
     m.position.copy(v.pos);
-    m.rotation.y = v.yaw;
+    if (m.rotation.y !== v.yaw) m.rotation.y = v.yaw;
     info.nearVis = near && m.visible;
     var lodD = isLow() ? 26 : 48;
     setLod(v, (!v.dead && d2 > lodD * lodD) ? 1 : 0);
@@ -2070,18 +2072,19 @@
       bg.position.z = zr * (1 - cos(th));
       if (info.rider) info.rider.visible = !!v.driver && !v.fallen;
     } else {
-      bg.rotation.x = v.pitch;
-      bg.rotation.z = v.roll;
+      if (bg.rotation.x !== v.pitch) bg.rotation.x = v.pitch;
+      if (bg.rotation.z !== v.roll) bg.rotation.z = v.roll;
       bg.position.y = v.hv - (!s.boat && v.hp / v.maxHp < 0.3 ? 0.04 : 0);
     }
     // hood: pops with damage (detached on explosion)
     if (alive) {
       var hpf = v.hp / v.maxHp;
-      if (info.hood) {
+      if (info.hood && (hpf < .5 || v.hoodDmg || v.hoodPop)) {
         var pop = hpf < 0.3 ? 0.55 : (hpf < 0.5 ? 0.16 : 0) + v.hoodDmg * 0.14;
         v.hoodPop += (pop - v.hoodPop) * min(1, dt * 5);
         info.hoodPivot.rotation.x = -v.hoodPop;
-        info.hood.rotation.z = v.hoodDmg * 0.05 * v.hoodSkew;
+        const twist = v.hoodDmg * .05 * v.hoodSkew;
+        if (info.hood.rotation.z !== twist) info.hood.rotation.z = twist;
         info.hood.scale.z = 1 - v.hoodDmg * 0.14;
       }
       var k = 0.5 + 0.5 * hpf;
@@ -2099,25 +2102,23 @@
     updateLamps(v, tod);
     // beam cone for non-player cars at night
     if (info.cone) info.cone.visible = alive && isDark(tod) && info.headState === 2 && v !== _pv && !isLow() && d2 < 70 * 70;
-    updateContactShadow(info, v.pos, v.gY, v.sinkT > 0, !v.driver && !v.speed && !v.dead);
+    updateContactShadow(info, v.pos, v.gY, v.sinkT > 0);
   }
 
   // effects (fire/smoke/skids/wake)
   function fxUpdate(v, dt, near) {
-    var low = isLow();
     if (v.sinkT > 0) { // bubbles only
       if (v.dead) v.deadTime += dt;
       if (near && Math.random() < dt * (v.sinkT < 4 ? 14 : 3)) foam(v.pos.x + rnd(-0.4, 0.4) * v.width, WL + 0.05, v.pos.z + rnd(-0.3, 0.3) * v.length, 0, rnd(0.3, 0.8), 0, 0xffffff, rnd(0.6, 1.1), 0.3, 1.0, 0.7, 0);
       return;
     }
-    var hpf = v.hp / v.maxHp;
-    var x = v.pos.x, z = v.pos.z, fxv = sin(v.yaw), fzv = cos(v.yaw), lxv = fzv, lzv = -fxv, L = v.length;
+    const hpf = v.hp / v.maxHp;
     if (v.dead) {
       v.deadTime += dt;
       if (v.fireT > 0) v.fireT -= dt;
     }
-    var burning = (v.dead && v.fireT > 0) || (!v.dead && hpf < 0.12);
-    var smoking = v.dead || hpf < 0.5;
+    const burning = v.dead ? v.fireT > 0 : hpf < .12;
+    const smoking = v.dead || hpf < .5;
     if (!v.dead && hpf < 0.12) {
       v.hp -= max(1.2, v.maxHp * 0.008) * dt;
       if (v.hp <= 0) {
@@ -2127,6 +2128,8 @@
       }
     }
     if (!near) return;
+    const { x, z } = v.pos, low = isLow(), L = v.length;
+    const fxv = sin(v.yaw), fzv = cos(v.yaw), lxv = fzv, lzv = -fxv;
     v.fxT -= dt;
     if (v.fxT <= 0) {
       v.fxT = burning ? (low ? 0.09 : 0.05) : (smoking ? (low ? 0.2 : 0.12) : 1e9);
@@ -2161,20 +2164,18 @@
     // sliding -> skid marks + tyre smoke
     var sl = abs(v.slip), c = v.control;
     var slide = (sl > 2.4 && sp + sl > 6) || (c.handbrake && sp > 6) || (c.brake > 0.75 && sp > 13) || (c.throttle > 0.95 && sp < 9 && sp > 0.5 && sl > 1.5);
-    if (v.pos.y - (v.gY || 0) > 0.3) slide = false;
-    var wzr = s.bike ? -0.7 : -s.L * (v.type === 'truck' ? 0.3 : 0.31), xw = s.bike ? 0 : s.W / 2 - 0.13, nW = s.bike ? 1 : 2, hxn, hzn, gy = (v.gY || 0) + 0.06;
-    for (var i = 0; i < 2; i++) {
-      if (!slide || i >= nW) {
-        v.sk[i] = 0;
-        continue;
-      }
+    if (!slide || v.pos.y - (v.gY || 0) > .3) {
+      v.sk[0] = v.sk[1] = 0;
+      return;
+    }
+    const wzr = s.bike ? -.7 : -s.L * (v.type === 'truck' ? .3 : .31), xw = s.bike ? 0 : s.W / 2 - .13;
+    const vm = sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z), gy = (v.gY || 0) + .06;
+    const hxn = vm > .5 ? v.vel.x / vm : fxv, hzn = vm > .5 ? v.vel.z / vm : fzv;
+    const nx = -hzn * .12, nz = hxn * .12, P = v.skP;
+    for (let i = 0; i < (s.bike ? 1 : 2); i++) {
       var side = i === 0 ? 1 : -1;
       var wx = x + fxv * wzr + lxv * side * xw, wz = z + fzv * wzr + lzv * side * xw;
-      const vm = sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
-      hxn = vm > .5 ? v.vel.x / vm : fxv;
-      hzn = vm > .5 ? v.vel.z / vm : fzv;
-      var nx = -hzn * 0.12, nz = hxn * 0.12, o = i * 6, P = v.skP;
-      const first = !SK || !v.sk[i];
+      const o = i * 6, first = !SK || !v.sk[i];
       if (first || (wx - P[o + 4]) ** 2 + (wz - P[o + 5]) ** 2 > .16) {
         if (!first) skidQuad(P[o], P[o + 1], P[o + 2], P[o + 3], wx - nx, wz - nz, wx + nx, wz + nz, gy);
         v.sk[i] = 1;
@@ -2236,68 +2237,62 @@
   function update(dt, game) {
     if (!ready) initAll();
     T += dt;
-    var list = Game.state.vehicles, st = Game.state;
-    var tod = st.timeOfDay ?? .5;
-    RAIN = (st.weather?.rain) || 0;
-    HAS_WATER = !!(typeof Game.world?.isWater === 'function');
+    const st = Game.state, list = st.vehicles, tod = st.timeOfDay ?? .5;
+    RAIN = st.weather?.rain || 0;
+    HAS_WATER = typeof Game.world?.isWater === 'function';
     WL = waterLevel();
     refreshEnvIntensity();
     syncIntensity(M.trim, 1.18);
     syncIntensity(M.glass, 1.35);
-    var sub = max(1, Math.ceil(dt / 0.0167)), sdt = dt / sub;
-    var pp = st.player?.pos, i, k;
+    const sub = max(1, Math.ceil(dt / .0167)), sdt = dt / sub, pp = st.player?.pos;
     _pv = st.player?.vehicle;
-
-    for (i = 0; i < list.length; i++) {
-      var v = list[i];
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
       v.crashCd -= dt;
       v.dentCd -= dt;
       if (v.driver === 'player') readPlayerInput(v, dt);
       else if (!v.driver && !v.dead) resetControl(v, .6);
     }
-    for (var s = 0; s < sub; s++) {
-      for (var a = 0; a < list.length; a++) step(list[a], sdt);
+    for (let s = 0; s < sub; s++) {
+      for (let i = 0; i < list.length; i++) step(list[i], sdt);
       collideVehicles(list);
-      for (var b = 0; b < list.length; b++) collideWorld(list[b]);
+      for (let i = 0; i < list.length; i++) collideWorld(list[i]);
     }
-    for (k = list.length - 1; k >= 0; k--) {
-      var q = list[k];
-      waterCheck(q, dt);
-      q.engineOn = !q.dead && !(q.sinkT > 0) && !q.fallen;
-      const far2 = pp ? distance2(q.pos, pp) : 0;
-      var near = far2 < 110 * 110;
-      runOverPeds(q);
-      fxUpdate(q, dt, near);
-      visuals(q, dt, near, tod, far2);
-      if ((q.dead && q.deadTime > 60 && far2 > 900) || (q.sunk && q.deadTime > 8)) {
-        disposeVehicle(q);
-        list.splice(k, 1);
+    for (let i = list.length - 1; i >= 0; i--) {
+      const v = list[i];
+      waterCheck(v, dt);
+      v.engineOn = !v.dead && !(v.sinkT > 0) && !v.fallen;
+      const d2 = pp ? distance2(v.pos, pp) : 0, near = d2 < 110 * 110;
+      runOverPeds(v);
+      fxUpdate(v, dt, near);
+      visuals(v, dt, near, tod, d2);
+      if ((v.dead && v.deadTime > 60 && d2 > 900) || (v.sunk && v.deadTime > 8)) {
+        disposeVehicle(v);
+        list.splice(i, 1);
       }
     }
     for (let i = 0; i < remoteVisuals.length; i++) syncRemote(remoteVisuals[i]);
     writeGlows(list);
     // keep player in sync with vehicle
-    var pv = st.player?.vehicle;
-    if (pv) {
-      if (pv.dead) { st.player.vehicle = null; }
-      else {
-        st.player.pos?.copy(pv.pos);
-        st.player.yaw = pv.yaw;
-      }
+    const player = st.player, pv = player?.vehicle;
+    if (pv?.dead) player.vehicle = null;
+    else if (pv) {
+      player.pos?.copy(pv.pos);
+      player.yaw = pv.yaw;
     }
     // player headlight spot
     if (spot) {
-      var on = pv && !pv.dead && isDark(tod);
-      spot.intensity += ((on ? 180 : 0) - spot.intensity) * min(1, dt * 8);
+      const on = pv && !pv.dead && isDark(tod);
+      spot.intensity = lerp(spot.intensity, on ? 180 : 0, min(1, dt * 8));
       if (pv) {
-        var fx = sin(pv.yaw), fz = cos(pv.yaw);
-        spot.position.set(pv.pos.x + fx * pv.length * 0.45, pv.pos.y + 0.8, pv.pos.z + fz * pv.length * 0.45);
-        spotTarget.position.set(pv.pos.x + fx * 22, pv.pos.y, pv.pos.z + fz * 22);
+        const { x, y, z } = pv.pos, fx = sin(pv.yaw), fz = cos(pv.yaw);
+        spot.position.set(x + fx * pv.length * .45, y + .8, z + fz * pv.length * .45);
+        spotTarget.position.set(x + fx * 22, y, z + fz * 22);
       }
     }
     // particles / skids / debris
     if (Game.renderer && Game.camera) {
-      var rh = Game.renderer.domElement ? Game.renderer.domElement.height : 800;
+      const rh = Game.renderer.domElement?.height ?? 800;
       camScale = rh / (2 * Math.tan((Game.camera.fov || 60) * PI / 360));
     }
     for (let i = 0; i < systems.length; i++) {
@@ -2330,9 +2325,8 @@
     if (Game.scene?.environment) onEnvReady();
   }
   function syncRemote({ mesh, info }) {
-    const pos = mesh.position;
     syncBodyEnv(info);
-    updateContactShadow(info, pos, groundAt(pos.x, pos.z), false);
+    updateContactShadow(info, mesh.position);
   }
 
   // Multiplayer models do not participate in local physics.
