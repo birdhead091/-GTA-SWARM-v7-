@@ -278,14 +278,140 @@
     ]
   };
 
+  // v8.10 effects adapted from guo11223344 @ 09d9afc, using v7's shared buses.
+  const noiseBurst = (out, dur, type, f0, f1, peak, a, delay = 0) =>
+    noiseAt(out, now() + delay, dur, type, f0, f1, peak, a);
+  const thump = (out, f0, f1, dur, peak, type, delay = 0) =>
+    toneAt(out, type, f0, now() + delay, dur, peak, f1, .003);
+  let stepSynced = -Infinity, beepT = 0, sputT = 0;
+  function surfaceNow() {
+    var p = G && G.state && G.state.player;
+    if (!p || !p.pos) return 'concrete';
+    if (inWaterAt(p.pos.x, p.pos.z)) return 'water';
+    var rn = fin(G.state.weather && G.state.weather.rain, 0);
+    if (rn > 0.5) return 'wet';
+    if (G.world && typeof G.world.surfaceAt === 'function') {
+      try { var sa = G.world.surfaceAt(p.pos.x, p.pos.z); if (sa === 'grass' || sa === 'sand') return sa; if (sa === 'road' || sa === 'sidewalk') { return (zTarget === 'industrial') ? 'metal' : 'concrete'; } } catch (e) {}
+    }
+    var z = zTarget || 'city';
+    if (z === 'beach') return 'sand';
+    if (z === 'suburb' || z === 'swamp' || z === 'forest' || z === 'park') return 'grass';
+    if (z === 'industrial') return 'metal';
+    return 'concrete';
+  }
+  function sfxFootstep(run, surf) {
+    if (!ctx) return;
+    var sp = spatial(null, 0.1, false, null, 0.8 + 0.5 * fin(+run, 0)); if (!sp) return;
+    var o = sp.node, f = 900 + Math.random() * 300;
+    surf = surf || surfaceNow();
+    if (surf === 'grass') { noiseBurst(o, 0.09, 'bandpass', 1600, 700, 0.1, 0.01, 0); }
+    else if (surf === 'sand') { noiseBurst(o, 0.13, 'lowpass', 2200, 500, 0.12, 0.02); }
+    else if (surf === 'wet' || surf === 'water') { noiseBurst(o, 0.1, 'bandpass', 1400 + Math.random() * 500, 500, 0.14, 0.004); if (Math.random() < 0.5) toneAt(o, 'sine', 700 + Math.random() * 500, ctx.currentTime + 0.03, 0.04, 0.025, null, 0.002); }
+    else if (surf === 'metal') { noiseBurst(o, 0.06, 'highpass', 2500, 2000, 0.1, 0.002); toneAt(o, 'triangle', 420 + Math.random() * 120, ctx.currentTime, 0.1, 0.04, null, 0.002); thump(o, 140, 70, 0.05, 0.1, 'sine'); }
+    else { noiseBurst(o, 0.07, 'lowpass', f, 300, 0.12, 0.003); noiseBurst(o, 0.02, 'highpass', 3200, 3200, 0.04, 0.001); }
+  }
+  // ---------- v8: weapon events (weaponSfx) ----------
+  let flameLoop;
+  function stopFlame() {
+    if (!flameLoop) return;
+    const { s, g } = flameLoop;
+    flameLoop = null;
+    g.gain.cancelScheduledValues(now());
+    sT(g.gain, 0, 0.04);
+    s.stop(now() + 0.25);
+  }
+  function startFlame() {
+    if (!ctx || flameLoop) return;
+    const s = noiseSrc(true, 0), g = gain(0);
+    chain(s, filt('bp', 500, .8), filt('lp', 2500), g, sfxBus);
+    sT(g.gain, .4, .025);
+    flameLoop = { s, g };
+  }
+  function sfxWeapon(e) {
+    if (!ctx || !e) return;
+    var k = e.kind, t = ctx.currentTime, sp, o;
+    var id = String(e.id || '');
+    if (k === 'flame') { if (e.on) startFlame(); else stopFlame(); return; }
+    sp = spatial(e.pos, 0.5, false, null, 0.9); if (!sp) return; o = sp.node;
+    switch (k) {
+      case 'draw': noiseBurst(o, 0.05, 'bandpass', 2200, 1600, 0.12, 0.002); thump(o, 260, 160, 0.04, 0.12, 'square'); break;
+      case 'dry': toneAt(o, 'square', 1400, t, 0.02, 0.1, null, 0.001); noiseBurst(o, 0.03, 'highpass', 4000, 4000, 0.08); break;
+      case 'reload': noiseBurst(o, 0.05, 'bandpass', 1800, 1200, 0.18, 0.002); thump(o, 300, 150, 0.05, 0.14, 'square'); break;
+      case 'reload2': noiseBurst(o, 0.04, 'bandpass', 2400, 1800, 0.18, 0.002); toneAt(o, 'triangle', 900, t, 0.03, 0.06, null, 0.001); break;
+      case 'reload3': noiseBurst(o, 0.07, 'bandpass', 1500, 900, 0.22, 0.002); thump(o, 220, 90, 0.07, 0.2, 'square'); noiseBurst(o, 0.03, 'highpass', 3500, 3500, 0.12, 0.001, 0.06); break;
+      case 'bolt': noiseBurst(o, 0.05, 'bandpass', 2600, 2000, 0.22, 0.002, 0.28); thump(o, 500, 260, 0.04, 0.16, 'square', 0.3); noiseBurst(o, 0.05, 'bandpass', 1900, 1300, 0.25, 0.002, 0.5); thump(o, 380, 200, 0.05, 0.16, 'square', 0.52); break;
+      case 'swing': noiseBurst(o, 0.2, 'bandpass', 500, 2400, 0.28, 0.04); if (id === 'machete') toneAt(o, 'sine', 2800, t + 0.03, 0.12, 0.03, 1800, 0.004); break;
+      case 'punch': case 'hitflesh': thump(o, 130, 45, 0.11, 0.7, 'sine'); noiseBurst(o, 0.07, 'lowpass', 1400, 300, 0.4); if (k === 'hitflesh') noiseBurst(o, 0.05, 'lowpass', 700, 200, 0.3, 0.002, 0.03); break;
+      case 'hitveh': noiseBurst(o, 0.12, 'bandpass', 1800, 700, 0.4); toneAt(o, 'triangle', 360, t, 0.25, 0.15, 220, 0.002); toneAt(o, 'sine', 990, t, 0.3, 0.06, 700, 0.002); break;
+      case 'clang': toneAt(o, 'triangle', 1300 + Math.random() * 400, t, 0.35, 0.12, null, 0.001); toneAt(o, 'sine', 2900, t, 0.2, 0.05, null, 0.001); noiseBurst(o, 0.03, 'highpass', 4000, 4000, 0.25); break;
+      case 'throwwind': noiseBurst(o, 0.18, 'bandpass', 400, 1200, 0.12, 0.04); break;
+      case 'pin': noiseBurst(o, 0.03, 'highpass', 4200, 4200, 0.22, 0.001); toneAt(o, 'triangle', 2400, t + 0.02, 0.08, 0.1, 1700, 0.001); thump(o, 200, 120, 0.04, 0.12, 'square', 0.12); break;
+      case 'light': noiseBurst(o, 0.4, 'bandpass', 1200, 3000, 0.1, 0.02); break;
+      case 'bounce': toneAt(o, 'triangle', 700 + Math.random() * 200, t, 0.08, 0.12, 420, 0.001); noiseBurst(o, 0.03, 'bandpass', 3000, 2000, 0.12); break;
+      case 'smoke': noiseBurst(o, 1.6, 'bandpass', 3500, 900, 0.3, 0.02); noiseBurst(o, 0.05, 'lowpass', 900, 300, 0.4); thump(o, 160, 60, 0.15, 0.4, 'sine'); break;
+      case 'flash': noiseBurst(o, 0.2, 'highpass', 3000, 3000, 0.8, 0.001); toneAt(o, 'sine', 3200, t, 1.8, 0.1, 3000, 0.003); thump(o, 200, 40, 0.2, 0.7, 'sine'); break;
+      case 'bottle': noiseBurst(o, 0.12, 'highpass', 4500, 3000, 0.4, 0.001); for (var i = 0; i < 4; i++) toneAt(o, 'sine', 3000 + Math.random() * 4000, t + 0.01 + Math.random() * 0.15, 0.06, 0.05, null, 0.001); break;
+      case 'ignite': noiseBurst(o, 0.5, 'lowpass', 1800, 300, 0.45, 0.01); thump(o, 100, 40, 0.3, 0.5, 'sine'); noiseBurst(o, 1.4, 'bandpass', 900, 500, 0.12, 0.2, 0.1); break;
+      case 'syringe': noiseBurst(o, 0.08, 'bandpass', 3000, 2000, 0.1, 0.002); toneAt(o, 'triangle', 1800, t + 0.05, 0.05, 0.05, null, 0.002); break;
+      case 'inject': thump(o, 300, 200, 0.05, 0.12, 'square'); toneAt(o, 'sine', 880, t + 0.08, 0.3, 0.1, 1320, 0.01); toneAt(o, 'sine', 1320, t + 0.2, 0.3, 0.08, null, 0.01); break;
+    }
+  }
   function weaponKind(e) {
     let w = e?.weapon;
     if (w && typeof w === 'object') w = w.id || w.name;
     w = String(w || G?.player?.weapon?.id || G?.player?.weapon?.name || 'pistol').toLowerCase();
-    return /fist|punch|melee/.test(w) ? 'punch' : /smg|uzi|rifle/.test(w) ? 'smg' : w.includes('shot') ? 'shotgun' : 'pistol';
+    if (w.indexOf('fist') >= 0 || w.indexOf('punch') >= 0 || w.indexOf('melee') >= 0) return 'punch';
+    if (w.indexOf('bat') >= 0 || w.indexOf('machete') >= 0 || w.indexOf('crowbar') >= 0) return 'swing';
+    if (w.indexOf('sniper') >= 0) return 'sniper';
+    if (w.indexOf('rocket') >= 0) return 'rocket';
+    if (w.indexOf('glauncher') >= 0 || w.indexOf('gren') >= 0) return 'glauncher';
+    if (w.indexOf('flam') >= 0) return 'flame';
+    if (w.indexOf('uzi') >= 0) return 'uzi';
+    if (w.indexOf('rifle') >= 0) return 'rifle';
+    if (w.indexOf('smg') >= 0) return 'smg';
+    if (w.indexOf('shot') >= 0) return 'shotgun';
+    return 'pistol';
   }
-  const sfxShoot = (e) => {
-    const k = weaponKind(e), sp = playRecipe(k, e?.pos, k === 'shotgun' ? 1 : 0.4, k === 'shotgun');
+  function sfxShoot(e) {
+    if (!ctx) return;
+    var k = weaponKind(e);
+    if (k === 'flame' || k === 'swing') return;
+    if (e && e.silenced && k !== 'punch' && k !== 'rocket' && k !== 'glauncher') {   // v8.5 消音器：悶、小聲、短
+      var ssp = spatial(e.pos, 0.25, false, null, 0.3); if (!ssp) return;
+      var so = ssp.node, big = k === 'shotgun' || k === 'sniper' || k === 'rifle';
+      noiseBurst(so, big ? 0.14 : 0.09, 'lowpass', big ? 1700 : 2300, 260, big ? 0.38 : 0.3);
+      noiseBurst(so, 0.03, 'bandpass', 3200, 1800, 0.07);
+      thump(so, big ? 120 : 170, 55, 0.07, big ? 0.3 : 0.2, 'triangle');
+      thump(so, 900, 420, 0.02, 0.1, 'square', 0.03);   // 機匣喀嗒聲
+      return;
+    }
+    if (!['uzi', 'rifle', 'sniper', 'rocket', 'glauncher'].includes(k)) return basicShot(e, k);
+    const sp = spatial(e?.pos, 1, k !== 'uzi' && k !== 'rifle');
+    if (!sp) return;
+    const o = sp.node;
+    if (k === 'uzi') {
+      noiseBurst(o, 0.06, 'lowpass', 8000, 900, 0.5);
+      noiseBurst(o, 0.025, 'highpass', 5500, 5500, 0.4);
+      thump(o, 420, 130, 0.045, 0.35, 'square');
+    } else if (k === 'rifle') {
+      noiseBurst(o, 0.22, 'lowpass', 6500, 380, 0.75);
+      noiseBurst(o, 0.04, 'highpass', 4000, 4000, 0.45);
+      thump(o, 180, 45, 0.14, 0.7, 'triangle');
+    } else if (k === 'sniper') {
+      noiseBurst(o, 0.9, 'lowpass', 5200, 120, 1.0, 0.002);
+      noiseBurst(o, 0.06, 'highpass', 3500, 3500, 0.6);
+      thump(o, 120, 28, 0.5, 1.0, 'sine');
+      noiseBurst(o, 1.2, 'bandpass', 700, 180, 0.25, 0.05, 0.08); // distant echo
+    } else if (k === 'rocket' || k === 'glauncher') {
+      var big = k === 'rocket';
+      noiseBurst(o, big ? 0.9 : 0.35, 'lowpass', big ? 3000 : 2200, 160, big ? 0.9 : 0.7, 0.004);
+      thump(o, big ? 110 : 150, 32, big ? 0.5 : 0.25, 0.9, 'sine');
+      if (big) noiseBurst(o, 1.4, 'bandpass', 1400, 400, 0.35, 0.05, 0.1); // motor whoosh
+      else thump(o, 700, 300, 0.08, 0.3, 'square', 0.02); // thunk
+    }
+  }
+  const basicShot = (e, k) => {
+    const sp = playRecipe(k, e?.pos, k === 'shotgun' ? 1 : 0.4, k === 'shotgun');
     if (!sp) return;
     if (k === 'punch' && rand() < 0.5) noiseAt(sp.node, now() + 0.02, 0.05, 'bp', 2200, 1200, 0.15);
     else if (k === 'pistol' && rand() < 0.6) toneAt(sp.node, 'sin', 3900 + rand() * 900, now() + 0.28, 0.06, 0.05);
@@ -568,10 +694,69 @@
     chain(noiseSrc(true, 0), filt('hp', 700), lr, gr, ambBus);
     rain = { lp: lr, g: gr };
     const hAM = makeAM(11, 0.5, 0.5, 'tri'), hg = gain(0), hp = mkPan(0);
-    chain(noiseSrc(true, 0), filt('lp', 320, 1), hAM.am);
-    chain(osc('sin', 62), gain(0.35), hAM.am);
+    const f = filt('lp', 320, 1), o = osc('sin', 62);
+    chain(noiseSrc(true, 0), f, hAM.am);
+    chain(o, gain(0.35), hAM.am);
     chain(hAM.am, hg, hp, sfxBus);
-    heli = { g: hg, p: hp, lfo: hAM.lfo };
+    heli = { f, o, g: hg, p: hp, lfo: hAM.lfo };
+  }
+  let flight;
+  function stopFlight() {
+    if (!flight) return;
+    for (const g of flight.outputs) sT(g.gain, 0, .025);
+    for (const src of flight.sources) src.stop(now() + .15);
+    flight = null;
+  }
+  function updateFlight(v, kind, speed, player) {
+    let pan = 0, power = clamp(fin(v?.thr, 0), 0, 1), level = 0;
+    if (kind === 'jet') level = .12 + .3 * power + .05 * min(1, speed / 100);
+    else if (kind !== 'plane') {
+      const dist = nearest(Game.state.helis, player?.pos, false, true);
+      if (dist >= 500) return stopFlight();
+      place(_nearPos);
+      kind = 'jet';
+      pan = _pan;
+      power = .8;
+      speed = 90;
+      level = .55 / (1 + dist / 70);
+    }
+    if (flight?.kind !== kind) {
+      stopFlight();
+      const noise = noiseSrc(true, 0);
+      if (kind === 'plane') {
+        const motor = motorSynth('saw', 40, 'sq', 80, .4, 'lp', 600, 2, [24, .3, .7]);
+        const air = gain(0), bp = filt('bp', 800, .6);
+        chain(noise, bp, air, sfxBus);
+        flight = { kind, motor, air, bp, sources: [noise, motor.o1, motor.o2, motor.lfo], outputs: [air, motor.g] };
+      } else {
+        const g = gain(0), p = mkPan(0), lp = filt('lp', 600, .8), w = osc('sin', 900), wg = gain(0);
+        const rumble = osc('saw', 38), burn = noiseSrc(true, 0), ab = gain(0);
+        chain(noise, filt('hp', 70), lp, gain(.7), g, p, sfxBus);
+        chain(w, wg, g);
+        chain(rumble, filt('lp', 160), gain(.35), g);
+        chain(burn, filt('bp', 1800, .5), ab, g);
+        flight = { kind, g, p, lp, w, wg, rumble, ab, sources: [noise, w, rumble, burn], outputs: [g] };
+      }
+    }
+    if (kind === 'plane') {
+      const { motor, air, bp } = flight, r = clamp(fin(v.rotorSpeed, power), 0, 1.1);
+      sT(motor.o1.frequency, 34 + r * 58, .1);
+      sT(motor.o2.frequency, (34 + r * 58) * 2.01, .1);
+      sT(motor.lfo.frequency, 12 + r * 38, .1);
+      sT(motor.f.frequency, 350 + r * 900 + speed * 6, .1);
+      sT(motor.g.gain, .05 + .13 * r, .12);
+      sT(bp.frequency, 500 + speed * 14, .15);
+      sT(air.gain, .01 + min(1, speed / 50) * .05 * (1 + r), .2);
+    } else {
+      const { g, p, lp, w, wg, rumble, ab } = flight;
+      sT(g.gain, level, .15);
+      sT(lp.frequency, 380 + power * 2300 + speed * 4, .12);
+      sT(w.frequency, 700 + power * 2000, .12);
+      sT(wg.gain, .01 + .035 * power, .12);
+      sT(rumble.frequency, 30 + power * 26, .12);
+      sT(ab.gain, max(0, power - .85) * 3.2, .2);
+      sT(p?.pan, pan, .1);
+    }
   }
   function buildBoat() {
     const m = motorSynth('saw', 55, 'tri', 110, 0.6, 'lp', 500, 3, [14, 0.35, 0.65, 'sin']);
@@ -638,6 +823,10 @@
     const ty = String(v.type || '').toLowerCase();
     try { if (Game.vehicle?.isBoat?.(v.type)) return 'boat'; } catch {}
     if (v.isBoat || /boat|jetski|dinghy|speeder/.test(ty)) return 'boat';
+    if (v.spec?.heli || ty === 'helicopter') return 'heli';
+    if (v.spec?.jet || ty === 'jet') return 'jet';
+    if (v.spec?.air || v.spec?.plane || ty === 'plane') return 'plane';
+    if (ty === 'atv') return 'bike';
     try { if (Game.vehicle?.isBike?.(v.type)) return 'bike'; } catch {}
     if (v.isBike || /bike|moto|scooter|chopper/.test(ty)) return 'bike';
     return (/convert|cabrio/.test(ty) || v.convertible || v.openTop) ? 'convertible' : 'car';
@@ -653,13 +842,13 @@
   function inWaterAt(x, z) {
     try { return !!Game.world?.isWater?.(x, z); } catch { return false; }
   }
-  function nearest(list, ppos, copOnly) {
+  function nearest(list, ppos, copOnly, jet = false) {
     let best = 9999;
     _nearPos = null;
     if (!list || !ppos) return best;
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
-      if (!it || it.dead || (copOnly && !it.isCop)) continue;
+      if (!it || it.dead || it.alive === false || (copOnly ? !it.isCop : !!it.isJet !== jet)) continue;
       const pos = it.pos || (!copOnly && it.mesh?.position);
       if (!pos) continue;
       const d = distXZ(pos, ppos);
@@ -796,8 +985,15 @@
       }
     }
 
+    if (!st.paused && v?.maxHp > 0 && v.hp < .25 * v.maxHp &&
+        ['car', 'convertible', 'bike'].includes(vk) && (sputT -= dt) <= 0) {
+      sputT = rnd(.25, .8);
+      const motor = vk === 'bike' ? bike : eng;
+      sT(motor?.g.gain, .01, .015);
+      noiseBurst(sfxBus, .08, 'lp', 500, 120, .12, .004);
+    }
     let sq = 0;
-    if (v && vk !== 'boat') {
+    if (v && ['car', 'convertible', 'bike'].includes(vk)) {
       const c = v.control || EMPTY_OBJ;
       const hb = (Game.input?.keys?.Space && v.driver === 'player') ? 1 : 0;
       const turn = abs(fin(c.steer, 0)) * min(1, spd / 25), brk = fin(c.brake, 0) * min(1, spd / 20);
@@ -807,12 +1003,25 @@
     sT(squeal.g.gain, min(0.22, sq * 0.22), 0.05);
 
     const vs = st.vehicles || EMPTY_ARR;
+    if (!st.paused && p?.pos && (beepT -= dt) <= 0) {
+      let hazard, distance = 45;
+      for (const q of vs) {
+        if (!q?.burning || q.dead || !q.pos) continue;
+        const d = distXZ(q.pos, p.pos);
+        if (d < distance) { hazard = q; distance = d; }
+      }
+      beepT = hazard ? .2 + .35 * clamp(fin(hazard.burnT, 0) / 9, 0, 1) : .3;
+      if (hazard) withSpatial(hazard.pos, .3, false, o => {
+        toneAt(o, 'sq', 1500, t, .09, .16);
+        toneAt(o, 'sq', 1500, t + .14, .09, .16);
+      });
+    }
     for (let k = 0; k < 3; k++) sqPool[k].score = 0;
     for (let k = 0; k < vs.length; k++) {
       const ov = vs[k];
       if (!ov || ov === v || ov.dead || !ov.pos) continue;
       const os = abs(fin(ov.speed, 0));
-      if (os < 6 || vKind(ov) === 'boat') continue;
+      if (os < 6 || !['car', 'convertible', 'bike'].includes(vKind(ov))) continue;
       const oc = ov.control || EMPTY_OBJ;
       const amt = max(abs(fin(oc.steer, 0)) * min(1, os / 25) - 0.5, fin(oc.brake, 0) * 0.7 * min(1, os / 20) - 0.15, 0);
       if (amt <= 0) continue;
@@ -857,6 +1066,12 @@
       hv = hd > 400 ? 0 : 0.55 / (1 + hd / 50);
       hpan = _pan;
     }
+    const flying = vk === 'heli', r = clamp(fin(v?.rotorSpeed, 1), 0, 1.2), lift = abs(fin(v?.climb, 0)) / 12;
+    if (flying) { hv = max(hv, .75 * min(1, r * 1.3)); hpan = 0; }
+    sT(heli.lfo.frequency, flying ? 4 + r * 9 + lift * 2.5 : 11, .1);
+    sT(heli.o.frequency, flying ? 28 + r * 36 + lift * 8 : 62, .1);
+    sT(heli.f.frequency, flying ? 220 + r * 240 + lift * 120 : 320, .1);
+    updateFlight(v, vk, spd, p);
     sT(heli.g.gain, hv * (v ? 0.6 : 1), 0.2);
     if (heli.p) sT(heli.p.pan, hpan, 0.1);
 
@@ -914,15 +1129,14 @@
     if (slowAmt < 0.01 && sTgt === 0) slowAmt = 0;
     slowDetune = -350 * slowAmt;
     if (slowLP) sT(slowLP.frequency, 20000 * Math.pow(900 / 20000, slowAmt), 0.05);
-    if (p?.pos && !v && !swimming) {
+    if (p?.pos && !v && !swimming && t - stepSynced > .8) {
       if (hasStepPos) {
         const dd = distXZ(p.pos, stepPos);
         if (dd < 3 && (p.pos.y || 0) < 0.3) {
           const stride = (Game.input?.keys?.ShiftLeft || Game.input?.keys?.ShiftRight) ? 2.2 : 1.5;
           if ((stepDist += dd) > stride) {
             stepDist = 0;
-            const spF = spatial(null, 0.1);
-            if (spF) noiseAt(spF.node, t, 0.07, 'lp', 900 + rand() * 300, 300, 0.12, 0.003);
+            sfxFootstep(stride > 2);
           }
         } else stepDist = 0;
       }
@@ -1179,6 +1393,8 @@
         musicTimer = setInterval(musicTick, 90);
       }
     } catch {
+      tryOr(() => ctx?.close());
+      sg.length = sqPool.length = 0;
       ctx = null;
     }
   }
@@ -1241,13 +1457,25 @@
       ensureCtx();
       api.ctx = ctx;
     },
+    weaponSfx: sfxWeapon,
+    footstep(e) {
+      if (!ctx) return;
+      stepSynced = now();
+      stepDist = 0;
+      sfxFootstep(e?.run, e?.surface);
+    },
+    vehicleBurning: e => withSpatial(e?.vehicle?.pos, 2, false, o => {
+      noiseBurst(o, .7, 'bp', 600, 1800, .35, .02);
+      thump(o, 120, 50, .4, .5, 'sin');
+    }),
+    netStatus(e) { if (e?.status !== 'online') { stopFlame(); if (!Game.state.player?.vehicle) stopFlight(); } },
     shoot: sfxShoot, hit: sfxHit, vehicleCrash: sfxCrash, explosion: sfxExplosion,
     glassBreak: sfxGlass, honk: sfxHonk, pedKilled: sfxScream, busted: stingBusted,
     missionComplete: stingMission, storyDialogue: sfxBabble, cash: sfxRegister,
     characterSwitched: sfxSwitch, pause: syncAudioActive,
-    vehicleEntered: () => playRecipe('door', null, 0.3),
-    vehicleExited: () => playRecipe('door', null, 0.3),
-    playerDied: () => { if (ctx) playLayers(sfxBus, now(), RECIPES.died); },
+    vehicleEntered() { stopFlame(); playRecipe('door', null, 0.3); },
+    vehicleExited() { stopFlight(); if (heli) sT(heli.g.gain, 0, .04); playRecipe('door', null, 0.3); },
+    playerDied: () => { stopFlame(); stopFlight(); if (ctx) playLayers(sfxBus, now(), RECIPES.died); },
     missionFailed: () => { if (ctx) playLayers(sfxBus, now() + 0.02, RECIPES.failed); },
     gameSaved: () => { if (ctx) playLayers(sfxBus, now() + 0.02, RECIPES.saved); },
     socialPost: () => { if (Game.state?.running) sfxDing(); },
@@ -1283,7 +1511,7 @@
       if (!ctx) return;
       try {
         G = game || G || Game;
-        if (!G.state?.running) return;
+        if (!G.state?.running) { stopFlame(); stopFlight(); return; }
         updateCam();
         updateContinuous(dt);
       } catch {}
