@@ -928,6 +928,7 @@
     }
     // ---- swimming
     if (mode === 'swim' && o.swimming && o.alive !== false) {
+      const TAU = 2 * Math.PI;
       o.ph = (o.ph || 0) + dt * 3.4; var sw = o.ph;
       rootX = 1.38; rootY = 0;
       uaL = -(sw % TAU); uaR = -((sw + Math.PI) % TAU); faL = -0.35; faR = -0.35; zL = -0.1; zR = 0.1;
