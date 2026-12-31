@@ -515,7 +515,10 @@
     var w=img.width, h=img.height, ctx=canvas2d(w,h);
     ctx.drawImage(img,0,0);
     var pixels=ctx.getImageData(0,0,w,h), d=pixels.data, sum=0, i;
-    for (i=0;i<d.length;i+=4) sum+=(d[i]=d[i]*.2126+d[i+1]*.7152+d[i+2]*.0722);
+    for (i=0;i<d.length;i+=4) {
+      d[i]=d[i]*.2126+d[i+1]*.7152+d[i+2]*.0722;
+      sum+=d[i];
+    }
     var mean=sum/(w*h);
     for (i=0;i<d.length;i+=4) d[i]=d[i+1]=d[i+2]=235+contrast*(d[i]-mean);
     ctx.putImageData(pixels,0,0);

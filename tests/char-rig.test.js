@@ -17,6 +17,25 @@ assert.strictEqual(handlers.size, 1);
 const R = Game.charRig;
 assert.strictEqual(T.REVISION, '128');
 
+// Fabric contrast uses the mean of the quantized grayscale pixels.
+{
+  const data = new Uint8ClampedArray([0,0,0,255, 8,0,0,255]);
+  const document = { createElementNS() {}, createElement() {
+    return { getContext() { return {
+      canvas: this, drawImage() {}, putImageData(img) { this.canvas.pixels = img.data; },
+      createImageData: (w,h) => ({data:new Uint8ClampedArray(w*h*4)}),
+      getImageData: () => ({data:data.slice()})
+    }; } };
+  } };
+  class ImageLoader {
+    load(url, onLoad) { onLoad({width:2,height:1}); }
+  }
+  const window = { THREE: {...T,ImageLoader}, Game: {}, document };
+  vm.runInNewContext(source, {window});
+  const cotton = window.Game.charRig.getMaterials(false)[3].map.image;
+  assert.deepStrictEqual(Array.from(cotton.pixels), [234,234,234,255, 236,236,236,255]);
+}
+
 function validate(g, max = 7) {
   const a = g.attributes;
   assert(a.position.count > 0 && g.groups.length);
