@@ -567,7 +567,7 @@
   }
   const refreshBest = () => text(el.best, best > 0 ? '最高現金：$' + fmt(best) : '尚無紀錄，快來創一個吧！');
   function refreshMenu() {
-    const saved = hasSave();
+    const saved = hasSave() || G.player?.hasArmsProgress?.();
     toggle(el.contBtn, 'hide', !saved);
     if (!saved && !menuSel) menuSel = 1;
     syncMenu();
@@ -579,6 +579,8 @@
     if (i === 3) return el.ctl.classList.toggle('on');
     if (i === 2) return openMp();
     if (i === 1) { // 新遊戲
+      if ((hasSave() || G.player?.hasArmsProgress?.()) &&
+          !window.confirm('確定開始新遊戲？劇情、武器、彈藥與服裝將重設，永久武器附件會保留。')) return;
       tryOr(() => G.story?.reset?.());
       var p = P();
       if (p && hasSaveLoaded) {

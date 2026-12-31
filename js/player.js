@@ -56,6 +56,7 @@
   wdef({ id: 'flashbang', name: '閃光彈', kind: 'throw', type: 'throw', slot: 6, cls: 'flash', ammoKey: 'flash', clip: 1, max: 1, delay: 0.9, reload: 0.5, dmg: 0, vdmg: 0, shake: 0, price: 60, ammoPrice: 180, fuse: 1.6, R: 16 });
   wdef({ id: 'molotov', name: '燃燒瓶', kind: 'throw', type: 'throw', slot: 6, cls: 'molotov', ammoKey: 'molotov', clip: 1, max: 1, delay: 0.9, reload: 0.5, dmg: 0, vdmg: 0, shake: 0, price: 50, ammoPrice: 150, fuse: 6, R: 3.6 });
   wdef({ id: 'syringe', name: '醫療針', kind: 'heal', type: 'gadget', slot: 6, cls: 'syringe', ammoKey: 'syringe', clip: 1, max: 1, delay: 1.4, reload: 0.4, dmg: 0, vdmg: 0, shake: 0, price: 120, ammoPrice: 240, heal: 45 });
+  const startingWeapons = WDEFS.map(({ owned, clip }) => ({ owned, clip }));
   var wIndex = 1;
   var pool = {};      // ammo reserve per ammoKey
   for (var ak in AMMO) pool[ak] = AMMO[ak].start;
@@ -92,7 +93,8 @@
   var aimDir = new V3(), camR = new V3(), camU = new V3(), org = new V3(), mp = new V3(), pdir = new V3(), endP = new V3();
   var enterFrom = new V3();
   var initialized = false;
-  var slotMem = [0, 0, 2, 5, 3, 0, 0];  // last weapon index used per slot (keys 1-6)
+  const startingSlots = [0, 0, 2, 5, 3, 0, 0];
+  var slotMem = startingSlots.slice();  // last weapon index used per slot (keys 1-6)
   // v8 combat state
   var meleeT = 0, meleeDur = 0.4, meleeHitDone = true, meleeStyle = 0, meleeCombo = 0, meleeLast = -9, meleeW = null;
   var throwT = 0, throwCharge = 0, throwHeld = false, throwW = null, throwReleased = true;
@@ -1405,6 +1407,27 @@
       for (i = 0; i < CHL.length; i++) { o.outfits[CHL[i].id] = CHL[i].owned; o.cur[CHL[i].id] = CHL[i].outfits[CHL[i].outfit].id; }
       s.setItem(SAVE_KEY, JSON.stringify(o));
     } catch (e) {}
+  }
+  P.hasArmsProgress = () => WDEFS.some((w, i) => w.owned !== startingWeapons[i].owned)
+    || Object.keys(AMMO).some(k => pool[k] !== AMMO[k].start)
+    || CHL.some(ch => ch.owned.length > 1 || ch.outfit !== 0);
+  function resetArms() {
+    // Attachments are permanent. Reset only the campaign fields in the shared save.
+    closeWheel(false);
+    slotMem = startingSlots.slice();
+    WDEFS.forEach((w, i) => Object.assign(w, startingWeapons[i]));
+    for (const k in AMMO) pool[k] = AMMO[k].start;
+    syncUnlocked();
+    for (const ch of CHL) {
+      ch.wIndex = 1;
+      ch.owned = [ch.outfits[0].id];
+      ch.outfit = ch.outfitSeed = 0;
+      ch.preview = null;
+      applyLook(ch);
+    }
+    setWeapon(1, true);
+    refreshWheelSlots();
+    saveArms();
   }
   function loadArms() {
     var s = ls(); if (!s) return;
@@ -3620,7 +3643,7 @@
         syncWeapon();
       }],
       ['interiorEnter', resetPosition], ['interiorExit', resetPosition],
-      ['start', onStart], ['settingsChanged', applyShadowSettings],
+      ['start', onStart], ['gameReset', resetArms], ['settingsChanged', applyShadowSettings],
       ['pause', d => { if (d?.paused && WW.open) closeWheel(false); }],
       ['explosion', onExplosion], ['vehicleCrash', onCrash], ['vehicleExited', onVehicleExited],
       ['bikeFall', () => {
