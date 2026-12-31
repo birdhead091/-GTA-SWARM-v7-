@@ -5,9 +5,8 @@
  */
 (function () {
   'use strict';
-  const root = (typeof window !== 'undefined') ? window : globalThis;
-  const Game = root.Game = root.Game || { modules: {}, state: {} };
-  const { clamp, smooth, mkRng, assetUrl, linCol, s2l, bindEvents } = Game.u;
+  const Game = (typeof window !== 'undefined' ? window : globalThis).Game;
+  const { clamp, lerp, smooth, mkRng, assetUrl, linCol, s2l, bindEvents } = Game.u;
   const { GeomBuilder, makeCanvas, makeRadialTex } = Game.gfx;
 
   // ---------- constants ----------
@@ -32,6 +31,7 @@
   const dr = (a, b) => a + drnd() * (b - a);
   const rPick = (arr, fn) => arr[Math.floor((fn || rnd)() * arr.length)];
   const hex = (h) => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255];
+  const rgb = (color) => typeof color === 'number' ? hex(color) : color;
   const mulc = (c, f) => [c[0] * f, c[1] * f, c[2] * f];
   const P = (x, z) => ({ x, z });
   const inR = (r, x, z) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
@@ -49,15 +49,11 @@
   ].map(([id, name, nameZh, type, minX, maxX, minZ, maxZ]) => ({ id, name, nameZh, type, minX, maxX, minZ, maxZ }));
 
   function zoneAt(x, z) {
-    for (let i = 0; i < zones.length; i++) {
-      const Z = zones[i];
-      if (x >= Z.minX && x <= Z.maxX && z >= Z.minZ && z <= Z.maxZ) return Z;
-    }
     let best = null, bd = 1e18;
-    for (let i = 1; i < zones.length; i++) {
-      const Z = zones[i];
-      const dx = x < Z.minX ? Z.minX - x : (x > Z.maxX ? x - Z.maxX : 0);
-      const dz = z < Z.minZ ? Z.minZ - z : (z > Z.maxZ ? z - Z.maxZ : 0);
+    for (const Z of zones) {
+      if (x >= Z.minX && x <= Z.maxX && z >= Z.minZ && z <= Z.maxZ) return Z;
+      if (Z.id === 'causeway') continue;
+      const dx = x - clamp(x, Z.minX, Z.maxX), dz = z - clamp(z, Z.minZ, Z.maxZ);
       const d2 = dx * dx + dz * dz;
       if (d2 < bd) {
         bd = d2;
@@ -92,12 +88,13 @@
     ...MPIERS.map((mx) => ({ x0: mx - 1.5, x1: mx + 1.5, z0: -432, z1: -366, h: 0.25, k: 'pier' }))
   ];
 
-  function deckAt(x, z) {
-    for (let i = 0; i < decks.length; i++) if (inR(decks[i], x, z)) return decks[i];
+  function rectAt(rects, x, z) {
+    for (let i = 0; i < rects.length; i++) if (inR(rects[i], x, z)) return rects[i];
     return null;
   }
+  const deckAt = (x, z) => rectAt(decks, x, z);
   function rawWater(x, z) {
-    for (let i = 0; i < waterRects.length; i++) if (inR(waterRects[i], x, z)) return true;
+    if (rectAt(waterRects, x, z)) return true;
     for (let i = 0; i < waterCircles.length; i++) {
       const c = waterCircles[i], dx = x - c.x, dz = z - c.z;
       if (dx * dx + dz * dz < c.r * c.r) return true;
@@ -107,8 +104,8 @@
   const isWater = (x, z) => !deckAt(x, z) && rawWater(x, z);
 
   // ---------- generated map data ----------
-  const colliders = [], roads = [], blocks = [], lots = [], trees = [], palms = [], lamps = [], ramps = [], props = [];
-  const hotels = [], houses = [], warehouses = [], stacks = [], cranes = [], shacks = [], shopLots = [], stations = [], mboats = [];
+  const colliders = [], roads = [], blocks = [], lots = [], trees = [], palms = [], lamps = [], props = [];
+  const hotels = [], houses = [], warehouses = [], stacks = [], shacks = [], shopLots = [], stations = [], mboats = [];
   const reserved = [], sidewalkSegs = [], shops = [], safehouses = [];
 
   function addCollider(minX, maxX, minZ, maxZ, h, kind = 'building') {
@@ -194,9 +191,14 @@
     }
     roads.push(densify(offsetLine(RING, 5, true), 22));
     roads.push(densify(offsetLine(RING.slice().reverse(), 5, true), 22));
-    for (let r = 0; r < localRoads.length; r++) roads.push(uLoop(localRoads[r].pl, localRoads[r].lane));
+    for (const { pl, lane } of localRoads) roads.push(uLoop(pl, lane));
   }
-  const blockAt = (cx, cz) => blocks.find((b) => b.cx === cx && b.cz === cz) || null;
+  // genBlocks stores each column contiguously, on 100 m centers.
+  function blockAt(x, z) {
+    const i = Math.round(x / 100) + 3, j = Math.round(z / 100) + 3;
+    const block = blocks[i * 7 + j];
+    return block && Math.abs(x - block.cx) <= HALF && Math.abs(z - block.cz) <= HALF ? block : null;
+  }
 
   function genShops() {
     for (const D of SHOPDEF) {
@@ -210,7 +212,7 @@
       if (D.gas) {
         const kx0 = D.cx + sx * 3, kx1 = D.cx + sx * 11, kz0 = D.cz + D.sz * 6, kz1 = D.cz + D.sz * 20;
         const K = { x0: Math.min(kx0, kx1), x1: Math.max(kx0, kx1), z0: Math.min(kz0, kz1), z1: Math.max(kz0, kz1) };
-        const kzc = D.cz + D.sz * 13, ccx = D.cx + sx * 22, ccz = D.cz + D.sz * 17.5;
+        const kzc = D.cz + D.sz * 13, ccx = D.cx + sx * 22, ccz = zc;
         const pylon = { x: D.cx + sx * 31, z: D.cz + D.sz * 31 };
         addCollider(K.x0, K.x1, K.z0, K.z1, 4.5);
         for (const dx of [-6, 6]) {
@@ -271,13 +273,11 @@
     };
     houses.push(H);
     addCollider(H.x0, H.x1, H.z0, H.z1, H.h + 2.5);
-    if (yard && rnd() < 0.5) {
+    if (rnd() < 0.5) {
       const tx = xc + (rnd() < 0.5 ? -4.5 : 4.5);
       const tz = (yard.z0 + yard.z1) / 2 + (rnd() - 0.5) * 4;
-      if (!H.pool || Math.abs(tx - xc) > 4) {
-        trees.push({ x: tx, z: tz, s: rr(0.7, 1.0), g: rr(0.8, 1.1), t: 0 });
-        addFootprint(tx, tz, 0.45, 0.45, 4, 'tree');
-      }
+      trees.push({ x: tx, z: tz, s: rr(0.7, 1.0), g: rr(0.8, 1.1), t: 0 });
+      addFootprint(tx, tz, 0.45, 0.45, 4, 'tree');
     }
     if (rnd() < 0.5) {
       const px = xc + (rnd() < 0.5 ? -5 : 5), pz = front + fz * 2.2;
@@ -285,15 +285,12 @@
     }
   }
   function genSuburbBlock(B) {
-    const cx = B.cx, cz = B.cz;
-    for (let s = -1; s <= 1; s += 2) {
+    const { cx, cz } = B;
+    for (const s of [-1, 1]) {
       for (let k = -1; k <= 1; k++) {
         const xc = cx + k * 22, front = cz + s * 28;
-        const z0 = s < 0 ? front : front - 9, z1 = s < 0 ? front + 9 : front;
-        if (overlap(B.reserve, xc - 7, xc + 7, Math.min(z0, cz), Math.max(z1, cz))) continue;
-        const yard = s < 0
-          ? { x0: xc - 9, x1: xc + 9, z0: front + 9, z1: cz - 3 }
-          : { x0: xc - 9, x1: xc + 9, z0: cz + 3, z1: front - 9 };
+        if (overlap(B.reserve, xc - 7, xc + 7, Math.min(front, cz), Math.max(front, cz))) continue;
+        const yard = { x0: xc - 9, x1: xc + 9, z0: cz + s * 11 - 8, z1: cz + s * 11 + 8 };
         addHouse(xc, front, s, yard);
       }
     }
@@ -347,6 +344,7 @@
       }
     }
   }
+  const cranes = [-290, -180, -30, 60, 170];
   function genPort() {
     for (const [sx0, sx1] of [[-336, -259], [-241, 241]]) {
       for (const [a, b] of canalCut(sx0, sx1)) {
@@ -354,17 +352,14 @@
         for (let s = 0; s < n; s++) addWarehouse(a + s * w + 2.5, a + (s + 1) * w - 2.5, -396, -366);
       }
     }
-    const CR = [-290, -180, -30, 60, 170];
-    for (const xc of CR) {
-      cranes.push({ x: xc });
-      for (let k = -1; k <= 1; k += 2) {
-        addCollider(xc + k * 6 - 0.5, xc + k * 6 + 0.5, -424, -423, 30, 'prop');
-        addCollider(xc + k * 6 - 0.5, xc + k * 6 + 0.5, -412, -411, 30, 'prop');
+    for (const xc of cranes) {
+      for (const dx of [-6, 6]) {
+        for (const z of [-423.5, -411.5]) addFootprint(xc + dx, z, 0.5, 0.5, 30);
       }
     }
     for (let x = -335; x < 250; x += 14) {
       if (x + 12.2 > CANAL.x0 - 4 && x < CANAL.x1 + 4) continue;
-      if (!CR.some((cx) => Math.abs(x + 6 - cx) < 9) && rnd() < 0.7) addStack(x, -420.5);
+      if (!cranes.some((cx) => Math.abs(x + 6 - cx) < 9) && rnd() < 0.7) addStack(x, -420.5);
     }
   }
   function genHotels() {
@@ -483,11 +478,9 @@
     for (let x = -240; x < 245; x += 32) if (x < CANAL.x0 - 4 || x > CANAL.x1 + 4) lamps.push({ x, z: -398 });
     for (let z = -190; z <= 190; z += 38) lamps.push({ x: -403.2, z });
   }
-  function genRamps() {
-    [[-45, -100, 0], [55, 100, Math.PI], [-100, 155, Math.PI / 2], [100, -145, -Math.PI / 2]].forEach(([x, z, yaw]) => {
-      ramps.push({ x, z, yaw, w: 8, l: 12, h: 1.6 });
-    });
-  }
+  const ramps = [
+    [-45, -100, 0], [55, 100, Math.PI], [-100, 155, Math.PI / 2], [100, -145, -Math.PI / 2]
+  ].map(([x, z, yaw]) => ({ x, z, yaw, w: 8, l: 12, h: 1.6 }));
   function genWalls() {
     const cx0 = CANAL.x0 - 2, cx1 = CANAL.x1 + 2;
     const staticCols = [
@@ -578,7 +571,6 @@
   genPark();
   genPalms();
   genLamps();
-  genRamps();
   genWalls();
   genProps();
   genSidewalkSegs();
@@ -604,11 +596,10 @@
       for (let gz = gi(z - r); gz <= gi(z + r); gz++) {
         const cell = grid[gx * GN + gz];
         if (!cell) continue;
-        for (let n = 0; n < cell.length; n++) {
-          const c = colliders[cell[n]];
-          const px = x < c.minX ? c.minX : (x > c.maxX ? c.maxX : x);
-          const pz = z < c.minZ ? c.minZ : (z > c.maxZ ? c.maxZ : z);
-          const dx = x - px, dz = z - pz, d2 = dx * dx + dz * dz;
+        for (const id of cell) {
+          const c = colliders[id];
+          const dx = x - clamp(x, c.minX, c.maxX), dz = z - clamp(z, c.minZ, c.maxZ);
+          const d2 = dx * dx + dz * dz;
           if (d2 >= r * r) continue;
           let nx = 0, nz = 0, pen;
           if (d2 > 1e-8) {
@@ -689,7 +680,7 @@
 
   // ---------- sampling & heights ----------
   function randomRoadPoint() {
-    const loop = roads[Math.floor(srnd() * roads.length)];
+    const loop = rPick(roads, srnd);
     const i = Math.floor(srnd() * loop.length), a = loop[i], b = loop[(i + 1) % loop.length], t = srnd();
     return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, yaw: Math.atan2(b.x - a.x, b.z - a.z) };
   }
@@ -700,9 +691,9 @@
         const t = srnd() * sidewalkSegs.total;
         const s = sidewalkSegs.find((seg) => t <= seg.acc) || sidewalkSegs[0];
         const f = srnd();
-        p = { x: s.x0 + (s.x1 - s.x0) * f, z: s.z0 + (s.z1 - s.z0) * f };
+        p = P(lerp(s.x0, s.x1, f), lerp(s.z0, s.z1, f));
       } else {
-        const B = blocks[Math.floor(srnd() * blocks.length)], side = Math.floor(srnd() * 4), e = HALF - 2, u = -36 + srnd() * 72;
+        const B = rPick(blocks, srnd), side = Math.floor(srnd() * 4), e = HALF - 2, u = -36 + srnd() * 72;
         p = side < 2 ? { x: B.cx + u, z: B.cz + (side ? e : -e) } : { x: B.cx + (side === 3 ? e : -e), z: B.cz + u };
       }
       if (!isWater(p.x, p.z) && !collide(p.x, p.z, 0.45)) return p;
@@ -710,90 +701,76 @@
     return { x: SPAWN.x, z: SPAWN.z };
   }
 
+  const rampAxes = ramps.map(({ yaw }) => ({ s: Math.sin(yaw), c: Math.cos(yaw) }));
   function groundHeight(x, z) {
     for (let k = 0; k < ramps.length; k++) {
-      const R = ramps[k], dx = x - R.x, dz = z - R.z, s = Math.sin(R.yaw), c = Math.cos(R.yaw);
+      const R = ramps[k], dx = x - R.x, dz = z - R.z, { s, c } = rampAxes[k];
       const lx = dx * c - dz * s, lz = dx * s + dz * c;
       if (Math.abs(lx) <= R.w / 2 && lz >= -R.l / 2 && lz <= R.l / 2) return (lz + R.l / 2) / R.l * R.h;
     }
     const deck = x > 300 && deckAt(x, z);
     return deck ? deck.h : 0;
   }
-  const onGridRoad = (x, z) => (
-    (z >= NS_Z0 && z <= NS_Z1 && XL.some((vx) => Math.abs(x - vx) <= RH)) ||
-    (x >= EW_X0 && x <= EW_X1 && ZL.some((vz) => Math.abs(z - vz) <= RH))
-  );
+  function nearRoad(lines, position) {
+    for (let i = 0; i < lines.length; i++) if (Math.abs(position - lines[i]) <= RH) return true;
+    return false;
+  }
+  const onGridRoad = (x, z) => (z >= NS_Z0 && z <= NS_Z1 && nearRoad(XL, x)) ||
+    (x >= EW_X0 && x <= EW_X1 && nearRoad(ZL, z));
   const onQuayRect = (x, z) => (
     (x >= 260 && x <= 310 && z >= 360 && z <= 368) ||
     (x >= 300 && x <= SHORE_X && z >= -368 && z <= -360) ||
     (x >= -345 && x <= 300 && z >= -425 && z <= -411)
   );
-  function onLocalRoad(x, z) {
-    for (let i = 0; i < localRoads.length; i++) {
-      const LR = localRoads[i], hw = LR.hw;
-      for (let k = 0; k < LR.pl.length - 1; k++) {
-        const a = LR.pl[k], b = LR.pl[k + 1];
-        if (x >= Math.min(a.x, b.x) - hw && x <= Math.max(a.x, b.x) + hw &&
-            z >= Math.min(a.z, b.z) - hw && z <= Math.max(a.z, b.z) + hw) return LR;
-      }
-    }
-    return null;
-  }
+  const roadSegments = localRoads.flatMap(({ pl, hw, kind }) => pl.slice(1).map((b, i) => {
+    const a = pl[i];
+    return {
+      a, b, kind, x0: Math.min(a.x, b.x) - hw, x1: Math.max(a.x, b.x) + hw,
+      z0: Math.min(a.z, b.z) - hw, z1: Math.max(a.z, b.z) + hw
+    };
+  }));
 
-  function surfaceHeight(x, z) {
-    const h = groundHeight(x, z);
-    if (h > 0.12 || isWater(x, z)) return h;
-    let sy = h;
-    if (x >= 318 && x <= 326 && z >= -360 && z <= 445) sy = Math.max(sy, 0.105);
-    if (onGridRoad(x, z)) sy = Math.max(sy, 0.112);
-    for (let i = 0; i < blocks.length; i++) {
-      const B = blocks[i];
-      if (Math.abs(x - B.cx) <= HALF && Math.abs(z - B.cz) <= HALF) {
-        sy = Math.max(sy, B.park ? 0.092 : 0.078);
+  // Walkable mesh tops exclude markings and the extra clearance for blob shadows.
+  function heightAt(x, z, visual) {
+    let h = groundHeight(x, z);
+    if ((visual ? h >= 0.1 : h > 0.12) || isWater(x, z)) return h;
+    if (z >= -360 && z <= 445 && x >= 318 && x <= 326) {
+      if (visual) return Math.max(h, 0.09);
+      h = Math.max(h, 0.105);
+    }
+    for (const station of stations) if (inR(station.Q, x, z)) h = Math.max(h, visual ? 0.068 : 0.072);
+    if (visual && z >= 260) {
+      for (const { yard, pool } of houses) {
+        if (!inR(yard, x, z)) continue;
+        const dx = Math.abs(x - (yard.x0 + yard.x1) / 2), dz = Math.abs(z - (yard.z0 + yard.z1) / 2);
+        if (!pool || dx > 4 || dz > 2.5) return Math.max(h, 0.065);
+        if (dx >= 3.5 || dz >= 2) return Math.max(h, 0.1);
+        h = Math.max(h, 0.05);
         break;
       }
     }
-    if (x >= 260 && x <= 290 && VSEG.some(([z0, z1]) => z >= z0 && z <= z1)) sy = Math.max(sy, 0.064);
-    if (x >= 310 && x <= 318 && z >= -360 && z <= 445) sy = Math.max(sy, 0.078);
-    if (onQuayRect(x, z) || (x >= 255 && x <= 300 && z >= -425 && z <= -360)) sy = Math.max(sy, 0.064);
-    for (const station of stations) if (inR(station.Q, x, z)) sy = Math.max(sy, 0.072);
-    const lr = onLocalRoad(x, z);
-    if (lr) sy = Math.max(sy, lr.kind === 'dirt' ? 0.05 : 0.102);
-    return sy;
-  }
-
-  // Walkable mesh tops, excluding paint, grout and blob-shadow clearance.
-  function visualSurfaceHeight(x, z) {
-    let h = groundHeight(x, z);
-    if (h >= 0.1 || isWater(x, z)) return h;
-    if (x >= 318 && x <= 326 && z >= -360 && z <= 445) return Math.max(h, 0.09);
-    for (let i = 0; i < stations.length; i++) if (inR(stations[i].Q, x, z)) return Math.max(h, 0.068);
-    if (z >= 260) {
-      for (let i = 0; i < houses.length; i++) {
-        const yard = houses[i].yard;
-        if (!yard || !inR(yard, x, z)) continue;
-        if (houses[i].pool) {
-          const dx = Math.abs(x - (yard.x0 + yard.x1) / 2), dz = Math.abs(z - (yard.z0 + yard.z1) / 2);
-          if (dx < 3.5 && dz < 2) {
-            h = Math.max(h, 0.05);
-            break;
-          }
-          if (dx <= 4 && dz <= 2.5) return Math.max(h, 0.1);
-        }
-        return Math.max(h, 0.065);
+    const block = blockAt(x, z);
+    if (block) {
+      if (visual) {
+        const path = block.park && (Math.abs(x - block.cx) <= 2.5 || Math.abs(z - block.cz) <= 2.5);
+        return Math.max(h, path ? 0.09 : 0.06);
       }
+      h = Math.max(h, block.park ? 0.092 : 0.078);
     }
-    for (let i = 0; i < blocks.length; i++) {
-      const B = blocks[i], bx = Math.abs(x - B.cx), bz = Math.abs(z - B.cz);
-      if (bx <= HALF && bz <= HALF) return Math.max(h, B.park && (bx <= 2.5 || bz <= 2.5) ? 0.09 : 0.06);
+    const gridRoad = onGridRoad(x, z);
+    if (gridRoad && !visual) return Math.max(h, 0.112);
+    if (x >= 310 && x <= 318 && z >= -360 && z <= 445) h = Math.max(h, visual ? 0.06 : 0.078);
+    if (x >= 255 && x <= 300 && z >= -425 && z <= -360) h = Math.max(h, visual ? 0.055 : 0.064);
+    if (onQuayRect(x, z) || (x >= 260 && x <= 290 && VSEG.some(([a, b]) => z >= a && z <= b))) {
+      h = Math.max(h, visual ? 0.06 : 0.064);
     }
-    if (x >= 260 && x <= 290 && VSEG.some(([z0, z1]) => z >= z0 && z <= z1)) return Math.max(h, 0.06);
-    if ((x >= 310 && x <= 318 && z >= -360 && z <= 445) || onQuayRect(x, z)) return Math.max(h, 0.06);
-    if (x >= 255 && x <= 300 && z >= -425 && z <= -360) return Math.max(h, 0.055);
-    if (onGridRoad(x, z)) return Math.max(h, 0.05);
-    if (onLocalRoad(x, z)) return Math.max(h, 0.045);
+    if (gridRoad) return Math.max(h, 0.05);
+    const road = rectAt(roadSegments, x, z);
+    if (road) h = Math.max(h, visual ? 0.045 : road.kind === 'dirt' ? 0.05 : 0.102);
     return h;
   }
+  const surfaceHeight = (x, z) => heightAt(x, z, false);
+  const visualSurfaceHeight = (x, z) => heightAt(x, z, true);
 
   // ---------- traffic lights ----------
   const TL_CYC = 17, tlOut = { ns: 2, ew: 2 };
@@ -863,55 +840,60 @@
 
   // ---------- UV-capable geometry builder ----------
   const QUAD_ORDER = [0, 1, 2, 0, 2, 3];
+  const ROOF_UV = Array(4).fill([0.004, 0.004]);
   class Builder extends GeomBuilder {
-    constructor(scale) {
+    constructor({ scale, linear, facade } = {}) {
       super();
       this.u = [];
       this.du = this.dv = 0;
-      this.uvScale = scale || 12;
-      this.projectUV = !!scale;
+      Object.assign(this, { uvScale: scale || 12, projectUV: !!scale, linear, facade });
     }
-    quad(a, b, c, d, nrm, uv, col) {
-      const vertices = [a, b, c, d];
+    tint(col) {
+      return this.linear ? [s2l(col[0]), s2l(col[1]), s2l(col[2])] : col;
+    }
+    quad(a, b, c, d, nrm, uv, color, shadeBase = false) {
+      const vertices = [a, b, c, d], col = this.tint(color);
       for (const i of QUAD_ORDER) {
         const v = vertices[i];
         this.p.push(v[0], v[1], v[2]);
         this.n.push(nrm[0], nrm[1], nrm[2]);
-        this.c.push(col[0], col[1], col[2]);
+        // Wall vertices 0 and 1 meet the pavement. Shade them in linear space.
+        const f = shadeBase && i < 2 ? 0.72 : 1;
+        this.c.push(col[0] * f, col[1] * f, col[2] * f);
         if (uv) this.u.push(uv[i][0], uv[i][1]);
         else if (this.projectUV) this.u.push((nrm[0] ? v[2] : v[0]) / this.uvScale, (nrm[1] ? v[2] : v[1]) / this.uvScale);
         else this.u.push(this.du, this.dv);
       }
     }
     tri(a, b, c, nrm, col) {
-      this.addTri(a, b, c, col, nrm);
+      this.addTri(a, b, c, this.tint(col), nrm);
       this.u.push(this.du, this.dv, this.du, this.dv, this.du, this.dv);
     }
-    flat(x0, z0, x1, z1, y, col) {
+    flat(x0, z0, x1, z1, y, col, uv) {
       const s = this.uvScale;
       this.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], [0, 1, 0],
-        [[x0 / s, z1 / s], [x1 / s, z1 / s], [x1 / s, z0 / s], [x0 / s, z0 / s]], col);
+        uv || [[x0 / s, z1 / s], [x1 / s, z1 / s], [x1 / s, z0 / s], [x0 / s, z0 / s]], col);
     }
     flatRot(cx, cz, hw, hl, yaw, y, col) {
       const s = Math.sin(yaw), c = Math.cos(yaw), sc = this.uvScale;
       const pt = (lx, lz) => [cx + lx * c + lz * s, y, cz - lx * s + lz * c];
-      const a = pt(-hw, hl), b = pt(hw, hl), d = pt(hw, -hl), e = pt(-hw, -hl);
-      this.quad(a, b, d, e, [0, 1, 0],
-        [[a[0] / sc, a[2] / sc], [b[0] / sc, b[2] / sc], [d[0] / sc, d[2] / sc], [e[0] / sc, e[2] / sc]], col);
+      const corners = [pt(-hw, hl), pt(hw, hl), pt(hw, -hl), pt(-hw, -hl)];
+      this.quad(...corners, [0, 1, 0], corners.map(([x, , z]) => [x / sc, z / sc]), col);
     }
-    box(x0, y0, z0, x1, y1, z1, col, win) {
-      const ou = win ? drnd() : 0, ov = win ? drnd() : 0, SC = typeof win === 'number' ? win : 28;
-      const uvs = (len, h) => win ? [[ou, ov], [len / SC + ou, ov], [len / SC + ou, h / SC + ov], [ou, h / SC + ov]] : null;
-      const h = y1 - y0, lx = x1 - x0, lz = z1 - z0;
-      this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], uvs(lx, h), col);
-      this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], uvs(lx, h), col);
-      this.quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], uvs(lz, h), col);
-      this.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], uvs(lz, h), col);
-      if (y0 <= 0.15 && (win || this.facade)) {
-        if (!this.wallBases) this.wallBases = [];
-        for (let i = this.c.length - 72; i < this.c.length; i += 3) if (this.p[i + 1] === y0) this.wallBases.push(i);
-      }
-      const rt = win ? [[0.004, 0.004], [0.004, 0.004], [0.004, 0.004], [0.004, 0.004]] : null;
+    centered(x, z, hx, hz, y0, y1, color, win) {
+      this.box(x - hx, y0, z - hz, x + hx, y1, z + hz, color, win);
+    }
+    box(x0, y0, z0, x1, y1, z1, color, win) {
+      const col = rgb(color);
+      const shadeBase = y0 <= 0.15 && (win || this.facade);
+      const ou = win ? drnd() : 0, ov = win ? drnd() : 0, top = win ? (y1 - y0) / win + ov : 0;
+      const uvs = (len) => win ? [[ou, ov], [len / win + ou, ov], [len / win + ou, top], [ou, top]] : null;
+      const front = uvs(x1 - x0), side = uvs(z1 - z0);
+      this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], front, col, shadeBase);
+      this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], front, col, shadeBase);
+      this.quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], side, col, shadeBase);
+      this.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], side, col, shadeBase);
+      const rt = win ? ROOF_UV : null;
       this.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], rt, this.projectUV ? col : mulc(col, 0.8));
     }
     frame(x0, z0, x1, z1, y0, y1, width, color) {
@@ -920,7 +902,8 @@
       this.box(x0, y0, z0 + width, x0 + width, y1, z1 - width, color);
       this.box(x1 - width, y0, z0 + width, x1, y1, z1 - width, color);
     }
-    cyl(cx, y0, cz, r, h, seg, col, r2 = r) {
+    cyl(cx, y0, cz, r, h, seg, color, r2 = r) {
+      const col = rgb(color);
       const ny = (r - r2) / h, nl = Math.sqrt(1 + ny * ny);
       for (let k = 0; k < seg; k++) {
         const a0 = (k / seg) * 6.28319, a1 = ((k + 1) / seg) * 6.28319, m = (a0 + a1) / 2;
@@ -933,21 +916,7 @@
         }
       }
     }
-    build(linearize) {
-      // Each triangle has one tint. Convert it once, before darkening wall bases.
-      if (linearize) {
-        const colors = this.c;
-        for (let i = 0; i < colors.length; i += 9) {
-          for (let channel = i; channel < i + 3; channel++) {
-            colors[channel + 6] = colors[channel + 3] = colors[channel] = s2l(colors[channel]);
-          }
-        }
-      }
-      if (this.wallBases) {
-        for (const base of this.wallBases) {
-          for (let i = base; i < base + 3; i++) this.c[i] *= 0.72;
-        }
-      }
+    build() {
       const g = this.toGeometry();
       const uv = new THREE.BufferAttribute(new Float32Array(this.u), 2);
       return g.setAttribute('uv', uv).setAttribute('uv2', uv);
@@ -979,6 +948,8 @@
     const b = g[y1 + x0] + (g[y1 + x1] - g[y1 + x0]) * fx;
     return a + (b - a) * fy;
   }
+  const offsetBy = (n) => ({ polygonOffset: true, polygonOffsetFactor: n, polygonOffsetUnits: n });
+  const solid = () => standard({ vertexColors: true, side: THREE.DoubleSide });
   function standard(options, normal = 1, scale = 1) {
     const mat = new THREE.MeshStandardMaterial(options);
     if (typeof options.color === 'number') linCol(options.color, mat.color);
@@ -996,40 +967,30 @@
   }
   function loadSurface(name, materials, facade) {
     if (typeof document === 'undefined' || !THREE.TextureLoader) return;
-    let loader;
-    try {
-      loader = new THREE.TextureLoader();
-    } catch {
-      return;
-    }
     const files = { map: 'diff', normalMap: 'nor_gl', roughnessMap: 'rough' };
     if (!facade && name !== 'bark') files.aoMap = 'ao';
-    const keys = Object.keys(files), maps = {};
-    let pending = keys.length;
+    const maps = {}, entries = Object.entries(files);
+    let pending = entries.length;
     const failed = () => (pending = -1);
-    keys.forEach((key) => {
+    function loaded(key, texture) {
+      if (pending < 0) return;
+      maps[key] = sampling(texture, key === 'map', name === 'asphalt');
+      if (--pending) return;
       try {
-        loader.load(assetUrl('assets/textures/' + name + '/' + files[key] + '.jpg'), (t) => {
-          if (pending < 0) return;
-          maps[key] = sampling(t, key === 'map', name === 'asphalt');
-          if (--pending) return;
-          let out = maps;
-          if (facade) {
-            try {
-              out = brickWalls(facade, maps);
-            } catch {
-              return;
-            }
-          }
-          materials.forEach((mat) => {
-            Object.assign(mat, out);
-            mat.bumpMap = null;
-            mat.color.setHex(0xffffff);
-            mat.needsUpdate = true;
-          });
-        }, undefined, failed);
+        const surface = facade ? brickWalls(facade, maps) : maps;
+        for (const mat of materials) {
+          Object.assign(mat, surface, { bumpMap: null, needsUpdate: true });
+          mat.color.setHex(0xffffff);
+        }
       } catch { failed(); }
-    });
+    }
+    try {
+      const loader = new THREE.TextureLoader();
+      for (const [key, file] of entries) {
+        const url = assetUrl(`assets/textures/${name}/${file}.jpg`);
+        loader.load(url, (texture) => loaded(key, texture), undefined, failed);
+      }
+    } catch { failed(); }
   }
 
   // Keep the original texture sizes and RNG call order. The same seed also places scenery.
@@ -1080,8 +1041,8 @@
       b.putImageData(bump, 0, 0);
     }
     if (!draw) return { cd: diffuse.canvas, cb: height.canvas };
-    draw(d, b, size);
-    return { map: mkTex(diffuse.canvas), bump: mkTex(height.canvas) };
+    draw(d, b, size, kind === 'foliage');
+    return { map: mkTex(diffuse.canvas), bumpMap: mkTex(height.canvas) };
   }
 
   function makeMacro() {
@@ -1127,94 +1088,93 @@
     ctx.fillRect(x, y, w, h);
   }
 
-  function makeGroundTexture() {
-    return genNoiseTex(512, 'ground', (d, b, size) => {
-      for (let k = 0; k < 520; k++) {
-        const x = drnd() * size, y = drnd() * size, r = dr(0.8, 3), light = drnd() < 0.45;
-        d.fillStyle = light ? 'rgba(255,255,252,0.16)' : 'rgba(90,88,80,0.11)';
-        b.fillStyle = light ? 'rgba(235,235,235,0.45)' : 'rgba(55,55,55,0.38)';
-        wrapped(size, x, y, 4, 4, (u, v) => {
-          for (const ctx of [d, b]) {
-            ctx.beginPath();
-            ctx.arc(u, v, r, 0, 6.283);
-            ctx.fill();
-          }
-        });
-      }
-    });
-  }
-
-  function makePavementTexture() {
-    return genNoiseTex(512, 'pavement', (d, b, size) => {
-      for (let k = 0; k < 14; k++) {
-        const points = [[drnd() * size, drnd() * size]];
-        let a = drnd() * 6.283;
-        for (let i = 0; i < 6; i++) {
-          a += (drnd() - 0.5) * 0.9;
-          const [x, y] = points[i];
-          points.push([x + Math.cos(a) * dr(10, 28), y + Math.sin(a) * dr(10, 28)]);
-        }
-        wrapped(size, 0, 0, size, size, (x, y) => {
-          stroke(d, points, x, y, 'rgba(40,42,48,0.14)', 1.1);
-          stroke(b, points, x, y, 'rgba(30,30,30,0.55)', 1.4);
-        });
-      }
-    });
-  }
-
-  function makeBarkTexture() {
-    return genNoiseTex(256, 'bark', (d, b, size) => {
-      for (let k = 0; k < 42; k++) {
-        const x = drnd() * size, y = drnd() * size, h = dr(30, 120);
-        const line = dr(1.2, 2.8), groove = dr(1.8, 3.4);
-        const points = () => [[x, y], [x + (drnd() - 0.5) * 5, y + h]];
-        stroke(d, points(), 0, 0, 'rgba(40,28,18,0.22)', line);
-        stroke(b, points(), 0, 0, 'rgba(20,20,20,0.65)', groove);
-      }
-      for (let k = 0; k < 14; k++) {
-        const y = k * (size / 14) + drnd() * 4;
-        fill(d, 'rgba(35,24,14,0.1)', 0, y, size, 2);
-        fill(b, 'rgba(45,45,45,0.35)', 0, y, size, 2);
-      }
-    });
-  }
-
-  function makeFoliageTexture() {
-    return genNoiseTex(256, 'foliage', (d, b, size) => {
+  function scatter(d, b, size, foliage) {
+    if (foliage) {
       fill(d, '#dde2da', 0, 0, size, size);
       fill(b, '#686868', 0, 0, size, size);
-      for (let k = 0; k < 420; k++) {
-        const x = drnd() * size, y = drnd() * size, rx = dr(5, 14), ry = dr(3, 8), a = drnd() * 6.283;
+    }
+    const margin = foliage ? 16 : 4, count = foliage ? 420 : 520;
+    for (let k = 0; k < count; k++) {
+      const x = drnd() * size, y = drnd() * size;
+      const rx = foliage ? dr(5, 14) : dr(0.8, 3), ry = foliage ? dr(3, 8) : rx;
+      const angle = foliage ? drnd() * 6.283 : 0;
+      if (foliage) {
         const lv = Math.round(dr(212, 255)), bv = Math.round(dr(115, 245));
         d.fillStyle = `rgb(${lv},${lv + 3},${lv - 4})`;
         b.fillStyle = `rgb(${bv},${bv},${bv})`;
-        wrapped(size, x, y, 16, 16, (u, v) => {
-          for (const ctx of [d, b]) {
-            ctx.beginPath();
-            ctx.ellipse(u, v, rx, ry, a, 0, 6.283);
-            ctx.fill();
-          }
-        });
+      } else {
+        const light = drnd() < 0.45;
+        d.fillStyle = light ? 'rgba(255,255,252,0.16)' : 'rgba(90,88,80,0.11)';
+        b.fillStyle = light ? 'rgba(235,235,235,0.45)' : 'rgba(55,55,55,0.38)';
       }
-    });
+      wrapped(size, x, y, margin, margin, (u, v) => {
+        for (const ctx of [d, b]) {
+          ctx.beginPath();
+          if (foliage) ctx.ellipse(u, v, rx, ry, angle, 0, 6.283);
+          else ctx.arc(u, v, rx, 0, 6.283);
+          ctx.fill();
+        }
+      });
+    }
+  }
+
+  // Pavement cracks also dent the bump map. Wear uses two strokes on one overlay.
+  function drawCracks(ctx, bump, size) {
+    const layers = bump
+      ? [[ctx, 'rgba(40,42,48,0.14)', 1.1], [bump, 'rgba(30,30,30,0.55)', 1.4]]
+      : [[ctx, 'rgba(255,255,255,0.05)', 4.2], [ctx, 'rgba(8,8,10,0.48)', 2]];
+    const count = bump ? 14 : 18, segments = bump ? 6 : 8;
+    for (let k = 0; k < count; k++) {
+      const points = [[drnd() * size, drnd() * size]];
+      let a = bump ? drnd() * 6.283 : 0;
+      for (let i = 0; i < segments; i++) {
+        const [x, y] = points[i];
+        if (bump) {
+          a += (drnd() - 0.5) * 0.9;
+          points.push([x + Math.cos(a) * dr(10, 28), y + Math.sin(a) * dr(10, 28)]);
+        } else {
+          points.push([x + (drnd() - 0.5) * 32, y + dr(10, 36)]);
+        }
+      }
+      wrapped(size, 0, 0, size, size, (x, y) => {
+        for (const [layer, color, width] of layers) stroke(layer, points, x, y, color, width);
+      });
+    }
+  }
+
+  function drawBark(d, b, size) {
+    for (let k = 0; k < 42; k++) {
+      const x = drnd() * size, y = drnd() * size, h = dr(30, 120);
+      const line = dr(1.2, 2.8), groove = dr(1.8, 3.4);
+      const points = () => [[x, y], [x + (drnd() - 0.5) * 5, y + h]];
+      stroke(d, points(), 0, 0, 'rgba(40,28,18,0.22)', line);
+      stroke(b, points(), 0, 0, 'rgba(20,20,20,0.65)', groove);
+    }
+    for (let k = 0; k < 14; k++) {
+      const y = k * (size / 14) + drnd() * 4;
+      fill(d, 'rgba(35,24,14,0.1)', 0, y, size, 2);
+      fill(b, 'rgba(45,45,45,0.35)', 0, y, size, 2);
+    }
+  }
+
+  function gradient(g, stops) {
+    for (const [offset, color] of stops) g.addColorStop(offset, color);
+    return g;
   }
 
   function makeWearTexture() {
     const W = 512, result = makeCanvas(W, W);
     if (!result) return null;
     const g = result.ctx;
-    g.clearRect(0, 0, W, W);
+    const tire = [
+      [0, 'rgba(0,0,0,0)'], [0.28, 'rgba(0,0,0,0.14)'], [0.5, 'rgba(0,0,0,0.2)'],
+      [0.72, 'rgba(0,0,0,0.14)'], [1, 'rgba(0,0,0,0)']
+    ];
     for (const lx of [W * 0.25, W * 0.75]) {
       for (let tr = -1; tr <= 1; tr += 2) {
         const tx = lx + tr * 34;
         const tg = g.createLinearGradient(tx - 18, 0, tx + 18, 0);
-        tg.addColorStop(0, 'rgba(0,0,0,0)');
-        tg.addColorStop(0.28, 'rgba(0,0,0,0.14)');
-        tg.addColorStop(0.5, 'rgba(0,0,0,0.2)');
-        tg.addColorStop(0.72, 'rgba(0,0,0,0.14)');
-        tg.addColorStop(1, 'rgba(0,0,0,0)');
-        g.fillStyle = tg;
-        g.fillRect(tx - 18, 0, 36, W);
+        fill(g, gradient(tg, tire), tx - 18, 0, 36, W);
         for (let k = 0; k < 56; k++) {
           const sx = tx - 11 + (drnd() - 0.5) * 14, sy = drnd() * W, sw = 4 + drnd() * 9, sh = 40 + drnd() * 90;
           g.fillStyle = `rgba(0,0,0,${(0.035 + drnd() * 0.065).toFixed(3)})`;
@@ -1244,23 +1204,12 @@
       const x = drnd() * W, y = drnd() * W, r = dr(14, 40);
       wrapped(W, x, y, r, r, (u, v) => {
         const gr = g.createRadialGradient(u, v, 1, u, v, r);
-        gr.addColorStop(0, 'rgba(8,7,12,0.52)');
-        gr.addColorStop(0.55, 'rgba(16,14,22,0.22)');
-        gr.addColorStop(1, 'rgba(10,8,14,0)');
-        fill(g, gr, u - r, v - r, r * 2, r * 2);
+        fill(g, gradient(gr, [
+          [0, 'rgba(8,7,12,0.52)'], [0.55, 'rgba(16,14,22,0.22)'], [1, 'rgba(10,8,14,0)']
+        ]), u - r, v - r, r * 2, r * 2);
       });
     }
-    for (let k = 0; k < 18; k++) {
-      const points = [[drnd() * W, drnd() * W]];
-      for (let i = 0; i < 8; i++) {
-        const [x, y] = points[i];
-        points.push([x + (drnd() - 0.5) * 32, y + dr(10, 36)]);
-      }
-      wrapped(W, 0, 0, W, W, (x, y) => {
-        stroke(g, points, x, y, 'rgba(255,255,255,0.05)', 4.2);
-        stroke(g, points, x, y, 'rgba(8,8,10,0.48)', 2);
-      });
-    }
+    drawCracks(g, null, W);
     return mkTex(result.canvas);
   }
 
@@ -1352,22 +1301,20 @@
 
   function brickWalls(facade, photos) {
     const result = {};
-    Object.keys(photos).forEach((key) => {
-      const res = makeCanvas(1024, 1024);
-      if (!res) return;
-      const { canvas, ctx } = res;
-      ctx.drawImage(facade[key].image, 0, 0, 1024, 1024);
+    for (const [key, photo] of Object.entries(photos)) {
+      const { canvas, ctx } = makeCanvas(FACADE_SIZE, FACADE_SIZE);
+      ctx.drawImage(facade[key].image, 0, 0, FACADE_SIZE, FACADE_SIZE);
       ctx.beginPath();
-      ctx.rect(0, 0, 1024, 1024);
-      for (let y = 0; y < 1024; y += 128) {
-        for (let x = 0; x < 1024; x += 128) ctx.rect(x + 14, y + 14, 100, 108);
+      ctx.rect(0, 0, FACADE_SIZE, FACADE_SIZE);
+      for (let y = 0; y < FACADE_SIZE; y += FACADE_TILE) {
+        for (let x = 0; x < FACADE_SIZE; x += FACADE_TILE) ctx.rect(x + 14, y + 14, 100, 108);
       }
       ctx.clip('evenodd');
-      for (let y = 0; y < 1024; y += 256) {
-        for (let x = 0; x < 1024; x += 256) ctx.drawImage(photos[key].image, x, y, 256, 256);
+      for (let y = 0; y < FACADE_SIZE; y += 256) {
+        for (let x = 0; x < FACADE_SIZE; x += 256) ctx.drawImage(photo.image, x, y, 256, 256);
       }
       result[key] = sampling(mkTex(canvas), key === 'map');
-    });
+    }
     return result;
   }
 
@@ -1379,10 +1326,9 @@
   const FACADE_SIZE = 1024, FACADE_TILE = FACADE_SIZE / 8;
   function makeWindowTextures() {
     const S0 = FACADE_SIZE, N = 8, cs = FACADE_TILE;
-    const cD = makeCanvas(S0, S0);
-    if (!cD) return {};
-    const cE = makeCanvas(S0, S0), cB = makeCanvas(S0, S0), cR = makeCanvas(S0, S0);
-    const d = cD.ctx, e = cE.ctx, b = cB.ctx, rough = cR.ctx;
+    const d = makeCanvas(S0, S0)?.ctx;
+    if (!d) return {};
+    const e = makeCanvas(S0, S0).ctx, b = makeCanvas(S0, S0).ctx, rough = makeCanvas(S0, S0).ctx;
     fill(rough, '#dbdbdb', 0, 0, S0, S0);
     fill(e, '#000000', 0, 0, S0, S0);
     const grain = genNoiseTex(FACADE_TILE, 'facade');
@@ -1405,6 +1351,10 @@
       }
     }
 
+    const officeGlass = [[0, '#7b8fa2'], [1, '#56687a']];
+    const homeGlass = [[0, '#9a9072'], [1, '#746a52']];
+    const darkGlass = [[0, '#1a283d'], [0.55, '#243a54'], [1, '#142030']];
+    const blueGlass = [[0, '#263c54'], [0.55, '#34526e'], [1, '#1e3044']];
     const warm = ['#ffd98a', '#ffe9b0', '#ffc86a', '#ffb454', '#fff3d0', '#ffcf9a'];
     const cool = ['#bfe3ff', '#d8f0ff', '#a8d8ff', '#e6f6ff'];
     const odd = ['#ff9fd0', '#9fffd0', '#c0a0ff', '#8fb8ff'];
@@ -1430,17 +1380,8 @@
         fill(rough, '#242424', x, y, w, h);
         windowBars(rough, '#616161', x, y, w, h);
 
-        const gg = d.createLinearGradient(x, y, x, y + h);
-        if (on) {
-          gg.addColorStop(0, office ? '#7b8fa2' : '#9a9072');
-          gg.addColorStop(1, office ? '#56687a' : '#746a52');
-        } else {
-          const dk = drnd() < 0.5;
-          gg.addColorStop(0, dk ? '#1a283d' : '#263c54');
-          gg.addColorStop(0.55, dk ? '#243a54' : '#34526e');
-          gg.addColorStop(1, dk ? '#142030' : '#1e3044');
-        }
-        fill(d, gg, x, y, w, h);
+        const glass = on ? (office ? officeGlass : homeGlass) : (drnd() < 0.5 ? darkGlass : blueGlass);
+        fill(d, gradient(d.createLinearGradient(x, y, x, y + h), glass), x, y, w, h);
 
         if (!on) {
           fill(d, 'rgba(255,186,136,0.18)', x, y, w, 9);
@@ -1448,22 +1389,18 @@
           d.beginPath();
           d.rect(x, y, w, h);
           d.clip();
-          d.fillStyle = 'rgba(185,220,255,0.15)';
-          d.beginPath();
-          d.moveTo(x - 6, y + h * 0.65);
-          d.lineTo(x + w * 0.58, y);
-          d.lineTo(x + w * 0.88, y);
-          d.lineTo(x + w * 0.24, y + h);
-          d.closePath();
-          d.fill();
-          d.fillStyle = 'rgba(210,235,255,0.08)';
-          d.beginPath();
-          d.moveTo(x + w * 0.4, y + h);
-          d.lineTo(x + w, y + h * 0.25);
-          d.lineTo(x + w, y + h * 0.52);
-          d.lineTo(x + w * 0.62, y + h);
-          d.closePath();
-          d.fill();
+          const reflection = (tint, x0, y0, x1, y1, x2, y2, x3) => {
+            d.fillStyle = tint;
+            d.beginPath();
+            d.moveTo(x0, y0);
+            d.lineTo(x1, y1);
+            d.lineTo(x2, y2);
+            d.lineTo(x3, y + h);
+            d.closePath();
+            d.fill();
+          };
+          reflection('rgba(185,220,255,0.15)', x - 6, y + h * 0.65, x + w * 0.58, y, x + w * 0.88, y, x + w * 0.24);
+          reflection('rgba(210,235,255,0.08)', x + w * 0.4, y + h, x + w, y + h * 0.25, x + w, y + h * 0.52, x + w * 0.62);
           d.restore();
           if (drnd() < 0.45) {
             d.fillStyle = 'rgba(10,14,22,0.28)';
@@ -1474,10 +1411,7 @@
           const palette = office ? cool : r < 0.08 ? odd : r < 0.2 ? cool : warm;
           const c = rPick(palette, drnd);
           const eg = e.createLinearGradient(x, y, x, y + h);
-          eg.addColorStop(0, c);
-          eg.addColorStop(0.75, c);
-          eg.addColorStop(1, '#4a3d2a');
-          fill(e, eg, x, y, w, h);
+          fill(e, gradient(eg, [[0, c], [0.75, c], [1, '#4a3d2a']]), x, y, w, h);
           fill(e, 'rgba(0,0,0,0.18)', x, y + h * 0.68, w, h * 0.32);
           const m = drnd();
           if (m < 0.32) {
@@ -1511,10 +1445,10 @@
     fill(b, '#b8b8b8', 0, 0, 6, 6);
     b.fillRect(0, S0 - 6, 6, 6);
     return {
-      map: sampling(mkTex(cD.canvas), true),
-      emissiveMap: sampling(mkTex(cE.canvas), true),
-      normalMap: sampling(mkTex(cB.canvas), false),
-      roughnessMap: sampling(mkTex(cR.canvas), false)
+      map: sampling(mkTex(d.canvas), true),
+      emissiveMap: sampling(mkTex(e.canvas), true),
+      normalMap: sampling(mkTex(b.canvas), false),
+      roughnessMap: sampling(mkTex(rough.canvas), false)
     };
   }
 
@@ -1539,36 +1473,32 @@
     const res = makeCanvas(1024, ATLAS_H);
     if (!res) return null;
     const { canvas, ctx: g } = res;
-    g.fillStyle = '#ffffff';
-    g.fillRect(0, SIGN_ROWS * 128, 1024, 32);
-    SIGNS.forEach((s, n) => {
+    fill(g, '#ffffff', 0, SIGN_ROWS * 128, 1024, 32);
+    SIGNS.forEach(([label, ink, bg], n) => {
       const cx = (n % 2) * 512, cy = Math.floor(n / 2) * 128;
-      g.fillStyle = s[2];
-      g.fillRect(cx, cy, 512, 128);
-      const sheen = g.createLinearGradient(cx, cy, cx, cy + 128);
-      sheen.addColorStop(0, 'rgba(255,255,255,0.12)');
-      sheen.addColorStop(0.45, 'rgba(255,255,255,0.02)');
-      sheen.addColorStop(0.55, 'rgba(0,0,0,0.05)');
-      sheen.addColorStop(1, 'rgba(255,255,255,0.08)');
-      g.fillStyle = sheen;
-      g.fillRect(cx + 4, cy + 4, 504, 120);
+      fill(g, bg, cx, cy, 512, 128);
+      const sheen = gradient(g.createLinearGradient(cx, cy, cx, cy + 128), [
+        [0, 'rgba(255,255,255,0.12)'], [0.45, 'rgba(255,255,255,0.02)'],
+        [0.55, 'rgba(0,0,0,0.05)'], [1, 'rgba(255,255,255,0.08)']
+      ]);
+      fill(g, sheen, cx + 4, cy + 4, 504, 120);
       g.fillStyle = 'rgba(255,255,255,0.03)';
       for (let sy = cy + 6; sy < cy + 122; sy += 4) g.fillRect(cx + 6, sy, 500, 1);
       g.strokeStyle = 'rgba(180,192,208,0.45)';
       g.lineWidth = 3;
       g.strokeRect(cx + 2, cy + 2, 508, 124);
-      Object.assign(g, { strokeStyle: s[1], lineWidth: 5, shadowColor: s[1], shadowBlur: 10 });
+      Object.assign(g, { strokeStyle: ink, lineWidth: 5, shadowColor: ink, shadowBlur: 10 });
       g.strokeRect(cx + 8, cy + 8, 496, 112);
-      Object.assign(g, { fillStyle: s[1], textAlign: 'center', textBaseline: 'middle', shadowBlur: 16 });
+      Object.assign(g, { fillStyle: ink, textAlign: 'center', textBaseline: 'middle', shadowBlur: 16 });
       for (let size = 74; size > 18; size -= 4) {
         g.font = `bold ${size}px${SIGN_FONT}`;
-        if (g.measureText(s[0]).width <= 440) break;
+        if (g.measureText(label).width <= 440) break;
       }
-      g.fillText(s[0], cx + 256, cy + 68);
+      g.fillText(label, cx + 256, cy + 68);
       g.shadowBlur = 0;
     });
     const t = mkTex(canvas, false);
-    if (t && typeof THREE !== 'undefined' && THREE.sRGBEncoding !== undefined) t.encoding = THREE.sRGBEncoding;
+    t.encoding = THREE.sRGBEncoding;
     return t;
   }
   function cellUV(n) {
@@ -1576,7 +1506,7 @@
     const v1 = 1 - (r * 128 + 4) / ATLAS_H, v0 = 1 - ((r + 1) * 128 - 4) / ATLAS_H;
     return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
   }
-  function signQuad(b, cx, cy, cz, w, h, nx, nz, uv, col) {
+  function signQuad(b, cx, cy, cz, w, h, nx, nz, uv, col = [1, 1, 1]) {
     const hw = w / 2, hh = h / 2;
     const dx = nz ? nz * hw : 0, dz = nx ? -nx * hw : 0;
     b.quad([cx - dx, cy - hh, cz - dz], [cx + dx, cy - hh, cz + dz],
@@ -1584,20 +1514,23 @@
   }
 
   // ---------- scene state & color palettes ----------
-  const TL_COL = [0x30ff70, 0xffc428, 0xff2a1a];
-  const TL_RGB = TL_COL.map(hex);
+  const TL_RGB = [0x30ff70, 0xffc428, 0xff2a1a].map(hex);
+  const SKY_COLORS = ['top', 'hor', 'away', 'sunCol', 'cloudCol'];
   const TIME_PAL = {
     dayTop: 0x2c74cf, dayHor: 0xc4def0, nightTop: 0x03040c, nightHor: 0x0b1226,
     duskTop: 0x4a3a8c, duskHor: 0xff7838, pink: 0xff5aa0, grey: 0x6f7782
   };
   let C = null;
 
-  function glowPoints(scene, pos, col, size, order) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+  function geometry(positions) {
+    const data = positions instanceof Float32Array ? positions : new Float32Array(positions);
+    return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(data, 3));
+  }
+
+  function glowPoints(pos, col, size, order = 3) {
+    const g = geometry(pos).setAttribute('color', new THREE.Float32BufferAttribute(col || pos.length, 3));
     const m = new THREE.ShaderMaterial({
-      uniforms: { map: { value: S.glowTex || null }, size: { value: size }, scale: { value: 400 }, opacity: { value: 0 } },
+      uniforms: { map: { value: S.glowTex || null }, size: { value: size }, scale: S.glowScale, opacity: { value: 0 } },
       vertexShader: 'attribute vec3 color; varying vec3 vC; uniform float size; uniform float scale;' +
         'void main(){ vC = color; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * mv;' +
         'gl_PointSize = clamp(size * scale / max(-mv.z, 0.1), 1.0, 72.0); }',
@@ -1607,9 +1540,9 @@
     });
     const p = new THREE.Points(g, m);
     p.frustumCulled = false;
-    p.renderOrder = order || 3;
-    scene.add(p);
-    S.glowMats.push(m);
+    p.renderOrder = order;
+    S.scene.add(p);
+    S.optional.push(p);
     return p;
   }
 
@@ -1622,20 +1555,27 @@
       return mesh;
     };
     S.pendingMaps = [];
+    function mesh(builder, material, { cast = false, receive = cast, optional } = {}) {
+      const obj = new THREE.Mesh(builder.build(), material);
+      obj.castShadow = cast;
+      obj.receiveShadow = receive;
+      scene.add(obj);
+      if (optional) S.optional.push(obj);
+      return obj;
+    }
     const tex = makeWindowTextures();
-    S.glowMats = [];
+    S.glowScale = { value: 400 };
     S.optional = [];
     S.envMats = [];
     S.scene = scene;
     C = {};
     for (const [key, color] of Object.entries(TIME_PAL)) C[key] = new THREE.Color(color);
-    for (const key of ['top', 'hor', 'away', 'sunCol', 'cloud', 'water', 'tmp', 'tmp2']) C[key] = new THREE.Color();
+    for (const key of [...SKY_COLORS, 'water', 'tmp', 'tmp2']) C[key] = new THREE.Color();
 
     if (camera && camera.far < 1400) {
       camera.far = 1400;
       camera.updateProjectionMatrix();
     }
-    S.far = camera ? camera.far : 1200;
     S.camera = camera;
     S.glowTex = makeRadialTex(64, [
       [0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,0.55)'],
@@ -1643,6 +1583,7 @@
     ]);
     S.v2 = new THREE.Vector2();
     S.shadowForward = new THREE.Vector3();
+    S.lightDir = new THREE.Vector3();
 
     scene.fog = new THREE.FogExp2(0xb4dcf4, 0.00075);
     scene.background = new THREE.Color(0xb4dcf4);
@@ -1689,11 +1630,10 @@
         ' gl_FragColor = vec4(col,1.0);\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n}',
       side: THREE.BackSide, depthWrite: false, fog: false
     });
-    const R = S.skyR = Math.min(S.far * 0.9, 1000);
-    S.sky = new THREE.Mesh(new THREE.SphereGeometry(R, 24, 16), S.skyMat);
-    addLayer(S.sky, -1000);
-    S.moon = new THREE.Mesh(new THREE.SphereGeometry(R * 0.03, 12, 8), new THREE.MeshBasicMaterial({ color: 0xe8eeff, fog: false, depthWrite: false }));
-    addLayer(S.moon, -999);
+    const R = S.skyR = Math.min((camera?.far ?? 1200) * 0.9, 1000);
+    S.sky = addLayer(new THREE.Mesh(new THREE.SphereGeometry(R, 24, 16), S.skyMat), -1000);
+    const moonMat = new THREE.MeshBasicMaterial({ color: 0xe8eeff, fog: false, depthWrite: false });
+    S.moon = addLayer(new THREE.Mesh(new THREE.SphereGeometry(R * 0.03, 12, 8), moonMat), -999);
     const sp = new Float32Array(700 * 3);
     for (let i = 0; i < 700; i++) {
       const th = drnd() * 6.2832, ph = Math.acos(drnd() * 0.95 + 0.05), rs = R * 0.95;
@@ -1701,16 +1641,13 @@
       sp[i * 3 + 1] = rs * Math.cos(ph);
       sp[i * 3 + 2] = rs * Math.sin(ph) * Math.sin(th);
     }
-    const sg = new THREE.BufferGeometry();
-    sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
     S.starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 1.8, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false });
-    S.stars = new THREE.Points(sg, S.starMat);
-    addLayer(S.stars, -998);
+    S.stars = addLayer(new THREE.Points(geometry(sp), S.starMat), -998);
 
     // ---------- terrain ----------
-    const grass = new Builder(4), sand = new Builder(4), concrete = new Builder(2.5);
-    const asphalt = new Builder(3), sidewalk = new Builder(2.5), wood = new Builder(1.5);
-    const park = new Builder(4), dirt = new Builder(4);
+    const grass = new Builder({ scale: 4 }), sand = new Builder({ scale: 4 }), concrete = new Builder({ scale: 2.5 });
+    const asphalt = new Builder({ scale: 3 }), sidewalk = new Builder({ scale: 2.5 }), wood = new Builder({ scale: 1.5 });
+    const park = new Builder({ scale: 4 }), dirt = new Builder({ scale: 4 });
     const GC = {
       grass: [0.92, 0.96, 0.86], lawn: [0.98, 1, 0.88], marsh: [0.65, 0.72, 0.54],
       mud: [0.42, 0.34, 0.24], conc: [0.85, 0.84, 0.80], sand: [1, 0.98, 0.92], wet: [0.58, 0.53, 0.45]
@@ -1770,7 +1707,7 @@
     grass.flat(-GW, GW, SHORE_X, 3000, -0.08, GC.grass);
     grass.flat(-GW, -3000, -345, -GW, -0.08, GC.grass);
 
-    const groundTex = makeGroundTexture();
+    const groundTex = genNoiseTex(512, 'ground', scatter);
 
     // ---------- water & shore foam ----------
     const fogU = (THREE.UniformsLib && THREE.UniformsLib.fog) ? THREE.UniformsLib.fog : {};
@@ -1797,11 +1734,8 @@
         ' gl_FragColor = vec4(col, 1.0);\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n#include <fog_fragment>\n}',
       fog: true
     });
-    const wpl = new THREE.PlaneGeometry(7000, 7000);
-    wpl.rotateX(-Math.PI / 2);
-    const water = new THREE.Mesh(wpl, S.waterMat);
-    water.position.y = WATER_Y;
-    addLayer(water, -10);
+    const wpl = new THREE.PlaneGeometry(7000, 7000).rotateX(-Math.PI / 2);
+    addLayer(new THREE.Mesh(wpl, S.waterMat), -10).position.y = WATER_Y;
 
     const fp = [], fe = [], FY = WATER_Y + 0.03;
     const foamQ = (ax, az, bx, bz, cx, cz, dx, dz) => {
@@ -1830,9 +1764,7 @@
           Cw.x + Math.cos(a1) * ri, Cw.z + Math.sin(a1) * ri, Cw.x + Math.cos(a0) * ri, Cw.z + Math.sin(a0) * ri);
       }
     }
-    const fgm = new THREE.BufferGeometry();
-    fgm.setAttribute('position', new THREE.BufferAttribute(new Float32Array(fp), 3));
-    fgm.setAttribute('edge', new THREE.BufferAttribute(new Float32Array(fe), 1));
+    const fgm = geometry(fp).setAttribute('edge', new THREE.Float32BufferAttribute(fe, 1));
     S.foamMat = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([fogU, { time: { value: 0 }, lum: { value: 1 }, shallow: { value: new THREE.Color(0x40d0c8) } }]),
       vertexShader: 'attribute float edge; varying float vE; varying vec2 vP;\n#include <fog_pars_vertex>\nvoid main(){ vE = edge; vec4 wp = modelMatrix*vec4(position,1.0); vP = wp.xz;' +
@@ -1844,11 +1776,10 @@
         ' gl_FragColor = vec4(mix(shallow, vec3(1.0), foam) * lum, clamp((1.0 - vE)*0.42 + foam*0.55, 0.0, 0.92));\n#include <tonemapping_fragment>\n#include <encodings_fragment>\n#include <fog_fragment>\n}',
       transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide
     });
-    S.foam = new THREE.Mesh(fgm, S.foamMat);
-    addLayer(S.foam, 1);
+    addLayer(new THREE.Mesh(fgm, S.foamMat), 1);
 
     // ---------- roads, sidewalks, markings, wear ----------
-    const mark = new Builder();
+    const mark = new Builder({ linear: true });
     const cRoad = [1, 1, 1], cSw = [0.95, 0.95, 0.93], cBoard = [0.95, 0.92, 0.88];
     const cY = hex(0xe6c229), cW = hex(0xe8e8e8), cPath = hex(0xc9b98a), cGrout = hex(0x7e7e7b);
     const wBox = (x0, z0, x1, z1) => (
@@ -1873,20 +1804,16 @@
     }
     for (const vx of XL) flatW(asphalt, vx - RH, NS_Z0, vx + RH, NS_Z1, 0.05, cRoad);
     for (const vz of ZL) flatW(asphalt, EW_X0, vz - RH, EW_X1, vz + RH, 0.05, cRoad);
-    for (const LR of localRoads) {
-      const hw2 = LR.hw, isDirt = LR.kind === 'dirt';
-      for (let k = 0; k < LR.pl.length - 1; k++) {
-        const pa = LR.pl[k], pb = LR.pl[k + 1];
-        flatW(isDirt ? dirt : asphalt, Math.min(pa.x, pb.x) - hw2, Math.min(pa.z, pb.z) - hw2,
-          Math.max(pa.x, pb.x) + hw2, Math.max(pa.z, pb.z) + hw2, 0.045, isDirt ? GC.mud : cRoad);
-        if (!isDirt) {
-          const sl2 = Math.abs(pb.x - pa.x) + Math.abs(pb.z - pa.z), dxs = (pb.x - pa.x) / sl2, dzs = (pb.z - pa.z) / sl2;
-          for (let dd = 14; dd < sl2 - 14; dd += 9) {
-            const mx2 = pa.x + dxs * dd, mz2 = pa.z + dzs * dd;
-            if (isWater(mx2, mz2) && !deckAt(mx2, mz2)) continue;
-            mark.flat(mx2 - (dzs ? 0.12 : 2), mz2 - (dzs ? 2 : 0.12), mx2 + (dzs ? 0.12 : 2), mz2 + (dzs ? 2 : 0.12), 0.1, LR.kind === 'port' ? cY : cW);
-          }
-        }
+    for (const { a, b, x0, z0, x1, z1, kind } of roadSegments) {
+      const isDirt = kind === 'dirt';
+      flatW(isDirt ? dirt : asphalt, x0, z0, x1, z1, 0.045, isDirt ? GC.mud : cRoad);
+      if (isDirt) continue;
+      const length = Math.abs(b.x - a.x) + Math.abs(b.z - a.z);
+      const dx = (b.x - a.x) / length, dz = (b.z - a.z) / length;
+      const hx = dz ? 0.12 : 2, hz = dz ? 2 : 0.12;
+      for (let d = 14; d < length - 14; d += 9) {
+        const x = a.x + dx * d, z = a.z + dz * d;
+        if (!isWater(x, z)) mark.flat(x - hx, z - hz, x + hx, z + hz, 0.1, kind === 'port' ? cY : cW);
       }
     }
     for (const B of blocks) {
@@ -1939,28 +1866,24 @@
         if (k < ZL.length - 1) mark.flat(ix - RH + 0.6, iz + RH + 5.6, ix - 0.5, iz + RH + 6.2, 0.11, cW);
       }
     }
-    const pavementTex = makePavementTexture();
-    const markMesh = new THREE.Mesh(mark.build(true), standard({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-    markMesh.receiveShadow = true;
-    scene.add(markMesh);
+    const pavementTex = genNoiseTex(512, 'pavement', drawCracks);
+    mesh(mark, standard({ vertexColors: true, ...offsetBy(-2) }), { receive: true });
 
     const wearTex = makeWearTexture();
     if (wearTex) {
       const wb = new Builder(), wy = 0.072, nsL = NS_Z1 - NS_Z0, ewL = EW_X1 - EW_X0;
-      for (const vx of XL) wb.quad([vx - RH, wy, NS_Z1], [vx + RH, wy, NS_Z1], [vx + RH, wy, NS_Z0], [vx - RH, wy, NS_Z0], [0, 1, 0], [[0, nsL / 40], [1, nsL / 40], [1, 0], [0, 0]], [1, 1, 1]);
-      for (const vz of ZL) wb.quad([EW_X0, wy, vz + RH], [EW_X1, wy, vz + RH], [EW_X1, wy, vz - RH], [EW_X0, wy, vz - RH], [0, 1, 0], [[0, 0], [0, ewL / 40], [1, ewL / 40], [1, 0]], [1, 1, 1]);
-      const wearMesh = new THREE.Mesh(wb.build(), standard({ map: wearTex, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
-      wearMesh.receiveShadow = true;
-      wearMesh.renderOrder = 1;
-      scene.add(wearMesh);
-      S.optional.push(wearMesh);
+      const nsUV = [[0, nsL / 40], [1, nsL / 40], [1, 0], [0, 0]];
+      const ewUV = [[0, 0], [0, ewL / 40], [1, ewL / 40], [1, 0]];
+      for (const vx of XL) wb.flat(vx - RH, NS_Z0, vx + RH, NS_Z1, wy, cRoad, nsUV);
+      for (const vz of ZL) wb.flat(EW_X0, vz - RH, EW_X1, vz + RH, wy, cRoad, ewUV);
+      const wear = standard({ map: wearTex, vertexColors: true, transparent: true, depthWrite: false, ...offsetBy(-1) });
+      mesh(wb, wear, { receive: true, optional: true }).renderOrder = 1;
     }
 
     // ---------- buildings, zone architecture, static props & ramps (merged into zb) ----------
-    const bb = new Builder(), bbBrick = new Builder();
-    bb.facade = bbBrick.facade = true;
+    const bb = new Builder({ facade: true, linear: true }), bbBrick = new Builder({ facade: true });
     const brickTint = [0.98, 0.96, 0.94], sb = new Builder(), shb = new Builder();
-    const nb = new Builder(), zb = new Builder(), det = new Builder(), poolB = new Builder();
+    const nb = new Builder(), zb = new Builder({ linear: true }), det = new Builder({ linear: true }), poolB = new Builder();
     sb.du = 0.5;
     sb.dv = 0.02;
     const GLASS = [[1, 0.78, 0.45], [1, 0.62, 0.8], [0.6, 0.9, 1], [0.8, 1, 0.65], [1, 0.9, 0.7]];
@@ -1970,10 +1893,9 @@
     const NEON = [0xff3fa4, 0x00e5ff, 0xffe14a, 0x5dff9a, 0xff7a3c];
     const cStripeN = NEON.map(hex), cWhite = hex(0xf4f1ea);
     const glowP = [], glowC = [], airP = [], airC = [];
-    const glowAt = (x, y, z, hexc, f) => {
-      const cc = hex(hexc);
+    const glowAt = (x, y, z, color, strength = 1) => {
       glowP.push(x, y, z);
-      glowC.push(cc[0] * f, cc[1] * f, cc[2] * f);
+      glowC.push(...mulc(rgb(color), strength));
     };
 
     // Unified roof helper (alongZ = false -> ridge along X; alongZ = true -> ridge along Z)
@@ -2009,11 +1931,9 @@
     const FACES = [[0, 1], [0, -1], [1, 0], [-1, 0]];
     let signCount = 0;
     for (const Lt of lots) {
-      let col = hex(Lt.col);
       const pastel = Lt.h < 30 && drnd() < 0.35;
-      if (pastel) col = hex(rPick(PASTEL, drnd));
-      const f1 = dr(0.9, 1.1);
-      const cc = [col[0] * f1, col[1] * dr(0.92, 1.08), col[2] * dr(0.92, 1.08)];
+      const [r, g, b] = hex(pastel ? rPick(PASTEL, drnd) : Lt.col);
+      const cc = [r * dr(0.9, 1.1), g * dr(0.92, 1.08), b * dr(0.92, 1.08)];
       const wx = Lt.x1 - Lt.x0, wz = Lt.z1 - Lt.z0, mx = (Lt.x0 + Lt.x1) / 2, mz = (Lt.z0 + Lt.z1) / 2;
       const brick = !pastel && Lt.h < 40;
       (brick ? bbBrick : bb).box(Lt.x0, 0, Lt.z0, Lt.x1, Lt.h, Lt.z1, brick ? brickTint : cc, dr(22, 34));
@@ -2042,10 +1962,7 @@
           const [wx0, wz0] = facePos(fc, 0.16);
           const gx = fc < 2 ? mx + gm0 : wx0, gz = fc < 2 ? wz0 : mz + gm0;
           signQuad(shb, gx, 1.5, gz, gw, 1.9, nx, nz, null, gc);
-          if (drnd() < 0.5) {
-            glowP.push(gx + nx * 0.74, 1.6, gz + nz * 0.74);
-            glowC.push(gc[0] * 0.3, gc[1] * 0.3, gc[2] * 0.3);
-          }
+          if (drnd() < 0.5) glowAt(gx + nx * 0.74, 1.6, gz + nz * 0.74, gc, 0.3);
           awning(bb, fx, fz, nx, nz, au, ae, 1.3, ac, true);
         }
       }
@@ -2054,21 +1971,20 @@
         const fc = rPick(faces, drnd), [spx, spz, sxn, szn, alen] = facePos(fc, 0.22);
         const cell = Math.floor(drnd() * RAND_SIGNS);
         const sw = Math.min(7, alen * 0.7) * (sn ? 0.6 : 1), sy = Math.min(Lt.h - 1.4, sn ? 4.1 : 5.3);
-        signQuad(sb, spx, sy, spz, sw, 1.9, sxn, szn, cellUV(cell), [1, 1, 1]);
+        signQuad(sb, spx, sy, spz, sw, 1.9, sxn, szn, cellUV(cell));
         glowAt(spx + sxn * 0.7, sy, spz + szn * 0.7, SIGNS[cell][3], 0.8);
         signCount++;
       }
       if (faces.length && Lt.h < 42 && Lt.h > 10 && drnd() < 0.3) {
         const fc = rPick(faces, drnd), [bpx, bpz, bnx, bnz, alen] = facePos(fc, -0.9);
         const bc = Math.floor(drnd() * RAND_SIGNS), bw = Math.min(11, alen * 0.7), by = Lt.h + ph + 3.6;
-        signQuad(sb, bpx, by, bpz, bw, 4.2, bnx, bnz, cellUV(bc), [1, 1, 1]);
+        signQuad(sb, bpx, by, bpz, bw, 4.2, bnx, bnz, cellUV(bc));
         signQuad(sb, bpx - bnx * 0.12, by, bpz - bnz * 0.12, bw, 4.2, -bnx, -bnz, cellUV(bc), [0.18, 0.18, 0.2]);
         const pdx = bnz ? bw * 0.35 : 0, pdz = bnx ? bw * 0.35 : 0;
         for (const sgn of [-1, 1]) {
-          bb.box(bpx + sgn * pdx - 0.15, Lt.h + ph, bpz + sgn * pdz - 0.15,
-            bpx + sgn * pdx + 0.15, by - 1.6, bpz + sgn * pdz + 0.15, hex(0x40444a), false);
+          bb.centered(bpx + sgn * pdx, bpz + sgn * pdz, 0.15, 0.15, Lt.h + ph, by - 1.6, 0x40444a);
         }
-        glowAt(bpx + bnx * 1.2, by, bpz + bnz * 1.2, SIGNS[bc][3], 1.0);
+        glowAt(bpx + bnx * 1.2, by, bpz + bnz * 1.2, SIGNS[bc][3]);
       }
       if (drnd() < 0.4) {
         const ni = Math.floor(drnd() * cStripeN.length), sy2 = Lt.h - 1.4;
@@ -2077,8 +1993,8 @@
       }
       if (Lt.h > 45) {
         const hx = wx * 0.3, hz = wz * 0.3, th = Lt.h * 0.22;
-        bb.box(mx - hx, Lt.h, mz - hz, mx + hx, Lt.h + th, mz + hz, cc, dr(22, 34));
-        bb.box(mx - 0.3, Lt.h + th, mz - 0.3, mx + 0.3, Lt.h + th + 8, mz + 0.3, hex(0x888888));
+        bb.centered(mx, mz, hx, hz, Lt.h, Lt.h + th, cc, dr(22, 34));
+        bb.centered(mx, mz, 0.3, 0.3, Lt.h + th, Lt.h + th + 8, 0x888888);
         airP.push(mx, Lt.h + th + 8.4, mz);
         airC.push(1, 0.1, 0.08);
       } else {
@@ -2092,21 +2008,21 @@
             [Lt.x0 + 2.9, 2.3, Lt.z1 - 6.6, Lt.x0 + 5.9, 2.45, Lt.z1 - 3.9, 0x55585e]
           ];
           for (const [x0, y0, z0, x1, y1, z1, c0] of roofBoxes) bb.box(x0, Lt.h + y0, z0, x1, Lt.h + y1, z1, hex(c0));
-          bb.cyl(Lt.x0 + 9, Lt.h, Lt.z1 - 3, 0.4, 1.1, 8, hex(0x9a9ca0));
-          bb.cyl(Lt.x0 + 11, Lt.h, Lt.z1 - 3, 0.3, 0.8, 8, hex(0x8a8c90));
-          if (drnd() < 0.6) bb.box(Lt.x0 + 5, Lt.h, Lt.z0 + 2, Lt.x0 + 7, Lt.h + 1.3, Lt.z0 + 4, hex(0x7b7f86));
+          bb.cyl(Lt.x0 + 9, Lt.h, Lt.z1 - 3, 0.4, 1.1, 8, 0x9a9ca0);
+          bb.cyl(Lt.x0 + 11, Lt.h, Lt.z1 - 3, 0.3, 0.8, 8, 0x8a8c90);
+          if (drnd() < 0.6) bb.box(Lt.x0 + 5, Lt.h, Lt.z0 + 2, Lt.x0 + 7, Lt.h + 1.3, Lt.z0 + 4, 0x7b7f86);
           if (drnd() < 0.5) {
             const tx = Lt.x1 - 3.5, tz = Lt.z1 - 3.5;
             for (const lz of [-1.2, 0.9]) {
-              for (const lx of [-1.2, 0.9]) bb.box(tx + lx, Lt.h, tz + lz, tx + lx + 0.3, Lt.h + 1.4, tz + lz + 0.3, hex(0x4a3a2a));
+              for (const lx of [-1.2, 0.9]) bb.box(tx + lx, Lt.h, tz + lz, tx + lx + 0.3, Lt.h + 1.4, tz + lz + 0.3, 0x4a3a2a);
             }
-            bb.cyl(tx, Lt.h + 1.4, tz, 1.4, 2.2, 10, hex(0x8a6a4a));
-            bb.cyl(tx, Lt.h + 3.6, tz, 1.5, 0.8, 10, hex(0x5a4a3a), 0);
+            bb.cyl(tx, Lt.h + 1.4, tz, 1.4, 2.2, 10, 0x8a6a4a);
+            bb.cyl(tx, Lt.h + 3.6, tz, 1.5, 0.8, 10, 0x5a4a3a, 0);
           }
           if (drnd() < 0.5) {
             const ax = Lt.x1 - 3, az = Lt.z0 + 3;
-            bb.box(ax - 0.08, Lt.h, az - 0.08, ax + 0.08, Lt.h + 7, az + 0.08, hex(0x9a9a9a));
-            bb.box(ax - 0.9, Lt.h + 5.5, az - 0.05, ax + 0.9, Lt.h + 5.65, az + 0.05, hex(0x9a9a9a));
+            bb.centered(ax, az, 0.08, 0.08, Lt.h, Lt.h + 7, 0x9a9a9a);
+            bb.centered(ax, az, 0.9, 0.05, Lt.h + 5.5, Lt.h + 5.65, 0x9a9a9a);
           }
         }
       }
@@ -2121,26 +2037,26 @@
         if (east) b.box(H.x1 + d0, y0, a0, H.x1 + d1, y1, a1, col, win);
         else b.box(a0, y0, H.z0 - d1, a1, y1, H.z0 - d0, col, win);
       };
-      const fCyl = (b, u, d, y0, rad, h, col) => {
-        if (east) b.cyl(H.x1 + d, y0, u, rad, h, 12, col, rad);
-        else b.cyl(u, y0, H.z0 - d, rad, h, 12, col, rad);
-      };
       const fPt = (u, d) => (east ? [H.x1 + d, u] : [u, H.z0 - d]);
+      const fCyl = (builder, u, y, radius, height, color) => {
+        const [x, z] = fPt(u, -RR);
+        builder.cyl(x, y, z, radius, height, 12, color);
+      };
       const nx = east ? 1 : 0, nz = east ? 0 : -1, towerAdd = east ? 1.6 : 2;
 
       fBox(bb, u0, u1, -depth, -RR, 0, hh, hc, 18);
       fBox(bb, u0 + RR, u1 - RR, -RR, 0, 0, hh, hc, 18);
       const corners = [u0 + RR, u1 - RR];
-      for (const cu of corners) fCyl(bb, cu, -RR, 0, RR, hh + towerAdd, mulc(hc, 1.03));
+      for (const cu of corners) fCyl(bb, cu, 0, RR, hh + towerAdd, mulc(hc, 1.03));
       if (east) fBox(bb, u0 - 0.2, u1 + 0.2, -depth - 0.2, -RR, hh - 0.5, hh + 0.4, cWhite);
       for (let fy = 3.6; fy < hh - 1.5; fy += 3.3) fBox(bb, u0 + RR, u1 - RR, 0, 0.55, fy, fy + 0.14, cWhite);
       fBox(nb, u0 + RR, u1 - RR, 0.02, 0.14, hh - 0.9, hh - 0.7, nc);
       fBox(nb, u0 + RR, u1 - RR, 0.02, 0.14, 3.35, 3.5, nc);
 
       if (east) {
-        for (const cu of corners) fCyl(nb, cu, -RR, hh - 0.9, RR + 0.06, 0.2, nc);
+        for (const cu of corners) fCyl(nb, cu, hh - 0.9, RR + 0.06, 0.2, nc);
       }
-      for (const cu of corners) fCyl(nb, cu, -RR, hh + (east ? 1.45 : 1.8), RR + 0.04, east ? 0.15 : 0.2, nc);
+      for (const cu of corners) fCyl(nb, cu, hh + (east ? 1.45 : 1.8), RR + 0.04, east ? 0.15 : 0.2, nc);
       const finZ = u0 + RR + 2;
       if (east) {
         fBox(bb, finZ - 0.3, finZ + 0.3, 0, 1.6, 4, hh + 3.5, cWhite);
@@ -2149,25 +2065,23 @@
       const sHw = east ? 6.5 : 8, sH = east ? 3 : 3.4;
       fBox(bb, uc - sHw, uc + sHw, -1.1, -0.6, hh, hh + sH, cWhite);
       const [sx, sz] = fPt(uc, -0.45), [gx, gz] = fPt(uc, east ? 1.4 : 1.2);
-      signQuad(sb, sx, hh + sH / 2, sz, east ? 12 : 14, east ? 2.6 : 3, nx, nz, cellUV(H.sign), [1, 1, 1]);
+      signQuad(sb, sx, hh + sH / 2, sz, east ? 12 : 14, east ? 2.6 : 3, nx, nz, cellUV(H.sign));
       glowAt(gx, hh + sH / 2, gz, SIGNS[H.sign][3], east ? 1.1 : 1.2);
       const gcH = east ? rPick(GLASS, drnd) : GLASS[0];
       const [lx, lz] = fPt(uc, 0.16);
       signQuad(shb, lx, 1.6, lz, east ? Math.min(14, u1 - u0 - 2 * RR - 2) : 16, 2.3, nx, nz, null, gcH);
 
       if (east) {
-        glowAt(H.x1 + 1.2, hh - 0.8, uc - 6, H.neon, 0.7);
-        glowAt(H.x1 + 1.2, hh - 0.8, uc + 6, H.neon, 0.7);
+        for (const dz of [-6, 6]) glowAt(H.x1 + 1.2, hh - 0.8, uc + dz, H.neon, 0.7);
         glowAt(H.x1 + 2.2, hh * 0.6, finZ, H.neon, 0.8);
-        glowP.push(H.x1 + 1, 1.6, uc);
-        glowC.push(gcH[0] * 0.35, gcH[1] * 0.35, gcH[2] * 0.35);
+        glowAt(H.x1 + 1, 1.6, uc, gcH, 0.35);
         awning(zb, H.x1 + 0.1, uc, 1, 0, -5, 5, 1.4, hex(rPick(AWN, drnd)), false);
         if (H.shop) {
-          signQuad(sb, H.x1 + 0.24, 4.4, uc, 8, 1.8, 1, 0, cellUV(H.shop.sign), [1, 1, 1]);
+          signQuad(sb, H.x1 + 0.24, 4.4, uc, 8, 1.8, 1, 0, cellUV(H.shop.sign));
           glowAt(H.x1 + 1.0, 4.4, uc, SIGNS[H.shop.sign][3], 0.9);
         }
         if (H.apartment) {
-          zb.box(H.x1, 3.0, uc - 2, H.x1 + 2.6, 3.2, uc + 2, hex(0x2a6fba));
+          zb.box(H.x1, 3.0, uc - 2, H.x1 + 2.6, 3.2, uc + 2, 0x2a6fba);
           for (const sgn of [-1, 1]) {
             zb.box(H.x1 + 2.45, 0, uc + sgn * 1.825 - 0.075, H.x1 + 2.6, 3.0, uc + sgn * 1.825 + 0.075, cWhite);
             glowAt(H.x1 + 2.3, 2.8, uc + sgn * 1.8, 0xffd890, 0.9);
@@ -2185,80 +2099,76 @@
       bb.box(Math.min(fxs, fxs - sxs * 0.3), 0, SL.z0, Math.max(fxs, fxs - sxs * 0.3) + 0.02, 3.6, SL.z1, hex(D.type === 'gun' ? 0x2a2a2e : 0x30343a));
       const gcs = D.type === 'gun' ? [1, 0.55, 0.45] : GLASS[zi % GLASS.length];
       signQuad(shb, fxs + sxs * 0.16, 1.6, SL.zc, 16, 2.4, sxs, 0, null, gcs);
-      signQuad(sb, fxs + sxs * 0.24, 4.5, SL.zc, 11, 2.2, sxs, 0, cellUV(D.sign), [1, 1, 1]);
-      glowAt(fxs + sxs * 1.2, 4.5, SL.zc, SIGNS[D.sign][3], 1.0);
-      glowP.push(fxs + sxs * 1.2, 1.6, SL.zc);
-      glowC.push(gcs[0] * 0.4, gcs[1] * 0.4, gcs[2] * 0.4);
+      signQuad(sb, fxs + sxs * 0.24, 4.5, SL.zc, 11, 2.2, sxs, 0, cellUV(D.sign));
+      glowAt(fxs + sxs * 1.2, 4.5, SL.zc, SIGNS[D.sign][3]);
+      glowAt(fxs + sxs * 1.2, 1.6, SL.zc, gcs, 0.4);
       const awnCol = hex(AWN[zi % AWN.length]);
       awning(zb, fxs + sxs * 0.1, SL.zc, sxs, 0, -9, -1.5, 1.4, awnCol, false);
       awning(zb, fxs + sxs * 0.1, SL.zc, sxs, 0, 1.5, 9, 1.4, awnCol, false);
-      zb.box(Math.min(fxs, fxs + sxs * 0.08), 0, SL.zc - 0.9, Math.max(fxs, fxs + sxs * 0.08), 2.4, SL.zc + 0.9, hex(0x1a1a1e));
+      zb.box(Math.min(fxs, fxs + sxs * 0.08), 0, SL.zc - 0.9, Math.max(fxs, fxs + sxs * 0.08), 2.4, SL.zc + 0.9, 0x1a1a1e);
     });
 
     // gas stations
     for (const ST of stations) {
       const K = ST.K, gsx = ST.sx, kfx = gsx > 0 ? K.x1 : K.x0;
-      bb.box(K.x0, 0, K.z0, K.x1, 4.2, K.z1, hex(0xeeeeee));
-      bb.box(K.x0 - 0.2, 3.6, K.z0 - 0.2, K.x1 + 0.2, 4.4, K.z1 + 0.2, hex(0x1f4aa0));
+      bb.box(K.x0, 0, K.z0, K.x1, 4.2, K.z1, 0xeeeeee);
+      bb.box(K.x0 - 0.2, 3.6, K.z0 - 0.2, K.x1 + 0.2, 4.4, K.z1 + 0.2, 0x1f4aa0);
       signQuad(shb, kfx + gsx * 0.14, 1.5, ST.kzc, Math.abs(K.z1 - K.z0) - 2, 2.2, gsx, 0, null, [0.85, 1, 0.9]);
-      signQuad(sb, kfx + gsx * 0.24, 3.95, ST.kzc, 6, 0.7, gsx, 0, cellUV(ST.def.sign), [1, 1, 1]);
-      const cx0c = ST.ccx - 7.5, cx1c = ST.ccx + 7.5, cz0c = ST.ccz - 9.5, cz1c = ST.ccz + 9.5;
-      zb.box(cx0c, 5, cz0c, cx1c, 5.7, cz1c, hex(0xf2f2f2));
-      nb.box(cx0c - 0.05, 5.2, cz0c - 0.05, cx1c + 0.05, 5.5, cz1c + 0.05, hex(0xff4a3a));
-      shb.quad([cx0c + 0.5, 4.97, cz0c + 0.5], [cx1c - 0.5, 4.97, cz0c + 0.5], [cx1c - 0.5, 4.97, cz1c - 0.5], [cx0c + 0.5, 4.97, cz1c - 0.5], [0, -1, 0], null, [1, 0.97, 0.9]);
+      signQuad(sb, kfx + gsx * 0.24, 3.95, ST.kzc, 6, 0.7, gsx, 0, cellUV(ST.def.sign));
+      const { ccx: x, ccz: z } = ST;
+      zb.centered(x, z, 7.5, 9.5, 5, 5.7, 0xf2f2f2);
+      nb.centered(x, z, 7.55, 9.55, 5.2, 5.5, 0xff4a3a);
+      shb.quad([x - 7, 4.97, z - 9], [x + 7, 4.97, z - 9], [x + 7, 4.97, z + 9], [x - 7, 4.97, z + 9],
+        [0, -1, 0], null, [1, 0.97, 0.9]);
       for (const px of [-6, 6]) {
-        for (const pz of [-8, 8]) zb.box(ST.ccx + px - 0.25, 0, ST.ccz + pz - 0.25, ST.ccx + px + 0.25, 5, ST.ccz + pz + 0.25, hex(0xd8d8d8));
+        for (const pz of [-8, 8]) zb.centered(x + px, z + pz, 0.25, 0.25, 0, 5, 0xd8d8d8);
       }
       for (const pmi of [-4.5, 4.5]) {
-        const pzc = ST.ccz + pmi;
-        zb.box(ST.ccx - 0.9, 0, pzc - 2, ST.ccx + 0.9, 0.2, pzc + 2, hex(0xb0b0aa));
-        zb.box(ST.ccx - 0.5, 0.2, pzc - 1.3, ST.ccx + 0.5, 1.6, pzc + 1.3, hex(0xd03a2a));
-        nb.box(ST.ccx - 0.52, 1.0, pzc - 0.5, ST.ccx + 0.52, 1.4, pzc + 0.5, hex(0x7df9ff));
-        glowAt(ST.ccx, 4.6, pzc, 0xfff4e0, 1.0);
+        const pzc = z + pmi;
+        zb.centered(x, pzc, 0.9, 2, 0, 0.2, 0xb0b0aa);
+        zb.centered(x, pzc, 0.5, 1.3, 0.2, 1.6, 0xd03a2a);
+        nb.centered(x, pzc, 0.52, 0.5, 1.0, 1.4, 0x7df9ff);
+        glowAt(x, 4.6, pzc, 0xfff4e0);
       }
-      glowAt(ST.ccx - 5, 4.6, ST.ccz, 0xfff4e0, 0.8);
-      glowAt(ST.ccx + 5, 4.6, ST.ccz, 0xfff4e0, 0.8);
+      for (const dx of [-5, 5]) glowAt(x + dx, 4.6, z, 0xfff4e0, 0.8);
       const { x: pyx, z: pyz } = ST.pylon;
-      zb.box(pyx - 0.3, 0, pyz - 0.3, pyx + 0.3, 5, pyz + 0.3, hex(0x55585e));
-      zb.box(pyx - 0.25, 5, pyz - 1.7, pyx + 0.25, 7.2, pyz + 1.7, hex(0x14204a));
-      for (const sgn of [1, -1]) signQuad(sb, pyx + sgn * 0.27, 6.1, pyz, 3.3, 1.0, sgn, 0, cellUV(ST.def.sign), [1, 1, 1]);
+      zb.centered(pyx, pyz, 0.3, 0.3, 0, 5, 0x55585e);
+      zb.centered(pyx, pyz, 0.25, 1.7, 5, 7.2, 0x14204a);
+      for (const sgn of [1, -1]) signQuad(sb, pyx + sgn * 0.27, 6.1, pyz, 3.3, 1.0, sgn, 0, cellUV(ST.def.sign));
       glowAt(pyx, 6.1, pyz, 0xffb347, 0.9);
     }
 
     // Palm Grove houses
     for (const Hs of houses) {
       const fz = Hs.fz, frt = Hs.front;
-      bb.box(Hs.x0, 0, Hs.z0, Hs.x1, Hs.h, Hs.z1, hex(Hs.col), 14);
+      bb.box(Hs.x0, 0, Hs.z0, Hs.x1, Hs.h, Hs.z1, Hs.col, 14);
       gableRoof(Hs.x0, Hs.x1, Hs.z0, Hs.z1, Hs.h, 2.4, hex(Hs.roof), false);
       const dz0 = Math.min(frt, frt + fz * 0.1), dz1 = Math.max(frt, frt + fz * 0.1);
-      zb.box(Hs.xc - 0.6, 0, dz0, Hs.xc + 0.6, 2.3, dz1, hex(0x6a3e26));
+      zb.box(Hs.xc - 0.6, 0, dz0, Hs.xc + 0.6, 2.3, dz1, 0x6a3e26);
       zb.box(Hs.xc - 1.4, 2.5, Math.min(frt, frt + fz * 1.4), Hs.xc + 1.4, 2.65, Math.max(frt, frt + fz * 1.4), cWhite);
       zb.flat(Hs.xc - 0.8, Math.min(frt, frt + fz * 5), Hs.xc + 0.8, Math.max(frt, frt + fz * 5), 0.03, hex(0xb8b2a4));
       if (Hs.garage) {
         const gx = Hs.xc + Hs.garage * 3.6;
-        zb.box(gx - 1.7, 0, dz0, gx + 1.7, 2.4, dz1, hex(0xdedad0));
+        zb.box(gx - 1.7, 0, dz0, gx + 1.7, 2.4, dz1, 0xdedad0);
         zb.flat(gx - 1.7, Math.min(frt, frt + fz * 6), gx + 1.7, Math.max(frt, frt + fz * 6), 0.035, hex(0x9a968c));
       }
-      if (Hs.safe) glowAt(Hs.xc, 2.4, frt + fz * 0.8, 0xffd890, 1.0);
+      if (Hs.safe) glowAt(Hs.xc, 2.4, frt + fz * 0.8, 0xffd890);
       const Y = Hs.yard;
-      if (Y) {
-        const fcol = hex(drnd() < 0.5 ? 0xf2efe6 : 0x9a7a5a), yb = fz > 0 ? Y.z0 : Y.z1;
-        det.box(Y.x0, 0, Math.min(yb, yb + 0.08), Y.x1, 1.1, Math.max(yb, yb + 0.08), fcol);
-        det.box(Y.x0, 0, Y.z0, Y.x0 + 0.08, 1.1, Y.z1, fcol);
-        det.box(Y.x1 - 0.08, 0, Y.z0, Y.x1, 1.1, Y.z1, fcol);
-        if (!Hs.pool) {
-          park.flat(Y.x0, Y.z0, Y.x1, Y.z1, 0.065, GC.lawn);
-        } else {
-          const pcx = (Y.x0 + Y.x1) / 2, pcz = (Y.z0 + Y.z1) / 2;
-          park.flat(Y.x0, Y.z0, Y.x1, pcz - 2, 0.065, GC.lawn);
-          park.flat(Y.x0, pcz + 2, Y.x1, Y.z1, 0.065, GC.lawn);
-          park.flat(Y.x0, pcz - 2, pcx - 3.5, pcz + 2, 0.065, GC.lawn);
-          park.flat(pcx + 3.5, pcz - 2, Y.x1, pcz + 2, 0.065, GC.lawn);
-          poolB.flat(pcx - 3.5, pcz - 2, pcx + 3.5, pcz + 2, 0.05, [1, 1, 1]);
-          zb.frame(pcx - 4, pcz - 2.5, pcx + 4, pcz + 2.5, 0, 0.1, 0.5, cWhite);
-          glowP.push(pcx, 0.4, pcz);
-          glowC.push(0.05, 0.25, 0.3);
-        }
+      const fcol = hex(drnd() < 0.5 ? 0xf2efe6 : 0x9a7a5a), yb = fz > 0 ? Y.z0 : Y.z1;
+      det.box(Y.x0, 0, yb, Y.x1, 1.1, yb + 0.08, fcol);
+      det.box(Y.x0, 0, Y.z0, Y.x0 + 0.08, 1.1, Y.z1, fcol);
+      det.box(Y.x1 - 0.08, 0, Y.z0, Y.x1, 1.1, Y.z1, fcol);
+      if (!Hs.pool) {
+        park.flat(Y.x0, Y.z0, Y.x1, Y.z1, 0.065, GC.lawn);
+      } else {
+        const pcx = (Y.x0 + Y.x1) / 2, pcz = (Y.z0 + Y.z1) / 2;
+        park.flat(Y.x0, Y.z0, Y.x1, pcz - 2, 0.065, GC.lawn);
+        park.flat(Y.x0, pcz + 2, Y.x1, Y.z1, 0.065, GC.lawn);
+        park.flat(Y.x0, pcz - 2, pcx - 3.5, pcz + 2, 0.065, GC.lawn);
+        park.flat(pcx + 3.5, pcz - 2, Y.x1, pcz + 2, 0.065, GC.lawn);
+        poolB.flat(pcx - 3.5, pcz - 2, pcx + 3.5, pcz + 2, 0.05, [1, 1, 1]);
+        zb.frame(pcx - 4, pcz - 2.5, pcx + 4, pcz + 2.5, 0, 0.1, 0.5, cWhite);
+        glowAt(pcx, 0.4, pcz, [0.05, 0.25, 0.3]);
       }
     }
 
@@ -2272,8 +2182,8 @@
         det.box(rx2, 0, Wh.z1, rx2 + 0.25, Wh.h, Wh.z1 + 0.08, rib);
       }
       for (let dxw = Wh.x0 + 6; dxw < Wh.x1 - 6; dxw += 14) {
-        zb.box(dxw, 0, Wh.z0 - 0.12, dxw + 5, 4.5, Wh.z0, hex(0x8a8e94));
-        zb.box(dxw, 0, Wh.z1, dxw + 5, 4.5, Wh.z1 + 0.12, hex(0x8a8e94));
+        zb.box(dxw, 0, Wh.z0 - 0.12, dxw + 5, 4.5, Wh.z0, 0x8a8e94);
+        zb.box(dxw, 0, Wh.z1, dxw + 5, 4.5, Wh.z1 + 0.12, 0x8a8e94);
         glowAt(dxw + 2.5, 5.2, Wh.z0 - 0.6, 0xffc070, 0.6);
       }
     }
@@ -2285,8 +2195,7 @@
       }
     }
     const cCrane = hex(0xe0a020), cCrane2 = hex(0xc0392b);
-    for (const cr of cranes) {
-      const crx = cr.x;
+    for (const crx of cranes) {
       for (const lg of [-6, 6]) {
         zb.box(crx + lg - 0.5, 0, -424, crx + lg + 0.5, 26, -423, cCrane);
         zb.box(crx + lg - 0.5, 0, -412, crx + lg + 0.5, 26, -411, cCrane);
@@ -2317,36 +2226,34 @@
         const ya0 = 1.1 + apk * 4 * t0 * (1 - t0), ya1 = 1.1 + apk * 4 * t1 * (1 - t1);
         zb.quad([xa0, ya0, zA], [xa1, ya1, zA], [xa1, ya1 + 0.8, zA], [xa0, ya0 + 0.8, zA], [0, 0, 1], null, cSteel);
         zb.quad([xa0, ya0 + 0.8, zA], [xa1, ya1 + 0.8, zA], [xa1, ya1 + 0.8, zA + 0.01], [xa0, ya0 + 0.8, zA + 0.01], [0, 1, 0], null, cSteel);
-        if (s2 > 0) zb.box(xa0 - 0.06, 1.1, zA - 0.06, xa0 + 0.06, ya0, zA + 0.06, hex(0xd8d8d8));
+        if (s2 > 0) zb.centered(xa0, zA, 0.06, 0.06, 1.1, ya0, 0xd8d8d8);
       }
       glowAt((ax0b + ax1b) / 2, 1.1 + apk + 1, zA, 0x6fd0ff, 0.8);
-      nb.box(ax0b, 1.05, zA - 0.05, ax1b, 1.15, zA + 0.05, hex(0x6fd0ff));
+      nb.box(ax0b, 1.05, zA - 0.05, ax1b, 1.15, zA + 0.05, 0x6fd0ff);
     }
 
     // Neon Marina & ocean pier
-    bb.box(266, 0, -418, 292, 7, -392, hex(0xf6f4ee), 20);
-    bb.box(265.5, 6.4, -418.5, 292.5, 7.4, -391.5, hex(0x1f5fa0));
-    nb.box(266, 3.3, -391.92, 292, 3.45, -391.8, hex(0x6fd0ff));
-    bb.box(270, 7.4, -414, 288, 9.2, -396, hex(0xf6f4ee), 20);
-    signQuad(sb, 279, 5.2, -391.7, 11, 2.2, 0, 1, cellUV(23), [1, 1, 1]);
-    glowAt(279, 5.2, -390.5, 0x6fd0ff, 1.0);
+    bb.box(266, 0, -418, 292, 7, -392, 0xf6f4ee, 20);
+    bb.box(265.5, 6.4, -418.5, 292.5, 7.4, -391.5, 0x1f5fa0);
+    nb.box(266, 3.3, -391.92, 292, 3.45, -391.8, 0x6fd0ff);
+    bb.box(270, 7.4, -414, 288, 9.2, -396, 0xf6f4ee, 20);
+    signQuad(sb, 279, 5.2, -391.7, 11, 2.2, 0, 1, cellUV(23));
+    glowAt(279, 5.2, -390.5, 0x6fd0ff);
     signQuad(shb, 279, 1.6, -391.84, 16, 2.4, 0, 1, null, GLASS[2]);
     for (const mpx of MPIERS) {
       wood.box(mpx - 1.5, -0.1, -432, mpx + 1.5, 0.25, -366, cBoard);
       for (let pz3 = -430; pz3 <= -370; pz3 += 8) {
-        zb.cyl(mpx - 1.6, -1.5, pz3, 0.14, 2.3, 6, hex(0x4a3a2a));
-        zb.cyl(mpx + 1.6, -1.5, pz3, 0.14, 2.3, 6, hex(0x4a3a2a));
+        for (const dx of [-1.6, 1.6]) zb.cyl(mpx + dx, -1.5, pz3, 0.14, 2.3, 6, 0x4a3a2a);
       }
       glowAt(mpx, 1.6, -431, 0xfff0c0, 0.7);
     }
-    for (let bq2 = 304; bq2 < SHORE_X; bq2 += 6) zb.cyl(bq2, 0, -367.6, 0.22, 0.7, 6, hex(0x30343a));
+    for (let bq2 = 304; bq2 < SHORE_X; bq2 += 6) zb.cyl(bq2, 0, -367.6, 0.22, 0.7, 6, 0x30343a);
 
     const cPile = hex(0x3a2a1c), cRail = hex(0xcfc6b4);
     wood.box(368, 0.1, PIER_Z - 3, 442, 0.3, PIER_Z + 3, cBoard);
     wood.box(428, 0.1, PIER_Z - 7, 442, 0.3, PIER_Z + 7, cBoard);
     for (let pxn = 384; pxn <= 440; pxn += 6) {
-      zb.cyl(pxn, -3, PIER_Z - 2.6, 0.22, 3.15, 6, cPile);
-      zb.cyl(pxn, -3, PIER_Z + 2.6, 0.22, 3.15, 6, cPile);
+      for (const dz of [-2.6, 2.6]) zb.cyl(pxn, -3, PIER_Z + dz, 0.22, 3.15, 6, cPile);
     }
     for (const [x0, z0, x1, z1] of [
       [380, PIER_Z - 3.1, 428, PIER_Z - 2.9], [380, PIER_Z + 2.9, 428, PIER_Z + 3.1],
@@ -2355,14 +2262,14 @@
     ]) zb.box(x0, 0.3, z0, x1, 1.2, z1, cRail);
     for (let plx = 386; plx <= 426; plx += 10) {
       for (const ps of [-2.9, 2.9]) {
-        zb.cyl(plx, 0.3, PIER_Z + ps, 0.07, 3.6, 5, hex(0x2f3338));
-        zb.cyl(plx, 3.9, PIER_Z + ps, 0.22, 0.28, 6, hex(0xfff0c0));
-        glowAt(plx, 4.05, PIER_Z + ps, 0xffe0a0, 1.0);
+        zb.cyl(plx, 0.3, PIER_Z + ps, 0.07, 3.6, 5, 0x2f3338);
+        zb.cyl(plx, 3.9, PIER_Z + ps, 0.22, 0.28, 6, 0xfff0c0);
+        glowAt(plx, 4.05, PIER_Z + ps, 0xffe0a0);
       }
     }
-    zb.box(431, 0.3, PIER_Z - 3, 437, 3.4, PIER_Z + 3, hex(0xe6d8c0));
-    zb.cyl(434, 3.4, PIER_Z, 4.5, 1.2, 4, hex(0x2a6fba), 0.3);
-    nb.box(430.9, 2.6, PIER_Z - 3.05, 437.1, 2.75, PIER_Z + 3.05, hex(0xff3fa4));
+    zb.box(431, 0.3, PIER_Z - 3, 437, 3.4, PIER_Z + 3, 0xe6d8c0);
+    zb.cyl(434, 3.4, PIER_Z, 4.5, 1.2, 4, 0x2a6fba, 0.3);
+    nb.box(430.9, 2.6, PIER_Z - 3.05, 437.1, 2.75, PIER_Z + 3.05, 0xff3fa4);
 
     // Lifeguard towers & beach umbrellas
     const LGC = [0xff8fb1, 0x7fdcd0, 0xffd36e, 0xb59cff];
@@ -2372,7 +2279,7 @@
       }
       zb.box(351, 1.7, lz - 1.3, 354.4, 1.85, lz + 1.3, cWhite);
       zb.box(351.3, 1.85, lz - 1.1, 354.1, 3.3, lz + 1.1, hex(LGC[zi % LGC.length]));
-      zb.cyl(352.7, 3.3, lz, 2.2, 0.7, 4, hex(0xd0462f), 0.1);
+      zb.cyl(352.7, 3.3, lz, 2.2, 0.7, 4, 0xd0462f, 0.1);
       zb.box(354.1, 0, lz - 0.5, 356.4, 0.12, lz + 0.5, cWhite);
       nb.box(354.12, 2.3, lz - 1.1, 354.2, 2.45, lz + 1.1, hex(LGC[(zi + 1) % LGC.length]));
     });
@@ -2381,7 +2288,7 @@
       const ux = dr(330, 372), uz = dr(-330, 440);
       if (Math.abs(uz - PIER_Z) < 10 || collide(ux, uz, 1.6)) continue;
       const uc = hex(rPick(UMB, drnd));
-      zb.cyl(ux, 0, uz, 0.05, 2.3, 5, hex(0xe8e8e8));
+      zb.cyl(ux, 0, uz, 0.05, 2.3, 5, 0xe8e8e8);
       zb.cyl(ux, 2.0, uz, 1.5, 0.5, 8, uc, 0.05);
       zb.cyl(ux, 2.0, uz, 1.51, 0.12, 8, mulc(uc, 0.7), 1.48);
       zb.flatRot(ux + dr(-1.5, 1.5), uz + dr(1, 2.5), 0.45, 1.0, dr(0, 6.28), 0.03, hex(rPick(UMB, drnd)));
@@ -2394,13 +2301,13 @@
       for (let sxx = 0; sxx < 3; sxx++) {
         for (let szz = 0; szz < 2; szz++) {
           const stx = sx0 - 0.4 + sxx * (sx1 - sx0 + 2.4) / 2, stz = szz ? sz1 + 0.3 : sz0 - 0.3;
-          zb.box(stx - 0.15, -1, stz - 0.15, stx + 0.15, 1.7, stz + 0.15, hex(0x4a3a2a));
+          zb.centered(stx, stz, 0.15, 0.15, -1, 1.7, 0x4a3a2a);
         }
       }
       wood.box(sx0 - 0.6, 1.6, sz0 - 0.6, sx1 + 2.0, 1.8, sz1 + 0.6, cBoard);
-      bb.box(sx0, 1.8, sz0, sx1, 4.4, sz1, hex(Sh.col));
+      bb.box(sx0, 1.8, sz0, sx1, 4.4, sz1, Sh.col);
       gableRoof(sx0, sx1, sz0, sz1, 4.4, 1.4, hex(0x8a7a6a), true);
-      zb.box(sx1, 1.8, szc - 0.6, sx1 + 0.06, 3.9, szc + 0.6, hex(0x3a2a1a));
+      zb.box(sx1, 1.8, szc - 0.6, sx1 + 0.06, 3.9, szc + 0.6, 0x3a2a1a);
       signQuad(shb, sx1 + 0.08, 3.1, szc + 2, 1.2, 0.9, 1, 0, null, [1, 0.8, 0.5]);
       for (let stp = 0; stp < 4; stp++) wood.box(sx1 + 2 + stp * 0.45, 0, szc - 0.7, sx1 + 2.45 + stp * 0.45, 1.6 - stp * 0.4, szc + 0.7, cBoard);
       glowAt(sx1 + 1.2, 3.6, szc, 0xffc070, Sh.safe ? 1.1 : 0.6);
@@ -2423,56 +2330,50 @@
     }
 
     // Batch the static props and ramps with the double-sided, shadow-casting scenery.
-    const cCurb = hex(0xb5b3ac), cWood = hex(0x8a5a2b), cMetal = hex(0x30343a);
+    const cCurb = 0xb5b3ac, cWood = 0x8a5a2b, cMetal = 0x30343a;
     for (const B of blocks) {
       zb.frame(B.cx - HALF, B.cz - HALF, B.cx + HALF, B.cz + HALF, 0, 0.2, 0.35, cCurb);
     }
-    const SIMPLE_PROPS = {
-      hydrant: [
-        ['c', 0.06, 0.16, 0.62, 0xc0392b], ['c', 0.68, 0.2, 0.08, 0xa02d22],
-        ['c', 0.76, 0.12, 0.1, 0xc0392b], ['b', 0.42, 0.56, 0.26, 0.07, 0xa02d22]
-      ],
-      bin: [['c', 0.06, 0.28, 0.82, 0x3d5a4a], ['c', 0.88, 0.32, 0.08, 0x2a3d33]],
-      mailbox: [['b', 0.06, 1.05, 0.22, 0.2, 0x2a5fb0], ['b', 1.05, 1.14, 0.24, 0.22, 0x1d4580]]
-    };
-    for (const Pr of props) {
-      const { x: px0, z: pz0, k } = Pr, spec = SIMPLE_PROPS[k];
-      if (spec) {
-        for (const p of spec) {
-          if (p[0] === 'c') zb.cyl(px0, p[1], pz0, p[2], p[3], 8, hex(p[4]));
-          else zb.box(px0 - p[3], p[1], pz0 - p[4], px0 + p[3], p[2], pz0 + p[4], hex(p[5]));
+    for (const { k, x, z, bx, bz } of props) {
+      if (k === 'hydrant') {
+        zb.cyl(x, 0.06, z, 0.16, 0.62, 8, 0xc0392b);
+        zb.cyl(x, 0.68, z, 0.2, 0.08, 8, 0xa02d22);
+        zb.cyl(x, 0.76, z, 0.12, 0.1, 8, 0xc0392b);
+        zb.centered(x, z, 0.26, 0.07, 0.42, 0.56, 0xa02d22);
+      } else if (k === 'bin') {
+        zb.cyl(x, 0.06, z, 0.28, 0.82, 8, 0x3d5a4a);
+        zb.cyl(x, 0.88, z, 0.32, 0.08, 8, 0x2a3d33);
+      } else if (k === 'mailbox') {
+        zb.centered(x, z, 0.22, 0.2, 0.06, 1.05, 0x2a5fb0);
+        zb.centered(x, z, 0.24, 0.22, 1.05, 1.14, 0x1d4580);
+      } else if (k === 'bench') {
+        zb.centered(x, z, bz ? 0.9 : 0.35, bz ? 0.35 : 0.9, 0.42, 0.5, cWood);
+        zb.centered(x + bx * 0.3, z + bz * 0.3, bz ? 0.9 : 0.05, bz ? 0.05 : 0.9, 0.5, 0.95, cWood);
+        for (const offset of [-0.85, 0.85]) {
+          if (bz) zb.centered(x + offset, z, 0.05, 0.35, 0.06, 0.42, cMetal);
+          else zb.centered(x, z + offset, 0.35, 0.05, 0.06, 0.42, cMetal);
         }
-        continue;
-      }
-      const alongX = Math.abs(Pr.bz) > 0;
-      if (k === 'bench') {
-        const lx = alongX ? 0.9 : 0.35, lz = alongX ? 0.35 : 0.9;
-        zb.box(px0 - lx, 0.42, pz0 - lz, px0 + lx, 0.5, pz0 + lz, cWood);
-        zb.box(px0 + Pr.bx * 0.3 - (alongX ? lx : 0.05), 0.5, pz0 + Pr.bz * 0.3 - (alongX ? 0.05 : lz),
-          px0 + Pr.bx * 0.3 + (alongX ? lx : 0.05), 0.95, pz0 + Pr.bz * 0.3 + (alongX ? 0.05 : lz), cWood, false);
-        zb.box(px0 - lx, 0.06, pz0 - lz, px0 - lx + (alongX ? 0.1 : 2 * lx), 0.42, pz0 - lz + (alongX ? 2 * lz : 0.1), cMetal);
-        zb.box(px0 + lx - (alongX ? 0.1 : 2 * lx), 0.06, pz0 + lz - (alongX ? 2 * lz : 0.1), px0 + lx, 0.42, pz0 + lz, cMetal);
       } else {
-        const dx = alongX ? 1.1 : 0.7, dz = alongX ? 0.7 : 1.1;
-        zb.box(px0 - dx, 0.1, pz0 - dz, px0 + dx, 1.25, pz0 + dz, hex(0x2f5d44));
-        zb.box(px0 - dx - 0.05, 1.25, pz0 - dz - 0.05, px0 + dx + 0.05, 1.35, pz0 + dz + 0.05, hex(0x1f3d2e));
+        const dx = bz ? 1.1 : 0.7, dz = bz ? 0.7 : 1.1;
+        zb.centered(x, z, dx, dz, 0.1, 1.25, 0x2f5d44);
+        zb.centered(x, z, dx + 0.05, dz + 0.05, 1.25, 1.35, 0x1f3d2e);
       }
     }
-    const tlPos = [];
-    for (let i = 0; i < XL.length; i++) {
-      for (let k = 0; k < ZL.length; k++) {
-        for (let cn = 0; cn < 4; cn++) {
-          const sxg = (cn & 1) ? 1 : -1, szg = (cn & 2) ? 1 : -1;
-          const tpx = XL[i] + sxg * 11.5, tpz = ZL[k] + szg * 11.5;
-          zb.cyl(tpx, 0.06, tpz, 0.09, 4.4, 6, hex(0x2f3338));
-          zb.box(tpx - 0.26, 4.3, tpz - 0.26, tpx + 0.26, 5.2, tpz + 0.26, hex(0x1c1f23));
-          tlPos.push({ x: tpx, z: tpz, sx: sxg, sz: szg, n: i * ZL.length + k });
+    const tlPos = [], tlGP = [];
+    for (const cx of XL) {
+      for (const cz of ZL) {
+        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          const x = cx + sx * 11.5, z = cz + sz * 11.5;
+          zb.cyl(x, 0.06, z, 0.09, 4.4, 6, 0x2f3338);
+          zb.centered(x, z, 0.26, 0.26, 4.3, 5.2, 0x1c1f23);
+          tlPos.push([x, z + sz * 0.3, 0], [x + sx * 0.3, z, Math.PI / 2]);
+          tlGP.push(x, 4.75, z + sz * 0.45, x + sx * 0.45, 4.75, z);
         }
       }
     }
     const cRamp = hex(0x8a8d94);
-    for (const Rp of ramps) {
-      const s = Math.sin(Rp.yaw), c = Math.cos(Rp.yaw), rW = 4, rL = 6, rH = 1.6;
+    for (const [i, Rp] of ramps.entries()) {
+      const { s, c } = rampAxes[i], rW = Rp.w / 2, rL = Rp.l / 2, rH = Rp.h;
       const wpt = (lx, ly, lz) => [Rp.x + lx * c + lz * s, ly, Rp.z - lx * s + lz * c];
       const wnrm = (nx, ny, nz) => [nx * c + nz * s, ny, -nx * s + nz * c];
       const p0 = wpt(-rW, 0.05, -rL), p1 = wpt(rW, 0.05, -rL), p2 = wpt(rW, 0.05, rL), p3 = wpt(-rW, 0.05, rL);
@@ -2488,26 +2389,18 @@
     // ---------- surface & static meshes ----------
     const macro = makeMacro();
     function surface(name, top, land, fallback, tint) {
-      const mats = [];
-      const add = (builder, offset) => {
-        const road = name === 'asphalt';
+      const road = name === 'asphalt';
+      const mats = (land ? [top, land] : [top]).map((builder) => {
         const mat = standard({
-          vertexColors: true, color: tint, map: fallback.map || null,
-          bumpMap: fallback.bump || null, bumpScale: offset ? 0.08 : 0.09,
-          roughness: 0.92, metalness: road ? 0.04 : 0, aoMapIntensity: 0.7,
-          side: offset ? THREE.DoubleSide : THREE.FrontSide,
-          polygonOffset: offset, polygonOffsetFactor: offset ? 1 : 0, polygonOffsetUnits: offset ? 1 : 0
+          vertexColors: true, color: tint, ...fallback,
+          bumpScale: builder === land ? 0.08 : 0.09, roughness: 0.92, metalness: road ? 0.04 : 0, aoMapIntensity: 0.7,
+          ...(builder === land && { side: THREE.DoubleSide, ...offsetBy(1) })
         }, road ? 0.85 : 1);
         if (name !== 'wood' && macro) varyGround(mat, macro);
-        const mesh = new THREE.Mesh(builder.build(), mat);
-        mesh.name = name + (offset ? 'Terrain' : 'Mesh');
-        mesh.receiveShadow = true;
-        mesh.castShadow = name === 'wood';
-        scene.add(mesh);
-        mats.push(mat);
-      };
-      add(top, false);
-      if (land) add(land, true);
+        const obj = mesh(builder, mat, { cast: name === 'wood', receive: true });
+        obj.name = name + (builder === land ? 'Terrain' : 'Mesh');
+        return mat;
+      });
       loadSurface(name, mats);
       return mats[0];
     }
@@ -2517,42 +2410,26 @@
     surface('sand', dirt, sand, groundTex, 0xe6d29c);
     surface('wood', wood, null, pavementTex, 0x987050);
 
-    S.neonMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-    scene.add(new THREE.Mesh(nb.build(), S.neonMat));
-    const zMesh = new THREE.Mesh(zb.build(true), standard({ vertexColors: true, side: THREE.DoubleSide }));
-    zMesh.castShadow = zMesh.receiveShadow = true;
-    scene.add(zMesh);
-    const detMesh = new THREE.Mesh(det.build(true), standard({ vertexColors: true, side: THREE.DoubleSide }));
-    detMesh.receiveShadow = true;
-    scene.add(detMesh);
-    S.optional.push(detMesh);
-    S.swimMat = standard({ color: 0x2fc4e0, emissive: 0x062a36, roughness: 0.12, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    scene.add(new THREE.Mesh(poolB.build(), S.swimMat));
+    const unlit = (builder, map = null) => mesh(builder, new THREE.MeshBasicMaterial({ vertexColors: true, map })).material;
+    S.neonMat = unlit(nb);
+    mesh(zb, solid(), { cast: true });
+    mesh(det, solid(), { receive: true, optional: true });
+    S.swimMat = standard({ color: 0x2fc4e0, emissive: 0x062a36, roughness: 0.12, ...offsetBy(-2) });
+    mesh(poolB, S.swimMat);
 
-    const facadeMesh = (builder, lin) => {
-      const mat = standard({
-        vertexColors: true, map: tex.map || null, normalMap: tex.normalMap || null,
-        roughnessMap: tex.roughnessMap || null, roughness: 1, metalness: 0,
-        emissiveMap: tex.emissiveMap || null, emissive: 0xffffff, emissiveIntensity: 0
-      }, 0.55);
-      const mesh = new THREE.Mesh(builder.build(lin), mat);
-      mesh.castShadow = mesh.receiveShadow = true;
-      scene.add(mesh);
-      return mat;
+    const facadeMesh = (builder) => {
+      const mat = standard({ vertexColors: true, ...tex, emissive: 0xffffff, emissiveIntensity: 0 }, 0.55);
+      return mesh(builder, mat, { cast: true }).material;
     };
-    S.bMat = facadeMesh(bb, true);
-    S.bBrickMat = facadeMesh(bbBrick, false);
-
-    S.atlas = makeSignAtlas();
-    S.signMat = new THREE.MeshBasicMaterial({ vertexColors: true, map: S.atlas || null });
-    scene.add(new THREE.Mesh(sb.build(), S.signMat));
-    S.shopMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-    scene.add(new THREE.Mesh(shb.build(), S.shopMat));
+    S.bMat = facadeMesh(bb);
+    S.bBrickMat = facadeMesh(bbBrick);
+    S.signMat = unlit(sb, makeSignAtlas());
+    S.shopMat = unlit(shb);
 
     // ---------- instanced meshes ----------
-    const dummy = new THREE.Object3D(), colr = new THREE.Color();
-    dummy.rotation.order = 'YXZ';
-    S.dummy = dummy;
+    const colr = new THREE.Color();
+    S.dummy = new THREE.Object3D();
+    S.dummy.rotation.order = 'YXZ';
     const inst = (geo, mat, cnt, shadow) => {
       const m = new THREE.InstancedMesh(geo, mat, cnt);
       m.frustumCulled = false;
@@ -2560,21 +2437,14 @@
       scene.add(m);
       return m;
     };
-    const put = (m, idx, x, y, z, sx, sy, sz, ry, rx) => {
-      dummy.position.set(x, y, z);
-      dummy.scale.set(sx, sy, sz);
-      dummy.rotation.set(rx || 0, ry || 0, 0);
-      dummy.updateMatrix();
-      m.setMatrixAt(idx, dummy.matrix);
-    };
 
-    const barkTex = makeBarkTexture();
-    const foliageTex = makeFoliageTexture();
+    const barkTex = genNoiseTex(256, 'bark', drawBark);
+    const foliageTex = genNoiseTex(256, 'foliage', scatter);
     const tg = new THREE.CylinderGeometry(0.25, 0.4, 3, 6).translate(0, 1.5, 0);
     const cg = new THREE.IcosahedronGeometry(1, 1);
-    const trunkMat = standard({ color: 0x886747, map: barkTex.map || null, bumpMap: barkTex.bump || null, bumpScale: 0.07, roughness: 0.92 });
+    const trunkMat = standard({ color: 0x886747, ...barkTex, bumpScale: 0.07, roughness: 0.92 });
     loadSurface('bark', [trunkMat]);
-    const crownMat = standard({ map: foliageTex.map || null, bumpMap: foliageTex.bump || null, bumpScale: 0.06, roughness: 0.82, metalness: 0 });
+    const crownMat = standard({ ...foliageTex, bumpScale: 0.06, roughness: 0.82, metalness: 0 });
     const trunks = inst(tg, trunkMat, trees.length, true);
     const crowns = inst(cg, crownMat, trees.length, true);
     const TREE_SPEC = [
@@ -2582,11 +2452,11 @@
       [-0.3, 1.1, 2.4, 7.6, 2.7, 1.3, 0.2, 0.3, 0.13],
       [-0.3, 1.4, 0.9, 3.0, 3.4, 1.7, 0.1, 0.3, 0.12]
     ];
-    for (let i = 0; i < trees.length; i++) {
-      const T = trees[i], sp0 = TREE_SPEC[T.t || 0];
-      put(trunks, i, T.x, sp0[0], T.z, T.s * sp0[1], T.s * sp0[2], T.s * sp0[1], 0);
-      put(crowns, i, T.x, sp0[3] * T.s, T.z, sp0[4] * T.s, sp0[5] * T.s, sp0[4] * T.s, T.s * 3);
-      if (crowns.setColorAt) crowns.setColorAt(i, colr.setRGB(sp0[6] * T.g, sp0[7] * T.g, sp0[8] * T.g));
+    for (const [i, { x, z, s, g, t }] of trees.entries()) {
+      const [root, radius, height, top, width, depth, red, green, blue] = TREE_SPEC[t];
+      put(trunks, i, x, root, z, s * radius, s * height, s * radius);
+      put(crowns, i, x, top * s, z, width * s, depth * s, width * s, s * 3);
+      crowns.setColorAt(i, colr.setRGB(red * g, green * g, blue * g));
     }
 
     // Palm fronds: GPU vertex wind sway (0 CPU matrix updates per frame)
@@ -2596,8 +2466,7 @@
       const l1 = [-fw[i + 1], fy[i + 1], fz[i + 1]], r1 = [fw[i + 1], fy[i + 1], fz[i + 1]];
       fv.push(...l0, ...r0, ...r1, ...l0, ...r1, ...l1);
     }
-    const fg = new THREE.BufferGeometry();
-    fg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(fv), 3));
+    const fg = geometry(fv);
     fg.computeVertexNormals();
     // One frozen time/gust pair per tree, shared by its eight fronds.
     S.palmPose = new THREE.InstancedBufferAttribute(new Float32Array(palms.length * 2), 2, false, NF);
@@ -2608,7 +2477,6 @@
     const palmMat = standard({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide });
     const palmTrunks = inst(new THREE.CylinderGeometry(0.2, 0.34, 7, 6).translate(0, 3.5, 0), trunkMat, palms.length, true);
     const pfr = inst(fg, palmMat, palms.length * NF, true);
-    S.palmFronds = pfr;
     pfr.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     pfr.customDistanceMaterial = new THREE.MeshDistanceMaterial();
     for (const mat of [palmMat, pfr.customDepthMaterial, pfr.customDistanceMaterial]) {
@@ -2616,18 +2484,14 @@
       mat.onBeforeCompile = addPalmWind;
       mat.customProgramCacheKey = () => 'palm-wind-r128';
     }
-    for (let i = 0; i < palms.length; i++) {
-      const Pm = palms[i];
+    for (const [i, { x, z, r, s }] of palms.entries()) {
       S.palmPose.setXY(i, 0, 1);
-      put(palmTrunks, i, Pm.x, 0, Pm.z, Pm.s, Pm.s, Pm.s, Pm.r);
+      put(palmTrunks, i, x, 0, z, s, s, s, r);
       for (let k = 0; k < NF; k++) {
-        wind.setXYZ(i * NF + k, Pm.x * 0.05 + Pm.z * 0.03, k * 0.9, Pm.r);
-        put(pfr, i * NF + k, Pm.x, 7 * Pm.s, Pm.z, Pm.s, Pm.s, Pm.s, Pm.r + k * 0.7854);
-        if (pfr.setColorAt) {
-          const gsh = 0.8 + drnd() * 0.45;
-          colr.setRGB(0.14 * gsh, 0.5 * gsh, 0.2 * gsh);
-          pfr.setColorAt(i * NF + k, colr);
-        }
+        const index = i * NF + k, shade = 0.8 + drnd() * 0.45;
+        wind.setXYZ(index, x * 0.05 + z * 0.03, k * 0.9, r);
+        put(pfr, index, x, 7 * s, z, s, s, s, r + k * 0.7854);
+        pfr.setColorAt(index, colr.setRGB(0.14 * shade, 0.5 * shade, 0.2 * shade));
       }
     }
 
@@ -2640,90 +2504,70 @@
     const heads = inst(lhG, S.lampMat, lamps.length);
     S.poolMat = new THREE.MeshBasicMaterial({ color: 0xffd78a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
     const pools = inst(plG, S.poolMat, lamps.length);
-    for (let i = 0; i < lamps.length; i++) {
-      const Lp = lamps[i];
-      put(poles, i, Lp.x, 0, Lp.z, 1, 1, 1, 0);
-      put(heads, i, Lp.x, 6.1, Lp.z, 1, 1, 1, 0);
-      put(pools, i, Lp.x, 0.13, Lp.z, 1, 1, 1, 0);
-      glowAt(Lp.x, 6.1, Lp.z, 0xffd890, 1.0);
+    for (const [i, { x, z }] of lamps.entries()) {
+      put(poles, i, x, 0, z);
+      put(heads, i, x, 6.1, z);
+      put(pools, i, x, 0.13, z);
+      glowAt(x, 6.1, z, 0xffd890);
     }
     pools.renderOrder = 2;
 
     // Traffic light lenses & glows
-    const lens = inst(new THREE.BoxGeometry(0.34, 0.34, 0.1), new THREE.MeshBasicMaterial({ color: 0xffffff }), tlPos.length * 2);
-    S.lens = lens;
-    const tlGP = [], tlGC = [];
-    for (let i = 0; i < tlPos.length; i++) {
-      const tp = tlPos[i];
-      put(lens, i * 2, tp.x, 4.75, tp.z + tp.sz * 0.3, 1, 1, 1, 0);
-      put(lens, i * 2 + 1, tp.x + tp.sx * 0.3, 4.75, tp.z, 1, 1, 1, Math.PI / 2);
-      tlGP.push(tp.x, 4.75, tp.z + tp.sz * 0.45, tp.x + tp.sx * 0.45, 4.75, tp.z);
-      tlGC.push(1, 0, 0, 1, 0, 0);
-    }
-    S.tlGlow = glowPoints(scene, tlGP, tlGC, 1.4, 4);
-    S.tlGlowMat = S.glowMats[S.glowMats.length - 1];
-    S.tlGlowMat.uniforms.opacity.value = 0.7;
-    S.tlGlowCol = S.tlGlow.geometry.attributes.color;
-    S.optional.push(S.tlGlow);
+    S.lens = inst(new THREE.BoxGeometry(0.34, 0.34, 0.1), new THREE.MeshBasicMaterial(), tlPos.length);
+    tlPos.forEach(([x, z, yaw], i) => put(S.lens, i, x, 4.75, z, 1, 1, 1, yaw));
+    const trafficGlow = glowPoints(tlGP, null, 1.4, 4);
+    trafficGlow.material.uniforms.opacity.value = 0.7;
+    S.tlGlowCol = trafficGlow.geometry.attributes.color;
+    // The lenses and halos always use the same RGB data, with different attribute divisors.
+    S.lens.instanceColor = new THREE.InstancedBufferAttribute(S.tlGlowCol.array, 3);
     S.tlLast = new Int8Array(XL.length * ZL.length);
     S.tlOffsets = XL.flatMap((_, i) => ZL.map((_, k) => tlOffset(i, k)));
     updateTraffic(true);
 
     // Manholes & rain puddles
     const mhG = new THREE.CircleGeometry(0.55, 10).rotateX(-Math.PI / 2);
-    const mh = inst(mhG, standard({ color: 0x3a3a40, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), 46);
+    const mh = inst(mhG, standard({ color: 0x3a3a40, ...offsetBy(-3) }), 46);
     const pdG = new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2);
     S.puddleMat = standard({
       color: 0x141b27, roughness: 0.04, metalness: 0.10, envMapIntensity: 1.6,
-      transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
+      transparent: true, opacity: 0, depthWrite: false, ...offsetBy(-3)
     }, 1, 1.6 / 0.58);
-    const NP = 70, pd = inst(pdG, S.puddleMat, NP);
-    const roadPoint = (out) => {
-      const ns = drnd() < 0.5, LA = ns ? XL : ZL, LB = ns ? ZL : XL, ln = rPick(LA, drnd);
-      let along = ns ? dr(-340, 320) : dr(-340, 270);
-      const lane = (drnd() < 0.5 ? -1 : 1) * dr(1.5, 7);
-      if (LB.some((q) => Math.abs(along - q) < 14)) along += 28;
-      out.x = ns ? ln + lane : Math.min(along, 296);
-      out.z = ns ? along : ln + lane;
-    };
-    const rp = { x: 0, z: 0 };
-    for (let i = 0; i < 46; i++) {
-      roadPoint(rp);
-      put(mh, i, rp.x, 0.08, rp.z, 1, 1, 1, 0);
-    }
-    for (let i = 0; i < NP; i++) {
-      roadPoint(rp);
-      const pr = dr(1.2, 3.2);
-      put(pd, i, rp.x, 0.085, rp.z, pr, 1, pr * dr(0.5, 1.1), dr(0, 3.14));
+    const pd = inst(pdG, S.puddleMat, 70);
+    // Place all manholes before puddles to keep the decor stream deterministic.
+    for (const mesh of [mh, pd]) {
+      for (let i = 0; i < mesh.count; i++) {
+        const ns = drnd() < 0.5, line = rPick(ns ? XL : ZL, drnd);
+        let along = ns ? dr(-340, 320) : dr(-340, 270);
+        const lane = line + (drnd() < 0.5 ? -1 : 1) * dr(1.5, 7);
+        if (nearAny(ns ? ZL : XL, along, 14)) along += 28;
+        const x = ns ? lane : Math.min(along, 296), z = ns ? along : lane;
+        if (mesh === mh) put(mh, i, x, 0.08, z);
+        else {
+          const radius = dr(1.2, 3.2);
+          put(pd, i, x, 0.085, z, radius, 1, radius * dr(0.5, 1.1), dr(0, 3.14));
+        }
+      }
     }
     pd.renderOrder = 2;
     S.puddles = pd;
     S.optional.push(mh, pd);
 
     // Glow points & aircraft warning lights
-    S.glowLamps = glowPoints(scene, glowP, glowC, 5.5, 3);
-    S.glowLampMat = S.glowMats[S.glowMats.length - 1];
-    S.optional.push(S.glowLamps);
-    if (airP.length) {
-      const airMesh = glowPoints(scene, airP, airC, 3, 3);
-      S.airMat = S.glowMats[S.glowMats.length - 1];
-      S.optional.push(airMesh);
-    }
+    S.glowLampMat = glowPoints(glowP, glowC, 5.5).material;
+    if (airP.length) S.airMat = glowPoints(airP, airC, 3).material;
 
     // Preserve the open hull and shaded top faces used by the city builder.
-    const bt = new Builder(), cHull = hex(0xf2f2f2), cHull2 = hex(0x2a4d8f);
+    const bt = new Builder({ linear: true }), cHull = hex(0xf2f2f2), cHull2 = hex(0x2a4d8f);
     bt.box(-1.2, 0, -3.2, 1.2, 0.7, 2.6, cHull2);
     bt.box(-1.25, 0.7, -3.0, 1.25, 1.1, 2.6, cHull);
     bt.tri([-1.25, 0.7, 2.6], [1.25, 0.7, 2.6], [0, 0.8, 4.6], [0, 1, 0], cHull);
     bt.tri([-1.25, 1.1, 2.6], [1.25, 1.1, 2.6], [0, 1.1, 4.6], [0, 1, 0], cHull);
-    bt.box(-0.8, 1.1, -1.8, 0.8, 2.3, 0.4, hex(0xe8e0d0));
-    bt.box(-0.85, 2.3, -1.9, 0.85, 2.42, 0.5, hex(0xd0462f));
-    bt.box(-0.06, 1.1, 1.0, 0.06, 5.2, 1.12, hex(0xc9c4b8));
+    bt.box(-0.8, 1.1, -1.8, 0.8, 2.3, 0.4, 0xe8e0d0);
+    bt.box(-0.85, 2.3, -1.9, 0.85, 2.42, 0.5, 0xd0462f);
+    bt.box(-0.06, 1.1, 1.0, 0.06, 5.2, 1.12, 0xc9c4b8);
     bt.quad([0, 1.6, 1.1], [0, 1.6, -1.2], [0, 5.0, 1.1], [0, 5.0, 1.1], [1, 0, 0], null, hex(0xf6f1e6));
     bt.quad([0, 1.6, -1.2], [0, 1.6, 1.1], [0, 5.0, 1.1], [0, 5.0, 1.1], [-1, 0, 0], null, hex(0xf6f1e6));
-    const boatMat = standard({ vertexColors: true, side: THREE.DoubleSide });
-    S.boatN = 8 + mboats.length;
-    S.boats = inst(bt.build(true), boatMat, S.boatN, true);
+    S.boats = inst(bt.build(), solid(), 8 + mboats.length, true);
     S.boatData = [];
     for (let i = 0; i < 8; i++) S.boatData.push({ x: dr(480, 760), z: -380 + i * 100 + dr(-25, 25), yaw: dr(0, 6.28), s: dr(0.8, 1.6), ph: dr(0, 6.28), d: 3 });
     for (const mb of mboats) S.boatData.push({ x: mb.x, z: mb.z - 0.6, yaw: mb.yaw, s: mb.s, ph: mb.ph, d: 0.15 });
@@ -2731,21 +2575,13 @@
     updateBoats(0);
 
     // Rain streaks (GPU animated)
-    const NR = 2400, rp0 = new Float32Array(NR * 6), re = new Float32Array(NR * 2);
+    const NR = 2400, drops = new Float32Array(NR * 6), ends = new Float32Array(NR * 2);
     for (let i = 0; i < NR; i++) {
-      const rx = drnd() * 50, ry = drnd() * 28, rz = drnd() * 50;
-      for (let k = 0; k < 2; k++) {
-        const offset = (i * 2 + k) * 3;
-        rp0[offset] = rx;
-        rp0[offset + 1] = ry;
-        rp0[offset + 2] = rz;
-        re[i * 2 + k] = k;
-      }
+      const x = drnd() * 50, y = drnd() * 28, z = drnd() * 50;
+      drops.set([x, y, z, x, y, z], i * 6);
+      ends[i * 2 + 1] = 1;
     }
-    const rgm = new THREE.BufferGeometry();
-    rgm.setAttribute('position', new THREE.BufferAttribute(rp0, 3));
-    rgm.setAttribute('endp', new THREE.BufferAttribute(re, 1));
-    S.rainN = NR;
+    const rgm = geometry(drops).setAttribute('endp', new THREE.BufferAttribute(ends, 1));
     S.rainMat = new THREE.ShaderMaterial({
       uniforms: { cam: { value: new THREE.Vector3() }, time: { value: 0 }, alpha: { value: 0 }, tint: { value: new THREE.Color(0xbfd0e8) } },
       vertexShader: 'attribute float endp; uniform vec3 cam; uniform float time; varying float vA;' +
@@ -2770,8 +2606,7 @@
 
   // ---------- runtime updates ----------
   function updateTraffic(force) {
-    if (!S.lens) return;
-    const c = S.tmpC || (S.tmpC = new THREE.Color()), arr = S.tlGlowCol.array;
+    const arr = S.tlGlowCol.array;
     let dirty = false;
     for (let n = 0; n < S.tlOffsets.length; n++) {
       const st = tlStates(S.time, S.tlOffsets[n]);
@@ -2780,29 +2615,31 @@
       S.tlLast[n] = code;
       for (let cn = 0; cn < 4; cn++) {
         const i = n * 4 + cn;
-        S.lens.setColorAt(i * 2, c.setHex(TL_COL[st.ns]));
-        S.lens.setColorAt(i * 2 + 1, c.setHex(TL_COL[st.ew]));
         arr.set(TL_RGB[st.ns], i * 6);
         arr.set(TL_RGB[st.ew], i * 6 + 3);
       }
       dirty = true;
     }
     if (dirty) {
-      if (S.lens.instanceColor) S.lens.instanceColor.needsUpdate = true;
+      S.lens.instanceColor.needsUpdate = true;
       S.tlGlowCol.needsUpdate = true;
     }
   }
 
-  function updateBoats(t) {
-    if (!S.boats) return;
+  function put(mesh, i, x, y, z, sx = 1, sy = 1, sz = 1, yaw = 0, pitch = 0, roll = 0) {
     const d = S.dummy;
-    for (let i = 0; i < S.boatN; i++) {
-      const b = S.boatData[i];
-      d.position.set(b.x + Math.sin(t * 0.07 + b.ph) * b.d, -0.35 + Math.sin(t * 0.9 + b.ph) * 0.12, b.z);
-      d.scale.set(b.s, b.s, b.s);
-      d.rotation.set(Math.sin(t * 0.7 + b.ph) * 0.03, b.yaw + Math.sin(t * 0.05 + b.ph) * 0.1, Math.sin(t * 0.8 + b.ph * 2) * 0.05);
-      d.updateMatrix();
-      S.boats.setMatrixAt(i, d.matrix);
+    d.position.set(x, y, z);
+    d.scale.set(sx, sy, sz);
+    d.rotation.set(pitch, yaw, roll);
+    d.updateMatrix();
+    mesh.setMatrixAt(i, d.matrix);
+  }
+
+  function updateBoats(t) {
+    for (let i = 0; i < S.boatData.length; i++) {
+      const { x, z, yaw, s, ph, d } = S.boatData[i];
+      put(S.boats, i, x + Math.sin(t * 0.07 + ph) * d, -0.35 + Math.sin(t * 0.9 + ph) * 0.12, z, s, s, s,
+        yaw + Math.sin(t * 0.05 + ph) * 0.1, Math.sin(t * 0.7 + ph) * 0.03, Math.sin(t * 0.8 + ph * 2) * 0.05);
     }
     S.boats.instanceMatrix.needsUpdate = true;
   }
@@ -2867,22 +2704,19 @@
   const evalCurve = (arr, clear, twi, dark, dry, rain) => (arr[0] * clear + arr[1] * twi + arr[2] * dark) * dry + arr[3] * rain;
 
   function applyTime(t, force) {
-    const rain = (Game.state && Game.state.weather) ? Game.state.weather.rain : 0;
+    const rain = Game.state.weather?.rain ?? 0;
     // Keep the sun and wetness continuous at every frame rate, including time skips.
     if (!force && t === S.lastTod && rain === S.lastRain) return;
     S.lastTod = t;
     S.lastRain = rain;
 
     const a = (t - 0.25) * TAU;
-    let sx = Math.cos(a), sy = Math.sin(a), sz = 0.35;
-    const l = Math.sqrt(sx * sx + sy * sy + sz * sz);
-    sx /= l;
-    sy /= l;
-    sz /= l;
-    world.sunDir.x = sx;
-    world.sunDir.y = sy;
-    world.sunDir.z = sz;
-    const e = sy, day = smooth(-0.08, 0.3, e), dusk = clamp(1 - Math.abs(e) / 0.3, 0, 1);
+    const x = Math.cos(a), y = Math.sin(a), length = Math.sqrt(x * x + y * y + 0.35 * 0.35);
+    const dir = world.sunDir;
+    dir.x = x / length;
+    dir.y = y / length;
+    dir.z = 0.35 / length;
+    const e = dir.y, day = smooth(-0.08, 0.3, e), dusk = clamp(1 - Math.abs(e) / 0.3, 0, 1);
     const gold = e > 0 ? clamp(1 - e / 0.7, 0, 1) : 0, night = clamp((0.05 - e) / 0.2, 0, 1);
     world.nightFactor = night;
     if (!S.hemi) return;
@@ -2899,16 +2733,12 @@
       C.hor.lerp(C.tmp2, rain * 0.7);
       C.away.lerp(C.tmp2, rain * 0.7);
     }
-    C.cloud.setHex(0xffffff).lerp(C.tmp.setHex(0xffb080), clamp(dusk + gold * 0.45, 0, 1)).multiplyScalar(0.1 + 0.9 * lum * (1 - night * 0.8));
-    if (rain > 0) C.cloud.lerp(C.tmp2.setHex(0x5a606a).multiplyScalar(lum), rain * 0.75);
+    C.cloudCol.setHex(0xffffff).lerp(C.tmp.setHex(0xffb080), clamp(dusk + gold * 0.45, 0, 1)).multiplyScalar(0.1 + 0.9 * lum * (1 - night * 0.8));
+    if (rain > 0) C.cloudCol.lerp(C.tmp2.setHex(0x5a606a).multiplyScalar(lum), rain * 0.75);
 
     const U0 = S.skyMat.uniforms;
-    U0.top.value.copy(C.top).convertSRGBToLinear();
-    U0.hor.value.copy(C.hor).convertSRGBToLinear();
-    U0.away.value.copy(C.away).convertSRGBToLinear();
-    U0.cloudCol.value.copy(C.cloud).convertSRGBToLinear();
-    U0.sunCol.value.copy(C.sunCol).convertSRGBToLinear();
-    U0.sunDir.value.set(sx, sy, sz);
+    for (const key of SKY_COLORS) U0[key].value.copy(C[key]).convertSRGBToLinear();
+    U0.sunDir.value.copy(dir);
     U0.glow.value = clamp(e + 0.25, 0, 1) * (1 - rain * 0.85);
     U0.cover.value = 0.32 + rain * 0.65;
 
@@ -2927,13 +2757,13 @@
     S.hemi.intensity = evalCurve(TIME_CURVES.hemi, clear, twilight, dark, dry, rain);
     S.sun.intensity = evalCurve(TIME_CURVES.sun, clear, twilight, dark, dry, rain);
 
-    const ldx = e > 0 ? sx : -sx, ldy = e > 0 ? sy : -sy, ldz = e > 0 ? sz : -sz;
+    const light = S.lightDir.copy(dir);
     if (e > 0) S.sun.color.setHex(0xff9a58).lerp(C.tmp.setHex(0xfff0d6), smooth(0, 0.6, e));
-    else S.sun.color.setHex(0x8fa8ff);
+    else {
+      light.negate();
+      S.sun.color.setHex(0x8fa8ff);
+    }
     S.sun.color.convertSRGBToLinear();
-    S.ldx = ldx;
-    S.ldy = ldy;
-    S.ldz = ldz;
 
     const winLit = smooth(0.4, 0.0, e);
     S.bMat.emissiveIntensity = S.bBrickMat.emissiveIntensity = winLit * 1.25;
@@ -2941,13 +2771,13 @@
     S.lampMat.color.setHex(0x555555).lerp(C.tmp.setHex(0xffe6a0), night);
     S.poolMat.opacity = night * 0.4 * (1 + rain * 0.4);
     S.starMat.opacity = clamp((night - 0.35) / 0.65, 0, 1) * (1 - rain);
-    S.moon.visible = (-sy > 0.02) && rain < 0.7;
+    S.moon.visible = (-e > 0.02) && rain < 0.7;
     S.signMat.color.setScalar(0.72 + 0.28 * clamp(night + dusk * 1.4, 0, 1));
-    if (S.glowLampMat) S.glowLampMat.uniforms.opacity.value = clamp(night + dusk * 0.5 + rain * 0.2 * (1 - day), 0, 1) * 0.9;
+    S.glowLampMat.uniforms.opacity.value = clamp(night + dusk * 0.5 + rain * 0.2 * (1 - day), 0, 1) * 0.9;
     S.bMat.color.setRGB(1 - rain * 0.2, 1 - rain * 0.2, 1 - rain * 0.17);
     S.bBrickMat.color.copy(S.bMat.color);
-    if (S.puddleMat) S.puddleMat.opacity = clamp(rain * 1.4 - 0.15, 0, 0.8);
-    if (S.puddles) S.puddles.visible = rain > 0.12 && !S.low;
+    S.puddleMat.opacity = clamp(rain * 1.4 - 0.15, 0, 0.8);
+    S.puddles.visible = rain > 0.12 && !S.low;
 
     C.water.setHex(0x07142a).lerp(C.tmp.setHex(0x138fa6), day).lerp(C.tmp.setHex(0x2d5f9f), clamp(dusk * 0.6 + gold * 0.2, 0, 1));
     if (rain > 0) C.water.lerp(C.tmp.setHex(0x3a4a5a), rain * 0.5);
@@ -2955,7 +2785,7 @@
     WU.deep.value.copy(C.water).convertSRGBToLinear();
     WU.skyTop.value.copy(U0.top.value);
     WU.skyHor.value.copy(U0.hor.value).lerp(U0.away.value, 0.3);
-    WU.sunDir.value.set(ldx, Math.max(ldy, 0.05), ldz);
+    WU.sunDir.value.set(light.x, Math.max(light.y, 0.05), light.z);
     if (e > 0) WU.sunCol.value.copy(U0.sunCol.value).multiplyScalar(clamp(e * 4, 0, 1) * (1 - rain * 0.7));
     else WU.sunCol.value.setHex(0x8fa8ff).multiplyScalar(0.35 * smooth(0, 0.3, -e) * (1 - rain));
     WU.night.value = clamp(night + dusk * 0.4, 0, 1);
@@ -2964,20 +2794,17 @@
     S.foamMat.uniforms.lum.value = 0.25 + 0.75 * clamp(day + dusk * 0.5, 0, 1);
     S.foamMat.uniforms.shallow.value.setHex(0x3fd6c6).convertSRGBToLinear().multiplyScalar(0.3 + 0.7 * day);
     S.neonMat.color.setScalar(0.55 + 0.75 * clamp(night + dusk * 1.2, 0, 1));
-    if (S.swimMat) S.swimMat.emissive.setHex(0x062a36).lerp(C.tmp.setHex(0x1aa8d0), night * 0.8).convertSRGBToLinear();
+    S.swimMat.emissive.setHex(0x062a36).lerp(C.tmp.setHex(0x1aa8d0), night * 0.8).convertSRGBToLinear();
   }
 
-  function updateShadow() {
-    const sun = S.sun;
-    if (!sun) return;
-    const pl = Game.state && Game.state.player && Game.state.player.pos;
-    let tx = pl ? pl.x : 0, ty = 0, tz = pl ? pl.z : 0;
-    const yaw = (Game.state && Game.state.player && Game.state.player.yaw) || 0;
-    const fwd = S.camera && S.camera.getWorldDirection && S.camera.getWorldDirection(S.shadowForward);
+  function followCamera() {
+    const player = Game.state.player, yaw = player?.yaw || 0;
+    let tx = player?.pos?.x ?? 0, ty = 0, tz = player?.pos?.z ?? 0;
+    const fwd = S.camera?.getWorldDirection?.(S.shadowForward);
     const len = fwd && Math.sqrt(fwd.x * fwd.x + fwd.z * fwd.z);
     tx += 10 * (len > 0.001 ? fwd.x / len : Math.sin(yaw));
     tz += 10 * (len > 0.001 ? fwd.z / len : Math.cos(yaw));
-    const { ldx: dx, ldy: dy, ldz: dz } = S;
+    const { x: dx, y: dy, z: dz } = S.lightDir;
     const rl = Math.sqrt(dx * dx + dz * dz), rx = rl < 1e-3 ? 1 : dz / rl, rz = rl < 1e-3 ? 0 : -dx / rl;
     const ux = dy * rz, uy = dz * rx - dx * rz, uz = -dy * rx, TEX = 96 / 2048;
     const tr = tx * rx + tz * rz, tu = tx * ux + ty * uy + tz * uz;
@@ -2985,8 +2812,15 @@
     tx += rx * sr + ux * su;
     ty += uy * su;
     tz += rz * sr + uz * su;
-    sun.target.position.set(tx, ty, tz);
-    sun.position.set(tx + dx * 120, ty + dy * 120, tz + dz * 120);
+    S.sun.target.position.set(tx, ty, tz);
+    S.sun.position.set(tx + dx * 120, ty + dy * 120, tz + dz * 120);
+
+    const p = (S.camera || Game.camera)?.position;
+    if (!p) return;
+    S.sky.position.copy(p);
+    S.stars.position.copy(p);
+    const { x, y, z } = world.sunDir, R = S.skyR;
+    S.moon.position.set(p.x - x * R * 0.85, p.y - y * R * 0.85, p.z - z * R * 0.85);
   }
 
   function applySettings() {
@@ -2994,54 +2828,41 @@
     if (S.shOn !== sh) S.sun.castShadow = S.shOn = sh;
     if (S.low !== low) {
       S.low = low;
-      for (const opt of S.optional) if (opt) opt.visible = !low;
+      for (const obj of S.optional) obj.visible = !low;
       for (const [mat, , normal, bump] of S.envMats) {
         const sc = low ? 0 : normal;
         mat.normalScale.set(sc, sc);
         mat.bumpScale = low ? 0 : bump;
       }
-      if (S.puddles) S.puddles.visible = !low && Game.state.weather && Game.state.weather.rain > 0.12;
+      S.puddles.visible = !low && Game.state.weather && Game.state.weather.rain > 0.12;
     }
   }
 
-  function updateRain() {
-    const w = Game.state.weather, r = w ? w.rain : 0;
-    if (!S.rain) return;
-    const vis = r > 0.03;
-    S.rain.visible = vis;
-    if (!vis) return;
-    S.rain.geometry.setDrawRange(0, Math.floor(S.rainN * r * (S.low ? 0.35 : 1)) * 2);
+  function updateRain(rain) {
+    S.rain.visible = rain > 0.03;
+    if (!S.rain.visible) return;
+    const g = S.rain.geometry, u = S.rainMat.uniforms;
+    g.setDrawRange(0, Math.floor(g.attributes.position.count / 2 * rain * (S.low ? 0.35 : 1)) * 2);
     const cam = S.camera || Game.camera;
-    if (cam) S.rainMat.uniforms.cam.value.copy(cam.position);
-    S.rainMat.uniforms.time.value = S.time % 1000;
-    S.rainMat.uniforms.alpha.value = 0.55 + 0.3 * r;
-  }
-
-  function followCamera() {
-    const cam = S.camera || Game.camera;
-    if (!cam || !S.sky) return;
-    const p = cam.position, R = S.skyR;
-    S.sky.position.copy(p);
-    S.stars.position.copy(p);
-    S.moon.position.set(p.x - world.sunDir.x * R * 0.85, p.y - world.sunDir.y * R * 0.85, p.z - world.sunDir.z * R * 0.85);
+    if (cam) u.cam.value.copy(cam.position);
+    u.time.value = S.time % 1000;
+    u.alpha.value = 0.55 + 0.3 * rain;
   }
 
   const worldUnsubs = [];
   const mod = {
     init(game) {
       const g = game || Game, scene = g.scene || Game.scene;
-      if (Game.state) {
-        const start = Game.settings?.startTime;
-        const t = Game.state.timeOfDay;
-        if (typeof start === 'number') Game.state.timeOfDay = start;
-        else if (typeof t !== 'number' || t === 0.35) Game.state.timeOfDay = 0.72;
-      }
+      if (!Game.state) return;
+      const start = Game.settings?.startTime, t = Game.state.timeOfDay;
+      if (typeof start === 'number') Game.state.timeOfDay = start;
+      else if (typeof t !== 'number' || t === 0.35) Game.state.timeOfDay = 0.72;
       const rdr = g.renderer || Game.renderer;
       if (rdr) {
         if (THREE.ACESFilmicToneMapping !== undefined) rdr.toneMapping = THREE.ACESFilmicToneMapping;
         rdr.toneMappingExposure = 1.15;
       }
-      if (Game.state && !Game.state.weather) Game.state.weather = { rain: 0 };
+      if (!Game.state.weather) Game.state.weather = { rain: 0 };
       if (!scene || typeof THREE === 'undefined') return;
       if (!S.sky) {
         build(scene, g.camera || Game.camera);
@@ -3049,14 +2870,12 @@
       }
       applyTime(Game.state.timeOfDay, true);
       applySettings();
-      updateShadow();
       followCamera();
       updatePalms(0, 0);
 
       const onSkip = (d) => {
         if (d && typeof d.timeOfDay === 'number') Game.state.timeOfDay = d.timeOfDay;
         applyTime(Game.state.timeOfDay, true);
-        updateShadow();
         followCamera();
       };
       bindEvents(worldUnsubs, [['settingsChanged', applySettings], ['timeSkipped', onSkip]]);
@@ -3070,24 +2889,18 @@
       applyTime(st.timeOfDay, false);
       if (!S.sky) return;
       applySettings();
-      updateShadow();
       followCamera();
-      const t = S.time, rain = st.weather ? st.weather.rain : 0;
+      const t = S.time, rain = st.weather.rain;
       S.skyMat.uniforms.time.value = t % 5000;
       S.waterMat.uniforms.time.value = t % 3600;
       S.foamMat.uniforms.time.value = t % 3600;
       updatePalms(t, rain);
       updateTraffic(false);
       updateBoats(t);
-      updateRain();
-      const rd = Game.renderer;
-      if (rd && rd.getDrawingBufferSize) {
-        rd.getDrawingBufferSize(S.v2);
-        const sc = S.v2.y * 0.5;
-        if (S.lastGlowH !== sc) {
-          S.lastGlowH = sc;
-          for (const gm of S.glowMats) gm.uniforms.scale.value = sc;
-        }
+      updateRain(rain);
+      if (Game.renderer?.getDrawingBufferSize) {
+        Game.renderer.getDrawingBufferSize(S.v2);
+        S.glowScale.value = S.v2.y * 0.5;
       }
       if (S.airMat) {
         const flash = Math.sin(t * 3.2) > 0.2 ? 1 : 0.1;
@@ -3095,8 +2908,6 @@
       }
     }
   };
-  world.init = mod.init;
-  world.update = mod.update;
-  Game.modules = Game.modules || {};
+  Object.assign(world, mod);
   Game.modules.world = mod;
 })();
