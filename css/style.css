@@ -327,7 +327,13 @@ canvas,#ui-hud.on,#ui-cross.on,#ui-prompt.on,#ui-fps.on,#ui-wipe.on,#ui-chat.on,
 @media (max-width:1100px){#ui-fullmap .ui-legend{right:8px;top:auto;bottom:40px;transform:none;font-size:10px;line-height:1.7}}
 @media (max-width:1050px){#ui-hint{font-size:11px;padding:6px 10px;max-width:calc(100vw - 320px)}}
 @media (max-width:860px){#ui-start .ui-duo{opacity:.35;right:-10vw}}
+#v7-armor{position:absolute;left:304px;bottom:60px;width:104px;opacity:0;transition:opacity .3s;font:700 11px Arial,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#9fd0ff;text-shadow:0 1px 2px #000;pointer-events:none}
+#v7-armor.on{opacity:1}#v7-armor .bar{height:9px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);border-radius:5px;overflow:hidden;margin-top:2px}
+#v7-armor i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2a7fff,#7cc4ff);transition:width .2s}
+#v7-regen{position:absolute;left:304px;bottom:34px;font:700 12px Arial,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#7dffa0;text-shadow:0 1px 2px #000;opacity:0;transition:opacity .3s;pointer-events:none}
+#v7-regen.on{opacity:.95;animation:v7pulse 1.2s infinite}@keyframes v7pulse{50%{opacity:.5}}
 @media (max-width:760px){
+  #v7-armor{left:216px;bottom:44px}#v7-regen{left:216px;bottom:24px}
   #ui-controls{grid-template-columns:auto;font-size:11px;padding:8px 14px}
   #ui-hint{display:none} #ui-tl{max-width:200px;min-width:160px} #ui-deltas{left:200px}
   #ui-ring{left:14px;bottom:20px;width:60px;height:60px} #ui-district{left:84px;bottom:30px}
@@ -358,15 +364,9 @@ canvas,#ui-hud.on,#ui-cross.on,#ui-prompt.on,#ui-fps.on,#ui-wipe.on,#ui-chat.on,
 #boot-splash{position:fixed;inset:0;z-index:100;background:radial-gradient(circle at 50% 45%,#2a0f4a,#090414 70%);color:#ffd27a;display:flex;align-items:center;justify-content:center;flex-direction:column;font:700 22px "Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;letter-spacing:.4em;transition:opacity .5s}
 #boot-splash b{display:block;width:180px;height:3px;margin-top:18px;background:linear-gradient(90deg,transparent,#ff7ac0,#ffd27a,transparent);background-size:200% 100%;animation:bootbar 1.2s linear infinite}
 @keyframes bootbar{from{background-position:200% 0}to{background-position:-200% 0}}
-#v7-armor{position:absolute;left:304px;bottom:60px;width:104px;opacity:0;transition:opacity .3s;font:700 11px Arial,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#9fd0ff;text-shadow:0 1px 2px #000;pointer-events:none}
-#v7-armor.on{opacity:1}#v7-armor .bar{height:9px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.35);border-radius:5px;overflow:hidden;margin-top:2px}
-#v7-armor i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2a7fff,#7cc4ff);transition:width .2s}
-#v7-regen{position:absolute;left:304px;bottom:34px;font:700 12px Arial,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#7dffa0;text-shadow:0 1px 2px #000;opacity:0;transition:opacity .3s;pointer-events:none}
-#v7-regen.on{opacity:.95;animation:v7pulse 1.2s infinite}@keyframes v7pulse{50%{opacity:.5}}
 #v7-pops{position:absolute;right:24%;top:36%;width:340px;pointer-events:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
 .v7-pop{font:900 20px Arial,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#ffe27a;text-shadow:0 2px 4px #000;animation:v7up 1.9s forwards;white-space:nowrap}
 .v7-pop.fin{font-size:26px;color:#4be3a0}@keyframes v7up{0%{opacity:0;transform:translateY(12px)}12%{opacity:1}100%{opacity:0;transform:translateY(-44px)}}
-@media (max-width:760px){#v7-armor{left:216px;bottom:44px}#v7-regen{left:216px;bottom:24px}}
 .v8-modal{position:absolute;inset:0;z-index:58;pointer-events:none;font-family:var(--f-sans);color:#fff;}
 .v8-panel{pointer-events:auto;position:absolute;background:linear-gradient(160deg,rgba(24,14,48,.95),rgba(8,8,22,.95));border:1px solid rgba(255,255,255,.2);border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.6),0 0 0 1px rgba(255,79,154,.25) inset;padding:14px 14px 12px;display:flex;flex-direction:column;max-height:88vh;}
 .v8-panel h2{margin:0 0 2px;font:900 20px var(--f-sans);letter-spacing:.08em;color:#ffd23c;text-shadow:0 0 12px rgba(255,150,60,.5);}
