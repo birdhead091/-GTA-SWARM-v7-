@@ -41,10 +41,6 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
 
 
-def is_local(url: str) -> bool:
-    return not re.match(r"^(?:[a-z]+:)?//", url, re.IGNORECASE) and not url.startswith("data:")
-
-
 def safe_js(code: str, name: str) -> str:
     if re.search(r"</script", code, re.IGNORECASE):
         print(f"  escaping </script sequences in {name}")
@@ -80,13 +76,23 @@ def build_embedded_assets() -> dict[str, str]:
 
 def main() -> int:
     html = read_text(SRC)
+    # Match the HTTP entry point. A missing or repeated module breaks initialization.
+    scripts = [m.group(2) for m in SCRIPT_SRC_RE.finditer(html)]
+    if len(set(scripts)) != len(scripts):
+        raise ValueError("Duplicate script in index.html")
+    required = ["js/core.js", "lib/three.min.js", "lib/RGBELoader.js",
+                "js/world.js", "js/char-rig.js", "js/vehicle.js", "js/player.js",
+                "js/ai.js", "js/story.js", "js/cutscene.js", "js/room.js",
+                "js/net.js", "js/ui.js", "js/audio.js", "js/main.js"]
+    if scripts != required:
+        raise ValueError(f"Unexpected scripts or dependency order in index.html: {scripts}")
     assets = 0
 
     def inline_css(match: re.Match) -> str:
         nonlocal assets
         href = match.group(1)
-        if not is_local(href):
-            return match.group(0)
+        if href != 'css/style.css':
+            raise ValueError(f'Unexpected stylesheet: {href}')
         path = ROOT / href
         if not path.is_file():
             raise FileNotFoundError(f"CSS asset not found: {href}")
@@ -105,8 +111,6 @@ def main() -> int:
     def inline_js(match: re.Match) -> str:
         nonlocal assets, embedded_injected
         src = match.group(2)
-        if not is_local(src):
-            return match.group(0)
         path = ROOT / src
         if not path.is_file():
             raise FileNotFoundError(f"JS asset not found: {src}")
@@ -124,7 +128,9 @@ def main() -> int:
     if not embedded_injected:
         raise RuntimeError("Could not inject window.__GTA_EMBEDDED_ASSETS__: js/core.js script tag not found")
 
-    for marker in ('id="game-canvas"', 'id="ui-root"', 'id="file-proto-warn"'):
+    if assets != len(required) + 1:
+        raise RuntimeError("Expected one stylesheet and every entry script")
+    for marker in ('id="boot-splash"', 'id="game-canvas"', 'id="ui-root"', 'id="file-proto-warn"'):
         if marker not in html:
             raise RuntimeError(f"Required marker missing from output: {marker}")
     if FORBIDDEN_RE.search(html):

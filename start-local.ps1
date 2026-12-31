@@ -1,6 +1,12 @@
 ﻿$ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 
+foreach ($file in 'index.html', 'css/style.css', 'lib/three.min.js', 'lib/RGBELoader.js', 'js/core.js', 'js/cutscene.js', 'js/main.js') {
+  if (-not (Test-Path -LiteralPath (Join-Path $Root $file) -PathType Leaf)) {
+    throw "Missing game file: $file"
+  }
+}
+
 $python = Get-Command python -ErrorAction SilentlyContinue
 if (-not $python) {
   Write-Host '錯誤：找不到 Python。請先安裝 Python 3 並將 python 加入 PATH，再重新執行。' -ForegroundColor Red

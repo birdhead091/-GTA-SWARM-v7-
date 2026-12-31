@@ -17,6 +17,7 @@ TEXTURE_SETS = ("asphalt", "sidewalk", "bricks", "sand", "grass", "wood", "bark"
 TEXTURE_MAPS = ("diff.jpg", "nor_gl.jpg", "rough.jpg", "ao.jpg")
 UNIT_TESTS = (
     "core-bus.test.js",
+    "union-engine.test.js",
     "wanted-decay.test.js",
     "vehicle-durability.test.js",
     "char-rig.test.js",

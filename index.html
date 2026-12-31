@@ -10,14 +10,15 @@
 <body>
 <canvas id="game-canvas"></canvas>
 <div id="ui-root"></div>
+<div id="boot-splash" role="status">載入中<b></b></div>
 <div id="file-proto-warn" role="alert" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.88);color:#fff;padding:24px;font:16px/1.7 Arial,'Microsoft JhengHei','PingFang TC','Noto Sans TC',sans-serif;overflow:auto">
   <h2 style="margin:0 0 12px">請改用本機伺服器開啟</h2>
   <p style="margin:0 0 12px">目前是以 <code>file://</code> 開啟本頁。這種方式會限制 Pointer Lock（滑鼠鎖定）、Web Worker 與外部資源載入，遊戲可能無法正常運作。</p>
   <p style="margin:0 0 16px">請執行專案資料夾中的 <code>start-local.bat</code>（或 <code>start-local.ps1</code>），再開啟視窗中顯示的本機網址（<code>http://127.0.0.1:連接埠/</code>）。</p>
   <button type="button" onclick="this.parentNode.style.display='none'" style="padding:10px 28px;font-size:16px;cursor:pointer">關閉</button>
 </div>
-<script>if (location.protocol === 'file:') document.getElementById('file-proto-warn').style.display = 'block';</script>
 <script src="js/core.js"></script>
+<script>if (location.protocol === 'file:' && !window.__GTA_EMBEDDED_ASSETS__) document.getElementById('file-proto-warn').style.display = 'block';</script>
 <script src="lib/three.min.js"></script>
 <script src="lib/RGBELoader.js"></script>
 <script src="js/world.js"></script>
@@ -26,6 +27,7 @@
 <script src="js/player.js"></script>
 <script src="js/ai.js"></script>
 <script src="js/story.js"></script>
+<script src="js/cutscene.js"></script>
 <script src="js/room.js"></script>
 <script src="js/net.js"></script>
 <script src="js/ui.js"></script>
