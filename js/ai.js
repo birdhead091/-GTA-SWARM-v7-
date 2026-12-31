@@ -514,7 +514,8 @@
       let base = 0, start = cursor;
       for (const part of parts) {
         if (part.groups[0].materialIndex === slot) {
-          for (const i of part.index.array) index[cursor++] = base + i;
+          const faces = part.index.array;
+          for (let i = 0; i < faces.length; i++) index[cursor++] = base + faces[i];
           for (const key in part.userData.colorRegions) {
             const region = regions[key] ||= [];
             for (const i of part.userData.colorRegions[key]) region.push(base + i);
@@ -748,8 +749,6 @@
     if (R) R.paintSlots(geo, lookPalette(L));
     if (THREE.Sphere) geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.65);
     const arr = makeHumanRig(template.lx, template.sx);
-    // npc-pbr-r128-v1 omits the skin wrap, eye clearcoat and clothing maps.
-    // Keep the original groups so every surface retains its authored shader.
     const mesh = makeSkinned(geo, arr, R && R.getMaterials(true));
     if (R) trackBuffers(mesh, template);
     var rig = {

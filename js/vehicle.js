@@ -351,7 +351,8 @@
   // Merge in draw order so the static LOD can select a prefix without a second mesh.
   function mergeParts(parts, smooth) {
     const count = parts.reduce((n, { g }) => n + (g.index || g.attributes.position).count, 0);
-    const pos = new Float32Array(count * 3), uv = new Float32Array(count * 2), tone = new Float32Array(count);
+    const pos = new Float32Array(count * 3), uv = new Float32Array(count * 2);
+    const tone = parts.some(p => p.tone != null) ? new Uint8Array(count) : null;
     const col = parts.some(p => p.col) ? new Float32Array(count * 3) : null;
     const ranges = {}, geo = new THREE.BufferGeometry();
     let offset = 0;
@@ -363,7 +364,7 @@
       if (attrs.uv) uv.set(attrs.uv.array, offset * 2);
       if (p.name) ranges[p.name] = [offset, n];
       const paint = typeof p.tone === 'function', tint = typeof p.col === 'function';
-      if (!paint) tone.fill(p.tone || 0, offset, offset + n);
+      if (tone && !paint) tone.fill(p.tone || 0, offset, offset + n);
       if (col || paint) {
         let rgb = col && !tint ? p.col.map(s2l) : null;
         for (let j = 0; j < a.length; j += 9) {
@@ -743,7 +744,7 @@
     if (isPolice) glow.push([0.27, roofY + 0.24, cabZc, 4], [-0.27, roofY + 0.24, cabZc, 5]);
     // --- plates
     var pg1 = new THREE.PlaneGeometry(0.52, 0.26), pg2 = new THREE.PlaneGeometry(0.52, 0.26).rotateY(PI);
-    var T = { spec: s, prof: P, hoodPivot, belt, roofY, cabZ: cabZc, hx, glow, wheels: slots, wheelGeo: wheelGeo(s.wr, P.spokes || 3) };
+    var T = { spec: s, intC, hoodPivot, glow, wheels: slots, wheelGeo: wheelGeo(s.wr, P.spokes || 3) };
     finishLamps(T, lampP, [{ g: pg1, m: mat4(0, P.by, bz + 0.126) }, { g: pg2, m: mat4(0, P.by + 0.02, -bz - 0.126) }]);
     return TPL[type] = finishModel(T, bodyP, trimP, glassP, hoodP, [[hx, P.hy, L / 2], [-hx, P.hy, L / 2]]);
   }
@@ -831,7 +832,7 @@
     );
     var slots = [{ x: 0, y: wr, z: zf, front: true }, { x: 0, y: wr, z: zr, front: false }];
     farWheelParts(slots, wr, 0.13, trimP);
-    var T = { spec: s, prof: { spokes: 5 }, hoodPivot: null, belt: 0.9, roofY: 1.1, cabZ: 0, hx: 0, wheels: slots, wheelGeo: wheelGeo(wr, 5, 0.13), bike: true,
+    var T = { spec: s, wheels: slots, wheelGeo: wheelGeo(wr, 5, 0.13),
       glow: [[0, 0.92, 1.08, 0], [0, 0.98, -1.12, 1], [0.27, 0.86, 0.92, 2], [0.14, 0.86, -1.04, 2], [-0.27, 0.86, 0.92, 3], [-0.14, 0.86, -1.04, 3]] };
     finishLamps(T, lampP, [{ g: pg, m: mat4(0, 0.62, -1.03) }]);
     T.fork = mergeParts(forkP).geo;
@@ -910,7 +911,7 @@
       ['nr', .06, .06, .1, -1.06, 1.31, .12],
       ['nw', .08, .08, .08, 0, 1.74, -2.95]
     );
-    var T = { spec: s, prof: {}, hoodPivot: null, belt: 0.8, roofY: 1.3, cabZ: 0, hx: 0, wheels: [], wheelGeo: null, boat: true,
+    var T = { spec: s, wheels: [],
       glow: [[0, 1.14, 3.05, 0], [1.08, 1.31, 0.14, 6], [-1.08, 1.31, 0.14, 7], [0, 1.8, -2.95, 8]] };
     finishLamps(T, lampP, []);
     T.steer = { geo: mergeParts(steerP).geo, pos: [0, .7, -3.12] };
@@ -944,7 +945,7 @@
     const pc = new THREE.Color(color), cargo = new THREE.Color(pick(CARGO));
     const palette = [
       [pc.r, pc.g, pc.b], [.04, .04, .05], [.93, .93, .94], [cargo.r, cargo.g, cargo.b], [.26, .27, .3],
-      Math.random() < .5 ? [.5, .08, .08] : [.08, .1, .22], [.95, .95, .96], tpl.prof.intCol || INT, [.55, .36, .2]
+      Math.random() < .5 ? [.5, .08, .08] : [.08, .1, .22], [.95, .95, .96], tpl.intC || INT, [.55, .36, .2]
     ];
     const [metalness, roughness, envBase] = finishes[type] || [.18, .36, .95];
     const bodyMat = new THREE.MeshStandardMaterial({
@@ -952,7 +953,7 @@
       envMapIntensity: envBase, side: THREE.DoubleSide
     });
     const info = {
-      group, bodyG, spec: s, tpl, bodyMat, envBase, bodySg: tpl.body.sg, wheels: [], front: [], pivots: [], casters: [],
+      group, bodyG, spec: s, tpl, bodyMat, envBase, bodySg: tpl.body.sg, wheels: [], pivots: [], casters: [],
       lampKey: -1, shadow: null, lod: -1, hoodGone: false,
       ls: { head: 0, tail: 0, sl: false, sr: false, pol: 0, nav: 0, dark: false }
     };
@@ -1003,7 +1004,6 @@
       info.wheels.push(wheel);
       const rec = { pivot: node, mesh: wheel, front: slot.front, gone: false, extra: null };
       info.pivots.push(rec);
-      if (slot.front) info.front.push(node);
       if (slot.dual) {
         rec.extra = mesh(tpl.wheelGeo, M.trim, node, false);
         rec.extra.position.x = slot.x > 0 ? -.34 : .34;
