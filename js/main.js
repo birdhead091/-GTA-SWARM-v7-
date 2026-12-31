@@ -84,6 +84,44 @@
     if (!m) console.warn('[main] module missing:', n);
     else try { m.init?.(G); } catch (e) { G.reportError('init:' + n, e); }
   }
+  // r128 submits each opaque rig group separately for shadows. Merge adjacent
+  // depth ranges only, keeping double-sided hair and the color pass separate.
+  const draw = ren.renderBufferDirect, rigMaterials = G.charRig?.getMaterials(true);
+  const span = { start: 0, count: 0 };
+  const renderShadows = ren.shadowMap.render;
+  let batching = false;
+  function standardDepth(m) {
+    return m?.skinning && !m.transparent && !m.alphaTest && !m.alphaMap &&
+      !m.wireframe && !m.morphTargets && !m.displacementMap && !m.clippingPlanes &&
+      !m.clipShadows && m.shadowSide == null;
+  }
+  ren.shadowMap.render = function (...args) {
+    const previous = batching;
+    batching = !ren.localClippingEnabled && rigMaterials?.every(standardDepth);
+    try { return renderShadows.apply(this, args); }
+    finally { batching = previous; }
+  };
+  function joins(a, b) {
+    const left = rigMaterials[a.materialIndex], right = rigMaterials[b.materialIndex];
+    return a.start + a.count === b.start && left?.visible && right?.visible &&
+      left.side === T.FrontSide && right.side === T.FrontSide;
+  }
+  ren.renderBufferDirect = function (camera, scene, geo, mat, obj, group) {
+    if (batching && scene === null && mat.isMeshDepthMaterial && group && obj.material === rigMaterials &&
+        obj.isSkinnedMesh && !obj.customDepthMaterial && !obj.customDistanceMaterial &&
+        geo.drawRange.start === 0 && geo.drawRange.count === Infinity) {
+      const groups = geo.groups, i = groups.indexOf(group);
+      if (i < 0) return draw.apply(this, arguments);
+      if (i > 0 && joins(groups[i - 1], group)) return;
+      span.start = group.start;
+      span.count = group.count;
+      for (let j = i + 1; j < groups.length && joins(groups[j - 1], groups[j]); j++) {
+        span.count += groups[j].count;
+      }
+      group = span;
+    }
+    draw.call(this, camera, scene, geo, mat, obj, group);
+  };
   let last = performance.now();
   function frame(now) {
     requestAnimationFrame(frame);
