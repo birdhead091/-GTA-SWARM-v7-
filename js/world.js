@@ -21,7 +21,7 @@
   const CANAL = { x0: -112, x1: -88, z0: -425, z1: -292 };
   const MPIERS = [318, 340, 362];
   const LG_Z = [-290, -190, -110, 20, 120, 220, 320, 420];
-  const TAU = Math.PI * 2;
+  const TAU = Math.PI * 2, FRONDS = 8;
 
   const rnd = mkRng(1337);    // data rng (colliders, lots, trees)
   const prnd = mkRng(90210);  // prop data rng
@@ -106,7 +106,7 @@
   // ---------- generated map data ----------
   const colliders = [], roads = [], blocks = [], lots = [], trees = [], palms = [], lamps = [], props = [];
   const hotels = [], houses = [], warehouses = [], stacks = [], shacks = [], shopLots = [], stations = [], mboats = [];
-  const reserved = [], sidewalkSegs = [], shops = [], safehouses = [];
+  const reserved = [], shops = [], safehouses = [];
 
   function addCollider(minX, maxX, minZ, maxZ, h, kind = 'building') {
     colliders.push({ minX, maxX, minZ, maxZ, h, kind });
@@ -535,20 +535,18 @@
     }
     for (let z = -320; z < 430; z += 33) put('bench', 316.6, z + 5.5, -1, 0);
   }
-  function genSidewalkSegs() {
-    const raw = [
-      [311.5, -335, 311.5, 440], [288.4, -336, 288.4, 336], [322, -330, 322, 440],
-      [-298, 398.6, 248, 398.6], [-298, 411.4, 248, 411.4], [-246, -397.6, 246, -397.6],
-      [303, -365, 378, -365], [-405.2, -195, -405.2, 195]
-    ];
-    let tot = 0;
-    for (const [x0, z0, x1, z1] of raw) {
-      const len = Math.abs(x1 - x0) + Math.abs(z1 - z0);
-      tot += len;
-      sidewalkSegs.push({ x0, z0, x1, z1, len, acc: tot });
-    }
-    sidewalkSegs.total = tot;
-  }
+
+  let sidewalkLength = 0;
+  const sidewalkSegs = [
+    [311.5, -335, 311.5, 440], [288.4, -336, 288.4, 336], [322, -330, 322, 440],
+    [-298, 398.6, 248, 398.6], [-298, 411.4, 248, 411.4], [-246, -397.6, 246, -397.6],
+    [303, -365, 378, -365], [-405.2, -195, -405.2, 195]
+  ].map(([x0, z0, x1, z1]) => {
+    const len = Math.abs(x1 - x0) + Math.abs(z1 - z0);
+    sidewalkLength += len;
+    return { x0, z0, x1, z1, len, acc: sidewalkLength };
+  });
+  sidewalkSegs.total = sidewalkLength;
 
   genBlocks();
   genShops();
@@ -573,7 +571,6 @@
   genLamps();
   genWalls();
   genProps();
-  genSidewalkSegs();
 
   // ---------- spatial hash grid, collide, 2D DDA raycast ----------
   const CELL = 20, GORG = -520, GN = 52;
@@ -796,17 +793,16 @@
 
   // ---------- weather ----------
   let rainTarget = 0, rainTimer = 45 + Math.random() * 60, rainHold = 0, lastRainEmit = 0;
-  function emitRain() {
-    const w = Game.state.weather;
-    lastRainEmit = w.rain;
-    if (Game.emit) Game.emit('rainChanged', { rain: w.rain });
+  function emitRain(rain) {
+    lastRainEmit = rain;
+    if (Game.emit) Game.emit('rainChanged', { rain });
   }
   function setRain(x) {
     if (!Game.state) return;
     const w = Game.state.weather || (Game.state.weather = { rain: 0 });
     w.rain = rainTarget = clamp(+x || 0, 0, 1);
     rainHold = 90;
-    emitRain();
+    emitRain(w.rain);
   }
   function updateWeather(dt) {
     const w = Game.state.weather || (Game.state.weather = { rain: 0 });
@@ -817,7 +813,7 @@
     }
     const diff = rainTarget - w.rain, step = dt * 0.02;
     w.rain = Math.abs(diff) <= step ? rainTarget : w.rain + (diff > 0 ? step : -step);
-    if (Math.abs(w.rain - lastRainEmit) >= 0.04 || (w.rain === 0 && lastRainEmit !== 0) || (w.rain === 1 && lastRainEmit !== 1)) emitRain();
+    if (Math.abs(w.rain - lastRainEmit) >= 0.04 || (w.rain === 0 && lastRainEmit !== 0) || (w.rain === 1 && lastRainEmit !== 1)) emitRain(w.rain);
   }
 
   const world = {
@@ -1527,6 +1523,13 @@
     return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(data, 3));
   }
 
+  function addLayer(obj, order = 0) {
+    obj.renderOrder = order;
+    obj.frustumCulled = false;
+    S.scene.add(obj);
+    return obj;
+  }
+
   function glowPoints(pos, col, size, order = 3) {
     const g = geometry(pos).setAttribute('color', new THREE.Float32BufferAttribute(col || pos.length, 3));
     const m = new THREE.ShaderMaterial({
@@ -1538,31 +1541,22 @@
         'void main(){ float a = texture2D(map, gl_PointCoord).a; gl_FragColor = vec4(vC, a * opacity); }',
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
     });
-    const p = new THREE.Points(g, m);
-    p.frustumCulled = false;
-    p.renderOrder = order;
-    S.scene.add(p);
+    const p = addLayer(new THREE.Points(g, m), order);
     S.optional.push(p);
     return p;
   }
 
   // ---------- scene build ----------
   function build(scene, camera) {
-    const addLayer = (mesh, order) => {
-      mesh.renderOrder = order;
-      mesh.frustumCulled = false;
-      scene.add(mesh);
-      return mesh;
-    };
-    S.pendingMaps = [];
-    function mesh(builder, material, { cast = false, receive = cast, optional } = {}) {
-      const obj = new THREE.Mesh(builder.build(), material);
+    function mesh(geo, material, { cast = false, receive = cast, optional } = {}) {
+      const obj = new THREE.Mesh(geo, material);
       obj.castShadow = cast;
       obj.receiveShadow = receive;
       scene.add(obj);
       if (optional) S.optional.push(obj);
       return obj;
     }
+    S.pendingMaps = [];
     const tex = makeWindowTextures();
     S.glowScale = { value: 400 };
     S.optional = [];
@@ -1867,7 +1861,7 @@
       }
     }
     const pavementTex = genNoiseTex(512, 'pavement', drawCracks);
-    mesh(mark, standard({ vertexColors: true, ...offsetBy(-2) }), { receive: true });
+    mesh(mark.build(), standard({ vertexColors: true, ...offsetBy(-2) }), { receive: true });
 
     const wearTex = makeWearTexture();
     if (wearTex) {
@@ -1877,10 +1871,10 @@
       for (const vx of XL) wb.flat(vx - RH, NS_Z0, vx + RH, NS_Z1, wy, cRoad, nsUV);
       for (const vz of ZL) wb.flat(EW_X0, vz - RH, EW_X1, vz + RH, wy, cRoad, ewUV);
       const wear = standard({ map: wearTex, vertexColors: true, transparent: true, depthWrite: false, ...offsetBy(-1) });
-      mesh(wb, wear, { receive: true, optional: true }).renderOrder = 1;
+      mesh(wb.build(), wear, { receive: true, optional: true }).renderOrder = 1;
     }
 
-    // ---------- buildings, zone architecture, static props & ramps (merged into zb) ----------
+    // ---------- buildings, zone architecture, static props (merged into zb) ----------
     const bb = new Builder({ facade: true, linear: true }), bbBrick = new Builder({ facade: true });
     const brickTint = [0.98, 0.96, 0.94], sb = new Builder(), shb = new Builder();
     const nb = new Builder(), zb = new Builder({ linear: true }), det = new Builder({ linear: true }), poolB = new Builder();
@@ -2329,7 +2323,7 @@
       }
     }
 
-    // Batch the static props and ramps with the double-sided, shadow-casting scenery.
+    // Batch the static props with the double-sided, shadow-casting scenery.
     const cCurb = 0xb5b3ac, cWood = 0x8a5a2b, cMetal = 0x30343a;
     for (const B of blocks) {
       zb.frame(B.cx - HALF, B.cz - HALF, B.cx + HALF, B.cz + HALF, 0, 0.2, 0.35, cCurb);
@@ -2371,20 +2365,6 @@
         }
       }
     }
-    const cRamp = hex(0x8a8d94);
-    for (const [i, Rp] of ramps.entries()) {
-      const { s, c } = rampAxes[i], rW = Rp.w / 2, rL = Rp.l / 2, rH = Rp.h;
-      const wpt = (lx, ly, lz) => [Rp.x + lx * c + lz * s, ly, Rp.z - lx * s + lz * c];
-      const wnrm = (nx, ny, nz) => [nx * c + nz * s, ny, -nx * s + nz * c];
-      const p0 = wpt(-rW, 0.05, -rL), p1 = wpt(rW, 0.05, -rL), p2 = wpt(rW, 0.05, rL), p3 = wpt(-rW, 0.05, rL);
-      const q2 = wpt(rW, rH, rL), q3 = wpt(-rW, rH, rL);
-      const slLen = Math.hypot(2 * rL, rH - 0.05);
-      const slN = wnrm(0, -(2 * rL) / slLen, (rH - 0.05) / slLen);
-      zb.quad(p0, p1, q2, q3, slN, null, cRamp);
-      zb.tri(p0, p3, q3, wnrm(-1, 0, 0), cRamp);
-      zb.tri(p1, q2, p2, wnrm(1, 0, 0), cRamp);
-      zb.quad(p3, p2, q2, q3, wnrm(0, 0, 1), null, cRamp);
-    }
 
     // ---------- surface & static meshes ----------
     const macro = makeMacro();
@@ -2397,7 +2377,7 @@
           ...(builder === land && { side: THREE.DoubleSide, ...offsetBy(1) })
         }, road ? 0.85 : 1);
         if (name !== 'wood' && macro) varyGround(mat, macro);
-        const obj = mesh(builder, mat, { cast: name === 'wood', receive: true });
+        const obj = mesh(builder.build(), mat, { cast: name === 'wood', receive: true });
         obj.name = name + (builder === land ? 'Terrain' : 'Mesh');
         return mat;
       });
@@ -2410,16 +2390,16 @@
     surface('sand', dirt, sand, groundTex, 0xe6d29c);
     surface('wood', wood, null, pavementTex, 0x987050);
 
-    const unlit = (builder, map = null) => mesh(builder, new THREE.MeshBasicMaterial({ vertexColors: true, map })).material;
+    const unlit = (builder, map = null) => mesh(builder.build(), new THREE.MeshBasicMaterial({ vertexColors: true, map })).material;
     S.neonMat = unlit(nb);
-    mesh(zb, solid(), { cast: true });
-    mesh(det, solid(), { receive: true, optional: true });
+    mesh(zb.build(), solid(), { cast: true });
+    mesh(det.build(), solid(), { receive: true, optional: true });
     S.swimMat = standard({ color: 0x2fc4e0, emissive: 0x062a36, roughness: 0.12, ...offsetBy(-2) });
-    mesh(poolB, S.swimMat);
+    mesh(poolB.build(), S.swimMat);
 
     const facadeMesh = (builder) => {
       const mat = standard({ vertexColors: true, ...tex, emissive: 0xffffff, emissiveIntensity: 0 }, 0.55);
-      return mesh(builder, mat, { cast: true }).material;
+      return mesh(builder.build(), mat, { cast: true }).material;
     };
     S.bMat = facadeMesh(bb);
     S.bBrickMat = facadeMesh(bbBrick);
@@ -2432,10 +2412,8 @@
     S.dummy.rotation.order = 'YXZ';
     const inst = (geo, mat, cnt, shadow) => {
       const m = new THREE.InstancedMesh(geo, mat, cnt);
-      m.frustumCulled = false;
       if (shadow) m.castShadow = m.receiveShadow = true;
-      scene.add(m);
-      return m;
+      return addLayer(m);
     };
 
     const barkTex = genNoiseTex(256, 'bark', drawBark);
@@ -2459,39 +2437,24 @@
       crowns.setColorAt(i, colr.setRGB(red * g, green * g, blue * g));
     }
 
-    // Palm fronds: GPU vertex wind sway (0 CPU matrix updates per frame)
-    const NF = 8, fz = [0, 1, 2, 3, 4], fy = [0, 0.55, 0.65, 0.2, -0.7], fw = [0.32, 0.5, 0.45, 0.28, 0.0], fv = [];
+    // Palm fronds
+    const fy = [0, 0.55, 0.65, 0.2, -0.7], fw = [0.32, 0.5, 0.45, 0.28, 0.0], fv = [];
     for (let i = 0; i < 4; i++) {
-      const l0 = [-fw[i], fy[i], fz[i]], r0 = [fw[i], fy[i], fz[i]];
-      const l1 = [-fw[i + 1], fy[i + 1], fz[i + 1]], r1 = [fw[i + 1], fy[i + 1], fz[i + 1]];
+      const l0 = [-fw[i], fy[i], i], r0 = [fw[i], fy[i], i];
+      const l1 = [-fw[i + 1], fy[i + 1], i + 1], r1 = [fw[i + 1], fy[i + 1], i + 1];
       fv.push(...l0, ...r0, ...r1, ...l0, ...r1, ...l1);
     }
     const fg = geometry(fv);
     fg.computeVertexNormals();
-    // One frozen time/gust pair per tree, shared by its eight fronds.
-    S.palmPose = new THREE.InstancedBufferAttribute(new Float32Array(palms.length * 2), 2, false, NF);
-    const wind = new THREE.InstancedBufferAttribute(new Float32Array(palms.length * NF * 3), 3);
-    fg.setAttribute('palmPose', S.palmPose);
-    fg.setAttribute('palmWind', wind);
-    S.palmU = { uTime: { value: 0 }, uGust: { value: 1 } };
     const palmMat = standard({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide });
     const palmTrunks = inst(new THREE.CylinderGeometry(0.2, 0.34, 7, 6).translate(0, 3.5, 0), trunkMat, palms.length, true);
-    const pfr = inst(fg, palmMat, palms.length * NF, true);
-    pfr.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-    pfr.customDistanceMaterial = new THREE.MeshDistanceMaterial();
-    for (const mat of [palmMat, pfr.customDepthMaterial, pfr.customDistanceMaterial]) {
-      mat.userData.shader = { uniforms: S.palmU };
-      mat.onBeforeCompile = addPalmWind;
-      mat.customProgramCacheKey = () => 'palm-wind-r128';
-    }
+    S.palmFronds = inst(fg, palmMat, palms.length * FRONDS, true);
     for (const [i, { x, z, r, s }] of palms.entries()) {
-      S.palmPose.setXY(i, 0, 1);
       put(palmTrunks, i, x, 0, z, s, s, s, r);
-      for (let k = 0; k < NF; k++) {
-        const index = i * NF + k, shade = 0.8 + drnd() * 0.45;
-        wind.setXYZ(index, x * 0.05 + z * 0.03, k * 0.9, r);
-        put(pfr, index, x, 7 * s, z, s, s, s, r + k * 0.7854);
-        pfr.setColorAt(index, colr.setRGB(0.14 * shade, 0.5 * shade, 0.2 * shade));
+      for (let k = 0; k < FRONDS; k++) {
+        const index = i * FRONDS + k, shade = 0.8 + drnd() * 0.45;
+        put(S.palmFronds, index, x, 7 * s, z, s, s, s, r + k * 0.7854);
+        S.palmFronds.setColorAt(index, colr.setRGB(0.14 * shade, 0.5 * shade, 0.2 * shade));
       }
     }
 
@@ -2574,6 +2537,19 @@
     S.optional.push(S.boats);
     updateBoats(0);
 
+    // Keep ramp vertices local. Baking the translation into the terrain changes shadow and depth rounding.
+    const hw = ramps[0].w / 2, hl = ramps[0].l / 2, height = ramps[0].h;
+    const a = [-hw, 0.05, -hl], b = [hw, 0.05, -hl], c = [hw, 0.05, hl], d = [-hw, 0.05, hl];
+    const e = [hw, height, hl], f = [-hw, height, hl];
+    const rampGeo = geometry([a, b, e, a, e, f, a, d, f, b, e, c, d, c, e, d, e, f].flat());
+    rampGeo.computeVertexNormals();
+    const rampMat = standard({ color: 0x8a8d94, side: THREE.DoubleSide });
+    for (const { x, z, yaw } of ramps) {
+      const ramp = mesh(rampGeo, rampMat, { cast: true });
+      ramp.position.set(x, 0, z);
+      ramp.rotation.y = yaw;
+    }
+
     // Rain streaks (GPU animated)
     const NR = 2400, drops = new Float32Array(NR * 6), ends = new Float32Array(NR * 2);
     for (let i = 0; i < NR; i++) {
@@ -2644,54 +2620,26 @@
     S.boats.instanceMatrix.needsUpdate = true;
   }
 
-  // Compose the original YXZ rotation after the static yaw in instanceMatrix.
-  // Rotate normals in the same frame and use the same transform for shadows.
-  function addPalmWind(shader) {
-    Object.assign(shader.uniforms, S.palmU);
-    shader.vertexShader = `
-      uniform float uTime;
-      uniform float uGust;
-      attribute vec3 palmWind;
-      attribute vec2 palmPose;
-
-      mat3 frondRotation() {
-        bool live = palmPose.x < 0.0 || uTime == 0.0;
-        float t = live ? uTime : palmPose.x;
-        float gust = live ? uGust : palmPose.y;
-        float phase = t * 1.3 + palmWind.x;
-        float pitch = -0.12 + sin(phase + palmWind.y) * 0.07 * gust + sin(t * 0.5 + palmWind.z) * 0.03;
-        float yaw = sin(phase * 0.7) * 0.05 * gust;
-        float cp = cos(pitch), sp = sin(pitch), cy = cos(yaw), sy = sin(yaw);
-        return mat3(cy, 0.0, -sy, sy * sp, cp, cy * sp, sy * cp, -sp, cy * cp);
-      }
-    ` + shader.vertexShader
-      .replace('void main() {', 'void main() {\n  mat3 wind = frondRotation();')
-      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  objectNormal = wind * objectNormal;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed = wind * transformed;');
-    this.userData.shader = shader;
-  }
-
   function updatePalms(t, rain) {
-    const { uTime, uGust } = S.palmU;
-    const cam = S.camera || Game.camera;
-    const x = cam ? cam.position.x : 0, z = cam ? cam.position.z : 0;
-    // Freeze only on crossing the original 170 m boundary, without rewriting instance matrices.
-    if (x !== S.windX || z !== S.windZ) {
-      const pose = S.palmPose;
-      let changed = false;
-      for (let i = 0; i < palms.length; i++) {
-        const dx = palms[i].x - x, dz = palms[i].z - z;
-        const near = dx * dx + dz * dz <= 170 * 170;
-        if (near === (pose.getX(i) < 0)) continue;
-        pose.setXY(i, near ? -1 : uTime.value, uGust.value);
-        changed = true;
+    const d = S.dummy, gust = 1 + rain * 1.8, camera = (S.camera || Game.camera)?.position;
+    const cx = camera?.x ?? 0, cz = camera?.z ?? 0;
+    for (let i = 0; i < palms.length; i++) {
+      const { x, z, s, r } = palms[i], dx = x - cx, dz = z - cz;
+      // Initialize every tree once, then hold the last pose beyond 170 m.
+      if (S.palmInit && dx * dx + dz * dz > 170 * 170) continue;
+      const phase = t * 1.3 + x * 0.05 + z * 0.03;
+      const sway = Math.sin(t * 0.5 + r) * 0.03, twist = Math.sin(phase * 0.7) * 0.05 * gust;
+      d.position.set(x, 7 * s, z);
+      d.scale.setScalar(s);
+      for (let k = 0; k < FRONDS; k++) {
+        const pitch = -0.12 + Math.sin(phase + k * 0.9) * 0.07 * gust + sway;
+        d.rotation.set(pitch, r + k * 0.7854 + twist, 0);
+        d.updateMatrix();
+        S.palmFronds.setMatrixAt(i * FRONDS + k, d.matrix);
       }
-      if (changed) pose.needsUpdate = true;
-      S.windX = x;
-      S.windZ = z;
     }
-    uTime.value = t;
-    uGust.value = 1 + rain * 1.8;
+    S.palmInit = true;
+    S.palmFronds.instanceMatrix.needsUpdate = true;
   }
 
   // Lighting weights in clear daylight, twilight, darkness and rain.
