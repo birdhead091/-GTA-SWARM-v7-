@@ -2,6 +2,9 @@
 (function (root) {
   'use strict';
 
+  // Re-loading core must preserve captured state, module registrations and listeners.
+  if (root.Game?.u && root.Game.gfx && root.Game.wq) return;
+
   const DEBUG_KEY = 'gtaswarm.debug', MAX_ERRORS = 50, OVERLAY_ID = 'gtaswarm-debug-errors';
   const TAU = Math.PI * 2, WHITE = [1, 1, 1];
   const BOX_F = [[0, 1, 3, 2], [5, 4, 6, 7], [1, 5, 7, 3], [4, 0, 2, 6], [2, 3, 7, 6], [4, 5, 1, 0]];
