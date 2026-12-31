@@ -25,6 +25,8 @@
   const colorOf = id => COLORS[((id | 0) % COLORS.length + COLORS.length) % COLORS.length];
   const character = name => name === 'jason' || name === 'jace' ? 'jace' : 'luna';
   const rounded = v => [r2(v.x), r2(v.y || 0), r2(v.z)];
+  const validVec = (a, limit) => Array.isArray(a) && a.length === 3 &&
+    a.every(n => Number.isFinite(n) && abs(n) <= limit);
   const readVec = (a, z = 0) => new V3(num(+a[0]), num(+a[1]), num(+a[2], z));
   const isHost = () => session?.role === 'host';
   const wsProto = () => globalThis.location?.protocol === 'https:' ? 'wss://' : 'ws://';
@@ -93,15 +95,86 @@
     if (v === undefined) return;
     if (!v || typeof v !== 'object') {
       p.veh = null;
+      dropGhost(p);
       return;
     }
+    if (v.of) dropGhost(p);
     p.veh ||= {};
-    p.veh.ty = String(v.ty || 'sedan').slice(0, 16);
+    p.veh.of = v.of | 0;
+    p.veh.seat = v.of ? clamp(v.seat | 0, 1, 3) : 0;
+    for (const key of ['pitch', 'bank', 'rotorSpeed', 'thr', 'gY']) p.veh[key] = p.pose[key] = num(v[key]);
+    p.veh.roof = !!v.roof;
+    p.veh.ty = typeof v.ty === 'string' && /^[a-zA-Z0-9_-]{1,16}$/.test(v.ty) &&
+      !Object.hasOwn(Object.prototype, v.ty) ? v.ty : 'sedan';
     p.veh.c = v.c | 0;
     p.veh.y = num(+v.y);
     p.veh.sp = p.pose.speed = num(+v.sp);
     p.veh.ln = p.pose.lean = num(+v.ln);
     p.veh.st = p.pose.steer = num(+v.st);
+  }
+  // Passenger offsets and rider proxy adapted from guo11223344 @ 09d9afc.
+  let ride;
+  const SEAT = [[0.4, 0.45], [-0.4, 0.45], [0.4, -0.6], [-0.4, -0.6]];  // [left, forward] metres
+  function seatPos(out, pos, yaw, seat, ty) {
+    const o = (ty === 'motorbike' && seat === 1) ? [0, -0.7] : SEAT[seat | 0] || SEAT[1];
+    out.x = pos.x + Math.cos(yaw) * o[0] + Math.sin(yaw) * o[1]; out.z = pos.z - Math.sin(yaw) * o[0] + Math.cos(yaw) * o[1]; out.y = pos.y;
+    return out;
+  }
+  function driving(p) {
+    return p?._n && p.veh && !p.veh.of && p.hp > 0 && p.an !== 5 && nowS() - p._seen <= STALE_S;
+  }
+  function board() {
+    const st = G.state.player;
+    if (!S.connected || ride || st.vehicle || !st.pos || st.alive === false) return null;
+    let best, distance = 5.5;
+    for (const p of plist) {
+      if (!driving(p)) continue;
+      const d = p.pos.distanceTo(st.pos);
+      if (d < distance) { best = p; distance = d; }
+    }
+    if (!best) return null;
+    const cap = G.vehicle?.seatCount?.(best.veh.ty) ?? (best.veh.ty === 'motorbike' ? 2 : 4);
+    let seat = 1;
+    while (seat < cap && plist.some(p => p.veh?.of === best.id && p.veh.seat === seat)) seat++;
+    if (seat >= cap) { emit('killFeed', { text: '座位已滿' }); return null; }
+    const ty = best.veh.ty, proxy = {
+      pos: new V3(best.pos.x, best.pos.y, best.pos.z), yaw: best.yaw, speed: 0, vel: { x: 0, z: 0 }, hp: 100, maxHp: 100, dead: false, isRider: true, driver: 'rider',
+      type: ty, color: best.veh.c | 0, spec: G.vehicle?.specs?.[ty] || {}, width: 2, length: 4.5, radius: 1.5, lean: 0, steerSm: 0,
+      control: { throttle: 0, steer: 0, brake: 0, handbrake: false }, signal: 0, sigMan: 0, sigAuto: 0, sigAutoT: 0
+    };
+    proxy.width = proxy.spec.W || 2;
+    proxy.length = proxy.spec.L || 4.5;
+    ride = { id: best.id, seat: seat, proxy: proxy };
+    st.vehicle = proxy;
+    rideTick();
+    emit('vehicleEntered', { vehicle: proxy });
+    G.emit('killFeed', { text: '搭乘 ' + (best.name || '玩家') + ' 的車（座位 ' + (seat + 1) + '/' + cap + '），F 下車' });
+    return proxy;
+  }
+  function dismount(reason) {
+    if (!ride) return;
+    const { proxy } = ride;
+    ride = null;
+    const st = G.state.player;
+    if (st.vehicle !== proxy) return;
+    st.pos.copy(proxy.pos);
+    st.vehicle = null;
+    emit('vehicleExited', { vehicle: proxy, reason });
+  }
+  function rideTick() {
+    if (!ride) return;
+    const st = G.state.player, driver = players[ride.id], { proxy, seat } = ride;
+    if (st.vehicle !== proxy) { ride = null; return; }
+    if (!driving(driver) || driver.veh.ty !== proxy.type) return dismount('driverGone');
+    const v = driver.veh;
+    seatPos(proxy.pos, driver.pos, driver.yaw, seat, v.ty);
+    proxy.yaw = driver.yaw;
+    proxy.speed = v.sp;
+    proxy.lean = v.ln;
+    proxy.steerSm = proxy.control.steer = v.st;
+    proxy.pAng = v.pitch;
+    for (const key of ['bank', 'rotorSpeed', 'thr', 'gY', 'roof']) proxy[key] = v[key];
+    st.pos.copy(proxy.pos);
   }
   function sample(p, rt, dt) {
     const oldest = recent(p, p._n - 1), newest = recent(p, 0);
@@ -186,6 +259,8 @@
   function removePlayer(id) {
     const p = players[id];
     if (!p) return;
+    scoreList = scoreList.filter(row => row.id !== id);
+    if (ride?.id === id) dismount('driverGone');
     if (p._av) disposeObj(p._av.mesh, true);
     p._av = null;
     dropGhost(p);
@@ -219,9 +294,10 @@
     const dead = p.an === 5 || p.hp <= 0;
     p._deadAt = dead ? p._deadAt || now : 0;
     const show = now - p._seen <= STALE_S && !(dead && now - p._deadAt > DEAD_SHOW);
-    const driving = !!p.veh && !dead, shadows = G.settings?.shadows !== false && p.dist < 40;
+    const driving = !!p.veh && !p.veh.of && !dead, shadows = G.settings?.shadows !== false && p.dist < 40;
     if (p._ghost) p._ghost.mesh.visible = show && driving;
     if (p._av) p._av.mesh.visible = show && !driving;
+    p._hidden = !show;
     if (!show) return;
     const av = driving ? vehicleFor(p) : (p._av ||= buildAvatar(p));
     const m = av.mesh;
@@ -235,6 +311,14 @@
         p._sh = shadows;
       }
       return;
+    }
+    if (p.veh?.of && !dead) {
+      const driver = p.veh.of === S.id ? G.state.player.vehicle : players[p.veh.of];
+      if (driver?.pos && !driver.isRider) {
+        seatPos(m.position, driver.pos, driver.yaw, p.veh.seat, p.veh.ty);
+        m.position.y -= 0.3;
+        m.rotation.y = driver.yaw;
+      }
     }
     if (p.dist >= 90) return;
     const cast = shadows && G.settings?.quality !== 'low';
@@ -273,7 +357,7 @@
     tr._life = 0.07;
   }
   const targetAlive = p => p._n && !p._hidden && p.an !== 5 && p.hp > 0 &&
-    (p._av ? p._av.mesh.visible : p._ghost?.mesh.visible);
+    (p._av?.mesh.visible || p._ghost?.mesh.visible);
   function rayCapsule(o, d, range, x, y, z, rad, h) {
     const wx = o.x - x, wy = o.y - y, wz = o.z - z;
     const b = d.y, dd = d.x * wx + d.y * wy + d.z * wz, den = 1 - b * b;
@@ -295,7 +379,7 @@
     return max(0, tc - sqrt(rad * rad - q));
   }
   function resolveShot(ev) {
-    const wid = ev.weapon || 'pistol';
+    const wid = ev.weapon?.id || ev.weapon || 'pistol';
     const def = G.player?.weapons?.find(w => w.id === wid) || WDMG[wid] || WDMG.pistol;
     tD.copy(ev.dir).normalize();
     const cam = G.camera, st = G.state.player;
@@ -337,7 +421,7 @@
       if (best) dmgAcc[best.id] = (dmgAcc[best.id] || 0) + def.dmg * (bestHead ? 2 : 1) * (best.veh ? 0.5 : 1);
     }
     for (const key of Object.keys(dmgAcc)) {
-      const amt = Math.round(min(cap, dmgAcc[key]));
+      const amt = Math.round(min(100, cap, dmgAcc[key]));
       if (amt > 0) sendRaw({ t: 'hit', to: key | 0, dmg: amt, wp: wid });
     }
   }
@@ -356,7 +440,7 @@
     if (!st.alive) return;
     for (const p of plist) {
       if (p._ramCd > 0) p._ramCd -= dt;
-      if (!p.veh || !p._ghost?.mesh.visible || p.an === 5 || p._ramCd > 0) continue;
+      if (ride?.id === p.id || !p.veh || p.veh.of || !p._ghost?.mesh.visible || p.an === 5 || p._ramCd > 0) continue;
       const sp = abs(p.veh.sp), rr = st.vehicle ? 2.8 : 2.0;
       if (sp <= 8 || (p.pos.x - lp.x) ** 2 + (p.pos.z - lp.z) ** 2 > rr * rr || abs(p.pos.y - lp.y) > 2.5) continue;
       p._ramCd = 0.9;
@@ -369,11 +453,14 @@
     const st = G.state.player, P = G.player, v = st.vehicle?.pos && st.vehicle;
     const dead = st.alive === false || P?.dead, sw = !v && !!P?.swimming;
     const an = dead ? 5 : v ? 0 : sw ? 3 : P?.aiming ? 4 : locSpeed > 5 ? 2 : locSpeed > 0.4 ? 1 : 0;
-    const yaw = r2(v ? num(v.yaw) : st.yaw);
+    const yaw = r2(wrap(num(v ? v.yaw : st.yaw)));
     return {
       t: 's', p: rounded(v ? v.pos : st.pos), yaw, an, sw, wp: P?.weapon?.id || 'pistol',
       hp: Math.round(clamp(num(+st.hp, 100), 0, 100)),
       veh: v ? {
+        ...(v === ride?.proxy ? { of: ride.id, seat: ride.seat } : {}),
+        pitch: r2(num(v.pAng)), bank: r2(num(v.bank)), rotorSpeed: r2(num(v.rotorSpeed)),
+        thr: r2(num(v.thr)), gY: r2(num(v.gY)), roof: !!v.roof,
         ty: v.type || 'sedan', c: (v.color | 0) || 0xcc2222, y: yaw,
         sp: r2(num(v.speed)), ln: r2(num(v.lean)), st: r2(clamp(num(v.steerSm ?? v.control?.steer), -1, 1))
       } : null
@@ -450,7 +537,7 @@
       }
     },
     join({ player }) {
-      if (!player || (player.id | 0) === S.id) return;
+      if (!Number.isSafeInteger(player?.id) || player.id <= 0 || plist.length >= 7 || player.id === S.id) return;
       const p = makePlayer(player);
       countPlayers();
       emit('netJoin', { player: p });
@@ -463,23 +550,26 @@
     st({ n }, time) {
       for (const s of n || []) {
         const id = s?.id | 0;
-        if (s && id !== S.id) applyState(players[id] || makePlayer({ id, name: 'P' + id }), s, time);
+        if (players[id] && validVec(s.p, 20000)) applyState(players[id], s, time);
       }
       countPlayers();
     },
     chat({ id, name = '', text }) {
       emit('netChat', { id: id | 0, name: String(name).slice(0, 24), text: String(text || '').slice(0, 200) });
     },
-    shoot({ id, p, d, wp }) {
-      if (!p || !d || (id | 0) === S.id) return;
+    unseat({ of, seat }) {
+      if (ride && ride.id === of && ride.seat === seat) dismount('seatLost');
+    },
+    shoot({ id, p, d, wp, silenced }) {
+      if (!players[id] || !validVec(p, 20000) || !validVec(d, 10)) return;
       if (players[id | 0]) players[id | 0]._aimT = 1.2;
       const pos = readVec(p), dir = readVec(d, 1);
       addTracer(pos, dir);
-      emit('shoot', { pos, dir, weapon: String(wp || 'pistol'), fromAI: true, fromNet: true });
+      emit('shoot', { pos, dir, weapon: String(wp || 'pistol'), silenced: silenced === true, fromAI: true, fromNet: true });
     },
     hit(m) {
       const dmg = clamp(num(+m.dmg), 0, 100);
-      if (!dmg || !G.state.running) return;
+      if (!players[m.from] || !dmg || !G.state.running) return;
       lastAtk = { id: m.from | 0, t: clock, wp: String(m.wp || '') };
       G.damagePlayer?.(dmg, 'net');
     },
@@ -488,8 +578,8 @@
     },
     score({ list }) {
       if (!list) return;
-      scoreList = list;
-      for (const e of list) {
+      scoreList = list.map(e => ({ ...e, name: typeof e.name === 'string' ? e.name.slice(0, 24) : '' }));
+      for (const e of scoreList) {
         const p = (e.id | 0) === S.id ? me : players[e.id | 0];
         if (p) Object.assign(p, { k: e.k | 0, d: e.d | 0, ping: e.ping | 0, name: e.name || p.name });
       }
@@ -529,6 +619,7 @@
   function reset(status, error) {
     const old = session;
     closeTransport();
+    dismount('disconnect');
     while (plist.length) removePlayer(plist[plist.length - 1].id);
     for (const tr of tracers) tr.visible = false;
     rainT = locSpeed = sendT = meleeCd = 0;
@@ -568,15 +659,28 @@
       if (session !== current) return;
       const err = current.error;
       if (current.role) fail(err || (isHost() ? '房間已中斷' : G.room.ERR.lost));
-      else if (S.connected) fail(err || '連線中斷');
+      else if (S.connected && !err) {
+        const { url, name } = S;
+        reset('connecting');
+        const retry = session = { role: '' };
+        retry.timer = setTimeout(() => {
+          if (session === retry) connect(url, name);
+        }, 1000);
+      } else if (S.connected) fail(err);
       else fail(err ? '伺服器拒絕：' + err : '無法連線到伺服器（' + S.url + '）');
     };
     sock.onmessage = ev => {
       if (session !== current) return;
-      current.lastRx = Date.now();
+      if (typeof ev.data !== 'string' || ev.data.length > 32768) return;
       let m;
       try { m = JSON.parse(ev.data); } catch { return; }
       if (typeof m?.t !== 'string' || !Object.hasOwn(messages, m.t)) return;
+      if (!S.connected && m.t !== 'welcome' && m.t !== 'err') return;
+      if (m.t === 'welcome' && (S.connected || !Number.isSafeInteger(m.id) || m.id <= 0)) return;
+      const rows = { st: m.n, score: m.list, welcome: m.players }[m.t];
+      if (['st', 'score', 'welcome'].includes(m.t) && (!Array.isArray(rows) || rows.length > 8 ||
+          rows.some(row => !Number.isSafeInteger(row?.id) || row.id <= 0))) return;
+      current.lastRx = Date.now();
       try { messages[m.t](m, nowS()); } catch (e) { console.error('[net] message error', e); }
     };
     if (sock.readyState === 1) sock.onopen();
@@ -627,7 +731,7 @@
 
   function onShoot(d) {
     if (!S.connected || !d?.pos || !d.dir || d.fromAI || d.fromNet || d.source) return;
-    sendRaw({ t: 'shoot', p: rounded(d.pos), d: rounded(d.dir), wp: d.weapon || 'pistol' });
+    sendRaw({ t: 'shoot', p: rounded(d.pos), d: rounded(d.dir), wp: d.weapon?.id || d.weapon || 'pistol', silenced: !!d.silenced });
     resolveShot(d);
   }
   function onDeath() {
@@ -654,6 +758,7 @@
     prev.copy(pos);
     prevInit = true;
     for (const p of plist) updatePlayer(p, dt, now, lp);
+    rideTick();
     for (const tr of tracers) if (tr.visible && (tr._life -= dt) <= 0) tr.visible = false;
     if (st.running) {
       if (meleeCd > 0) meleeCd -= dt;
@@ -681,7 +786,7 @@
     }
   }
   G.net = {
-    connect, disconnect, leaveRoom: disconnect, sendChat, getScores, defaultUrl, colorOf, players, isHost,
+    board, connect, disconnect, leaveRoom: disconnect, sendChat, getScores, defaultUrl, colorOf, players, isHost,
     hostRoom: name => connect('', name, 'host'),
     joinRoom: (code, name) => connect('', name, 'guest', code),
     roomCode: () => S.room?.code || '',
