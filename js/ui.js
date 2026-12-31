@@ -28,8 +28,8 @@
   const WPN_ZH = { fists: '拳頭', fist: '拳頭', pistol: '手槍', smg: '衝鋒槍', shotgun: '霰彈槍', vehicle: '撞擊', explosion: '爆炸' };
   const VEH_ZH = { sedan: '轎車', sports: '跑車', suv: '休旅車', truck: '卡車', police: '警車', muscle: '肌肉車', van: '廂型車', bike: '重機', motorcycle: '重機', boat: '快艇', convertible: '敞篷車' };
   const { clamp, pick } = Game.u;
-  const { makeCanvas, makeBeacon } = Game.gfx;
-  const { zoneAt, isWater } = Game.wq;
+  const { makeCanvas } = Game.gfx;
+  const { zoneAt } = Game.wq;
   const ctx = {};
   const rendered = new WeakMap();
   // Compare inputs before touching the DOM. Browsers normalize styles and HTML on assignment.
@@ -68,20 +68,27 @@
   const fmt = n => Math.floor(n || 0).toLocaleString('en-US');
   const nowMs = () => window.performance?.now?.() ?? Date.now();
   const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
-  const esc = t => String(t ?? '').replace(/[&<>"]/g, c => escapes[c]);
+  function esc(value) {
+    const str = String(value ?? '');
+    return /[&<>"]/.test(str) ? str.replace(/[&<>"]/g, c => escapes[c]) : str;
+  }
   function replay(node, name = 'on') {
     node.classList.remove(name);
     void node.offsetWidth;
     node.classList.add(name);
   }
 
-  function $(tag, id, cls, parent, html) {
-    var e = document.createElement(tag);
-    if (id) e.id = id;
-    if (cls) e.className = cls;
-    if (html != null) e.innerHTML = html;
-    if (parent) parent.appendChild(e);
-    return e;
+  function append(parent, cls, content, tag = 'div') {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (content != null) node.innerHTML = content;
+    return parent.appendChild(node);
+  }
+  function replayMessage(node, label, duration, panel = node) {
+    text(node, label);
+    replay(panel);
+    clearTimeout(panel.hideTimer);
+    panel.hideTimer = setTimeout(() => panel.classList.remove('on'), duration);
   }
   function hexCol(c, def) {
     if (typeof c === 'number') return '#' + ('000000' + c.toString(16)).slice(-6);
@@ -101,23 +108,20 @@
 
   // districts / zones
   const DIST = [
-    { n: 'Sunset Beach', x: 240, z: 0 }, { n: 'Dockside Industrial', x: 0, z: -220 }, { n: 'Highland Park', x: 0, z: 220 },
-    { n: 'Old Town', x: -220, z: 0 }, { n: 'Downtown', x: 0, z: 0 }, { n: 'Eastside Heights', x: 150, z: 0 }, { n: 'Riverside', x: -130, z: 0 }
-  ];
-  const DIST_CN = { 'Sunset Beach': '日落海灘', 'Dockside Industrial': '碼頭工業區', 'Highland Park': '高地公園', 'Old Town': '舊城區',
-    'Downtown': '市中心', 'Eastside Heights': '東城高地', 'Riverside': '河畔區' };
-  const FALLZ = {};
-  DIST.forEach(d => { FALLZ[d.n] = { name: d.n, nameZh: DIST_CN[d.n] }; });
+    ['Sunset Beach', '日落海灘', 240, 0], ['Dockside Industrial', '碼頭工業區', 0, -220],
+    ['Highland Park', '高地公園', 0, 220], ['Old Town', '舊城區', -220, 0],
+    ['Downtown', '市中心', 0, 0], ['Eastside Heights', '東城高地', 150, 0], ['Riverside', '河畔區', -130, 0]
+  ].map(([name, nameZh, x, z]) => ({ name, nameZh, x, z }));
   const Z_WATER = { name: 'Open Water', nameZh: '開放水域' }, Z_NONE = { name: 'Solara', nameZh: '索拉拉州' };
   const worldHalf = () => (G.world?.size || 600) / 2;
   function districtAt(x, z) {
     var h = worldHalf(), k = h / 300; // legacy layout scaled to the world size
-    if (x >= 215 * k) return DIST[0].n;
-    if (z <= -130 * k) return DIST[1].n;
-    if (z >= 130 * k) return DIST[2].n;
-    if (x <= -130 * k) return DIST[3].n;
-    if (Math.abs(x) < 80 * k && Math.abs(z) < 80 * k) return DIST[4].n;
-    return x > 0 ? DIST[5].n : DIST[6].n;
+    if (x >= 215 * k) return DIST[0];
+    if (z <= -130 * k) return DIST[1];
+    if (z >= 130 * k) return DIST[2];
+    if (x <= -130 * k) return DIST[3];
+    if (Math.abs(x) < 80 * k && Math.abs(z) < 80 * k) return DIST[4];
+    return x > 0 ? DIST[5] : DIST[6];
   }
   function rawZone(x, z) {
     const zones = G.world?.zones;
@@ -127,12 +131,16 @@
     const zone = zoneAt(x, z);
     return typeof zone === 'string' ? zones?.find(q => q && (q.id === zone || q.name === zone)) : zone;
   }
-  const isWaterAt = (x, z) => G.world?.isWater ? isWater(x, z) : x > worldHalf() * 0.967;
+  // The map calls the world's (x, z) API, even if the implementation ignores z.
+  function isWaterAt(x, z) {
+    if (typeof G.world?.isWater !== 'function') return x > worldHalf() * 0.967;
+    try { return !!G.world.isWater(x, z); } catch { return false; }
+  }
   function zoneInfo(x, z) {
     const zone = rawZone(x, z);
     if (zone?.name || zone?.id) return zone;
     if (G.world?.zones?.length) return isWaterAt(x, z) ? Z_WATER : Z_NONE;
-    return FALLZ[districtAt(x, z)];
+    return districtAt(x, z);
   }
   const AVE = ['棕櫚', '海洋', '日落', '寬廣', '中央', '宏偉', '港灣', '榆樹', '雪松', '公園'];
   const STR = ['藤蔓', '林肯', '墨瑟', '碼頭', '中心', '聯合', '海灣', '山丘', '果園', '磨坊'];
@@ -149,10 +157,7 @@
     lsSet('gtaswarm.best', String(best));
     bestDirty = false;
   }
-  function hasSave() {
-    try { return !!(G.story?.hasSave?.() ?? lsGet('gtaswarm.save')); }
-    catch { return !!lsGet('gtaswarm.save'); }
-  }
+  const hasSave = () => !!(tryOr(() => G.story?.hasSave?.()) ?? lsGet('gtaswarm.save'));
 
   // start-screen art
   function drawSky(c, seed, color, win, minH, maxH) {
@@ -238,6 +243,9 @@
   );
   function buildDOM() {
     root = uiRoot();
+    const roomButton = (action, label, extra = '', ref = 'mp' + action) =>
+      `<button id="ui-mp-${action.toLowerCase()}" class="ui-mbtn mp-btn${extra}" data-ref="${ref}">${label}</button>`;
+    const icon = (letter, color, label) => `<div><b style="background:${color}">${letter}</b>${label}</div>`;
     const keys = KEYS.map(([key, action]) => `<div><b>${key}</b>${action}</div>`).join('');
     const apps = APPS.map(({ id, name, bg }) => `
       <div class="ph-app">
@@ -271,15 +279,15 @@
               <label class="mp-lbl">你的名字</label>
               <input id="ui-mp-name" class="mp-in" data-ref="mpName" type="text" maxlength="16" autocomplete="off" spellcheck="false">
               <div class="mp-row">
-                <button id="ui-mp-host" class="ui-mbtn mp-btn big" data-ref="mpHost">建立房間</button>
-                <button id="ui-mp-joinbtn" class="ui-mbtn mp-btn big alt" data-ref="mpJoinBtn">加入房間</button>
+                ${roomButton('Host', '建立房間', ' big')}
+                ${roomButton('JoinBtn', '加入房間', ' big alt')}
               </div>
               <div id="ui-mp-joinbox" class="mp-joinbox" data-ref="mpJoinBox" style="display:none">
                 <label class="mp-lbl">輸入朋友給你的 5 碼房號</label>
                 <input id="ui-mp-codein" class="mp-in mp-codein" data-ref="mpCodeIn" type="text" maxlength="5" autocomplete="off" spellcheck="false" placeholder="K7QX2" autocapitalize="characters">
                 <div class="mp-row">
-                  <button id="ui-mp-joingo" class="ui-mbtn mp-btn" data-ref="mpJoinGo">加入</button>
-                  <button id="ui-mp-joinno" class="ui-mbtn mp-btn ghost" data-ref="mpJoinNo">返回</button>
+                  ${roomButton('JoinGo', '加入')}
+                  ${roomButton('JoinNo', '返回', ' ghost')}
                 </div>
               </div>
               <details id="ui-mp-adv" class="mp-adv" data-ref="mpAdv">
@@ -287,19 +295,19 @@
                 <div class="mp-hint">給有自己架設 server.js 的玩家使用，一般情況請直接建立或加入房間。</div>
                 <label class="mp-lbl">伺服器位址</label>
                 <input id="ui-mp-server" class="mp-in" data-ref="mpSrv" type="text" maxlength="200" autocomplete="off" spellcheck="false">
-                <button id="ui-mp-connect" class="ui-mbtn mp-btn" data-ref="mpGo">連線</button>
+                ${roomButton('Connect', '連線', '', 'mpGo')}
               </details>
-              <button id="ui-mp-back" class="ui-mbtn mp-btn ghost mp-cancel" data-ref="mpBack">返回</button>
+              ${roomButton('Back', '返回', ' ghost mp-cancel')}
             </div>
             <div id="ui-mp-hosted" class="mp-view" data-ref="mpHosted" style="display:none">
               <label class="mp-lbl">你的房號</label>
               <div id="ui-mp-code" class="mp-code" data-ref="mpCodeBig">-----</div>
-              <button id="ui-mp-copy" class="ui-mbtn mp-btn" data-ref="mpCopy">複製房號</button>
+              ${roomButton('Copy', '複製房號')}
               <div class="mp-note">請把房號傳給朋友；房主請讓這個分頁保持在前景（不要縮小或切到別的分頁）</div>
               <div class="mp-count" data-ref="mpCount"></div>
               <div class="mp-row">
-                <button id="ui-mp-start" class="ui-mbtn mp-btn big" data-ref="mpStart">開始遊戲</button>
-                <button id="ui-mp-close" class="ui-mbtn mp-btn ghost" data-ref="mpClose">關閉房間</button>
+                ${roomButton('Start', '開始遊戲', ' big')}
+                ${roomButton('Close', '關閉房間', ' ghost')}
               </div>
             </div>
             <div id="ui-mp-stat" class="mp-stat" data-ref="mpStat"></div>
@@ -416,12 +424,12 @@
           <h4>圖例</h4>
           <div><i class="pl"></i>你的位置</div>
           <div><i style="background:#ffd23c"></i>目標</div>
-          <div><b style="background:#ff4fa3">L</b>露娜的任務</div>
-          <div><b style="background:#4fa3ff">J</b>傑斯的任務</div>
-          <div><b style="background:#4be3a0">S</b>商店</div>
-          <div><b style="background:#ff5a5a">A</b>槍械行</div>
-          <div><b style="background:#c77dff">C</b>服飾店</div>
-          <div><b style="background:#fff">H</b>安全屋</div>
+          ${icon('L', SAFE_C.lucia, '露娜的任務')}
+          ${icon('J', SAFE_C.jason, '傑斯的任務')}
+          ${icon(...shopBlip.convenience, '商店')}
+          ${icon(...shopBlip.gun, '槍械行')}
+          ${icon(...shopBlip.clothes, '服飾店')}
+          ${icon('H', '#fff', '安全屋')}
           <div><i style="background:#ff2a2a"></i>警察</div>
           <div><i class="srch"></i>警方搜索區</div>
         </div>
@@ -491,13 +499,10 @@
     el.menuBtns = [...el.menu.children];
     el.starEls = [...el.stars.children];
     drawSky(ctx.sky, 1234, '#2a0d3e', 'rgba(255,140,210,.55)', 30, 150);
-    el.menuBtns.forEach((button, i) => {
-      button.addEventListener('click', () => menuAct(i));
-      button.addEventListener('mouseenter', () => {
-        menuSel = i;
-        syncMenu();
-      });
-    });
+    bindChoices(el.menuBtns, i => {
+      menuSel = i;
+      syncMenu();
+    }, menuAct);
     const clicks = {
       ctl: () => el.ctl.classList.remove('on'), resumeBtn: resume, gfxBtn: toggleQuality,
       restartBtn: () => location.reload(), pCopy: () => copyRoomCode(el.pCopy, '複製房號'),
@@ -517,13 +522,13 @@
   }
 
   function toggleQuality() {
-    var q = (G.settings && G.settings.quality === 'high') ? 'low' : 'high';
+    const q = G.settings?.quality === 'high' ? 'low' : 'high';
     if (G.setQuality) G.setQuality(q);
     else if (G.settings) G.settings.quality = q;
     syncGfx();
   }
   function syncGfx() {
-    var q = (G.settings && G.settings.quality) || 'high';
+    const q = G.settings?.quality || 'high';
     if (el.gfxBtn) text(el.gfxBtn, '畫質：' + (q === 'high' ? '高' : '低'));
   }
   function tryOr(fn, fallback) {
@@ -543,25 +548,19 @@
   }
   const refreshBest = () => text(el.best, best > 0 ? '最高現金：$' + fmt(best) : '尚無紀錄，快來創一個吧！');
   function refreshMenu() {
-    var sv = hasSave();
-    toggle(el.contBtn, 'hide', !sv);
-    if (!sv && menuSel === 0) menuSel = 1;
+    const saved = hasSave();
+    toggle(el.contBtn, 'hide', !saved);
+    if (!saved && !menuSel) menuSel = 1;
     syncMenu();
   }
-  const syncMenu = () => el.menuBtns.forEach((button, i) => toggle(button, 'sel', i === menuSel));
+  const highlight = (items, current) => items.forEach((item, i) => toggle(item, 'sel', i === current));
+  const syncMenu = () => highlight(el.menuBtns, menuSel);
   function menuAct(i) {
     if (started) return;
-    if (i === 3) {
-      el.ctl.classList.toggle('on');
-      return;
-    }
-    if (i === 2) {
-      openMp();
-      return;
-    }
+    if (i === 3) return el.ctl.classList.toggle('on');
+    if (i === 2) return openMp();
     if (i === 1) { // 新遊戲
-      var st = G.story;
-      if (st && typeof st.reset === 'function') { try { st.reset(); } catch {} }
+      tryOr(() => G.story?.reset?.());
       var p = P();
       if (p && hasSaveLoaded) {
         p.money = 0;
@@ -594,15 +593,13 @@
   }
 
   function hideStart() {
-    if (el.start) {
-      el.start.classList.add('is-hidden');
-      el.start.style.display = 'none';
-    }
-    if (el.hud) el.hud.classList.add('on');
+    el.start.classList.add('is-hidden');
+    display(el.start, false);
+    active(el.hud, true);
   }
 
   function banner(title, sub, secs, cls, color) {
-    html(el.banner, title + (sub ? '<small>' + sub + '</small>' : ''));
+    html(el.banner, esc(title) + (sub ? '<small>' + esc(sub) + '</small>' : ''));
     el.banner.className = (cls || '');
     style(el.banner, 'color', color || '');
     void el.banner.offsetWidth;
@@ -612,136 +609,109 @@
 
   // heading
   function computeHeading() {
-    var p = P(), cam = G.camera, fx = 0, fz = -1;
-    if (cam?.getWorldDirection && window.THREE) {
-      var v = computeHeading._v || (computeHeading._v = new THREE.Vector3());
-      cam.getWorldDirection(v);
-      var l = Math.sqrt(v.x * v.x + v.z * v.z);
-      if (l > 0.001) {
-        fx = v.x / l;
-        fz = v.z / l;
-      }
-    } else if (p) {
-      fx = -Math.sin(p.yaw || 0);
-      fz = -Math.cos(p.yaw || 0);
+    const yaw = P()?.yaw || 0;
+    if (G.camera?.getWorldDirection && window.THREE) {
+      const v = computeHeading.direction ||= new THREE.Vector3();
+      G.camera.getWorldDirection(v);
+      const length = Math.sqrt(v.x * v.x + v.z * v.z);
+      H.fx = length > 0.001 ? v.x / length : 0;
+      H.fz = length > 0.001 ? v.z / length : -1;
+    } else {
+      H.fx = -Math.sin(yaw);
+      H.fz = -Math.cos(yaw);
     }
-    H.fx = fx;
-    H.fz = fz;
-    H.theta = -Math.PI / 2 - Math.atan2(fz, fx);
-    var b = Math.atan2(fx, -fz) * 180 / Math.PI;
-    if (b < 0) b += 360;
-    H.bearing = b;
+    H.theta = -Math.PI / 2 - Math.atan2(H.fz, H.fx);
+    const bearing = Math.atan2(H.fx, -H.fz) * 180 / Math.PI;
+    H.bearing = bearing < 0 ? bearing + 360 : bearing;
   }
 
   // Side jobs (v2 missions)
   function pickWaypoint() {
-    var p = P(), ppos = p?.pos, pt = null, tries = 0;
-    while (tries++ < 12) {
-      if (G.world && G.world.randomRoadPoint) pt = G.world.randomRoadPoint();
-      else pt = FALLBACK_WP[(Math.random() * FALLBACK_WP.length) | 0];
-      if (!pt) continue;
-      if (!ppos) break;
-      var dx = pt.x - ppos.x, dz = pt.z - ppos.z;
-      if (dx * dx + dz * dz > 100 * 100 && dx * dx + dz * dz < 420 * 420) break;
+    const pos = P()?.pos;
+    let point;
+    for (let i = 0; i < 12; i++) {
+      point = G.world?.randomRoadPoint ? G.world.randomRoadPoint() : pick(FALLBACK_WP);
+      if (!point) continue;
+      if (!pos) break;
+      const d = distanceSq(point, pos);
+      if (d > 100 ** 2 && d < 420 ** 2) break;
     }
-    if (!pt) pt = FALLBACK_WP[mission.n % FALLBACK_WP.length];
-    return { x: pt.x, z: pt.z };
+    const { x, z } = point || FALLBACK_WP[mission.n % FALLBACK_WP.length];
+    return { x, z };
   }
 
   function createSideBeacon() {
     if (!window.THREE || !G.scene) return null;
-    const group = makeBeacon(0xffd23c, 90, 2.2);
-    // Side jobs have a wider landing ring and a different cylinder tessellation.
-    const { beam, core, ring } = group.userData;
-    beam.geometry.dispose();
-    beam.geometry = new THREE.CylinderGeometry(2.2, 2.2, 90, 20, 1, true);
-    core.geometry.dispose();
-    core.geometry = new THREE.CylinderGeometry(0.5, 0.5, 90, 8, 1, true);
-    ring.geometry.dispose();
-    ring.geometry = new THREE.RingGeometry(6, 8, 40);
+    // Replacing the default beacon geometries also advances Three's UUID RNG before job selection.
+    const group = new THREE.Group();
+    const material = (color, opacity, side = THREE.DoubleSide) => new THREE.MeshBasicMaterial({
+      color, opacity, side, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 90, 20, 1, true), material(0xffd23c, 0.35));
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 90, 8, 1, true), material(0xffffff, 0.6, THREE.FrontSide));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(6, 8, 40), material(0xffd23c, 0.6));
+    beam.position.y = core.position.y = 45;
+    ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.2;
-    beam.material.opacity = 0.35;
-    core.material.opacity = ring.material.opacity = 0.6;
+    group.add(beam, core, ring);
+    group.userData = { beam, core, ring, mats: [beam.material, ring.material] };
     G.scene.add(group);
     return group;
   }
 
   let arrowGeo = null;
-  function addMarker(obj, color, height) {
-    if (!window.THREE || !G.scene) {
-      mission.markers.push({ obj: obj, g: null });
-      return;
-    }
-    if (!arrowGeo) arrowGeo = new THREE.ConeGeometry(0.7, 1.6, 4);
-    var cone = new THREE.Mesh(arrowGeo, new THREE.MeshBasicMaterial({ color: color, fog: false }));
+  function addMarker(obj, color, h = 3.2) {
+    const marker = { obj, g: null };
+    mission.markers.push(marker);
+    if (!window.THREE || !G.scene) return;
+    arrowGeo ||= new THREE.ConeGeometry(0.7, 1.6, 4);
+    const cone = new THREE.Mesh(arrowGeo, new THREE.MeshBasicMaterial({ color, fog: false }));
     cone.rotation.x = Math.PI;
-    var g = new THREE.Group();
-    g.add(cone);
-    G.scene.add(g);
-    mission.markers.push({ obj: obj, g: g, h: height || 3.2 });
+    marker.h = h;
+    marker.g = new THREE.Group().add(cone);
+    G.scene.add(marker.g);
   }
   function clearMarkers() {
-    for (var i = 0; i < mission.markers.length; i++) {
-      var m = mission.markers[i];
-      if (m.g) {
-        if (G.scene) G.scene.remove(m.g);
-        m.g.children[0].material.dispose();
-      }
+    for (const { g } of mission.markers) {
+      if (!g) continue;
+      G.scene?.remove(g);
+      g.children[0].material.dispose();
     }
     mission.markers.length = 0;
+    if (mission.beam) mission.beam.visible = false;
   }
-  function beamColor(hex) {
-    var b = mission.beam;
-    if (!b) return;
-    var ms = b.userData.mats;
-    for (var i = 0; i < ms.length; i++) ms[i].color.setHex(hex);
-  }
-  function showBeam(on) { if (mission.beam) mission.beam.visible = !!on; }
-  function placeBeam() {
-    if (!mission.beam) mission.beam = createSideBeacon();
-    if (mission.beam) {
-      mission.beam.position.set(mission.pos.x, 0, mission.pos.z);
-      mission.beam.visible = true;
-    }
-  }
-
+  const carHues = [[70, '黃色'], [160, '綠色'], [200, '青綠色'], [255, '藍色'], [300, '紫色']];
   function colorName(v) {
-    var col = null;
-    try {
-      if (v.mesh && v.mesh.traverse) v.mesh.traverse(o => {
-        if (col || !o.isMesh) return;
-        var m = Array.isArray(o.material) ? o.material[0] : o.material;
-        if (m?.color && !m.transparent) {
-          var hsl = { h: 0, s: 0, l: 0 };
-          m.color.getHSL(hsl);
-          if (hsl.l > 0.12 && !(hsl.l < 0.3 && hsl.s < 0.1)) col = hsl;
-        }
-      });
-    } catch {}
+    let col;
+    tryOr(() => v.mesh?.traverse(o => {
+      if (col || !o.isMesh) return;
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (!m?.color || m.transparent) return;
+      const hsl = { h: 0, s: 0, l: 0 };
+      m.color.getHSL(hsl);
+      if (hsl.l > 0.12 && !(hsl.l < 0.3 && hsl.s < 0.1)) col = hsl;
+    }));
     if (!col) return '';
     if (col.s < 0.15) return col.l > 0.75 ? '白色' : '銀色';
-    var h = col.h * 360;
+    const h = col.h * 360;
     if (h < 15 || h >= 340) return '紅色';
     if (h < 45) return col.l < 0.4 ? '棕色' : '橘色';
-    if (h < 70) return '黃色';
-    if (h < 160) return '綠色';
-    if (h < 200) return '青綠色';
-    if (h < 255) return '藍色';
-    if (h < 300) return '紫色';
-    return '粉紅色';
+    return carHues.find(([limit]) => h < limit)?.[1] || '粉紅色';
   }
 
-  let CIRC = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'], chipKey = '';
-  function renderChips(labels, idx) {
-    var key = labels.join('|') + '#' + idx;
-    if (key === chipKey) return;
-    chipKey = key;
-    var h = '';
-    for (var i = 0; i < labels.length; i++) {
-      var c = 'ui-step' + (i < idx ? ' ok' : (i === idx ? ' on' + (labels.length > 1 && i === labels.length - 1 ? ' drop' : '') : ''));
-      h += '<span class="' + c + '">' + (CIRC[i] || '') + ' ' + labels[i] + '</span>';
+  const CIRC = '①②③④⑤⑥⑦⑧⑨⑩';
+  function renderChips(steps, current, story = false) {
+    const start = story ? Math.max(0, Math.min(current - 1, steps.length - 4)) : 0;
+    let chips = '';
+    for (let i = start; i < Math.min(steps.length, start + 4); i++) {
+      const done = story ? steps[i]?.done : i < current;
+      const last = !story && steps.length > 1 && i === steps.length - 1;
+      const cls = done ? ' ok' : i !== current ? '' : last ? ' on drop' : ' on';
+      const number = story && done ? '✓' : CIRC[i] || (i + 1);
+      const label = story ? steps[i]?.label || '' : steps[i];
+      chips += `<span class="ui-step${cls}">${number} ${esc(label)}</span>`;
     }
-    html(el.steps, h);
+    html(el.steps, chips);
   }
   const distanceSq = (a, b) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
   const dist2D = (a, b) => Math.sqrt(distanceSq(a, b));
@@ -757,8 +727,12 @@
   }
   function waypoint(from, color) {
     mission.pos = pickWaypoint();
-    placeBeam();
-    beamColor(color);
+    const beam = mission.beam ||= createSideBeacon();
+    if (beam) {
+      beam.position.set(mission.pos.x, 0, mission.pos.z);
+      beam.visible = true;
+      for (const m of beam.userData.mats) m.color.setHex(color);
+    }
     addPar(from || mission.pos, mission.pos);
   }
   const jobs = {
@@ -875,7 +849,6 @@
   const TYPES = Object.keys(jobs);
   function beginMission(type) {
     clearMarkers();
-    showBeam(false);
     Object.assign(mission, {
       type, stage: 0, state: 'active', active: true, targets: [], veh: null, acc: 0,
       tries: 0, t: 0, par: 0, kills: 0, need: 0
@@ -884,10 +857,10 @@
   }
   function waitForJob(wait) {
     clearMarkers();
-    showBeam(false);
     Object.assign(mission, { active: false, state: 'wait', wait });
   }
-  function startMission() {
+  function showHUD() {
+    hideStart();
     if (!mission.active || mission.state !== 'active') waitForJob(1.5);
   }
   function complete() {
@@ -932,14 +905,13 @@
       u.beam.material.opacity = 0.3 + Math.sin(mission.t * 3) * 0.08;
       mission.beam.rotation.y += dt;
     }
-    for (var i = 0; i < mission.markers.length; i++) {
-      var mk = mission.markers[i], o = mk.obj;
-      if (!mk.g) continue;
-      var dead = !o || o.dead || o.alive === false || o.state === 'dead';
-      mk.g.visible = !dead && !(type === 'steal' && p.vehicle === o);
-      if (o?.pos) mk.g.position.set(o.pos.x, (o.pos.y || 0) + (mk.h || 3) + Math.sin(mission.t * 4 + i) * 0.35, o.pos.z);
-      mk.g.rotation.y += dt * 2.5;
-    }
+    mission.markers.forEach(({ obj, g, h }, i) => {
+      if (!g) return;
+      const dead = !obj || obj.dead || obj.alive === false || obj.state === 'dead';
+      g.visible = !dead && !(type === 'steal' && p.vehicle === obj);
+      if (obj?.pos) g.position.set(obj.pos.x, (obj.pos.y || 0) + (h || 3) + Math.sin(mission.t * 4 + i) * 0.35, obj.pos.z);
+      g.rotation.y += dt * 2.5;
+    });
 
     jobs[type].update(p, ref, dt);
     if (!mission.active) return;
@@ -950,41 +922,25 @@
   }
 
   // Story mode: pause side jobs, render Game.state.mission
-  function suspendSide() {
-    waitForJob(1e9);
-    if (objOwned && S().objective === objRef) S().objective = null;
-    objOwned = false;
-    chipKey = storyKey = '';
-    toggle(el.mPanel, 'story', true);
-  }
-  function resumeSide() {
-    waitForJob(6);
-    chipKey = storyKey = '';
+  function switchObjective(story) {
+    storyOn = story;
+    toggle(el.mPanel, 'story', story);
+    waitForJob(story ? 1e9 : 6);
+    if (story) {
+      if (objOwned && S().objective === objRef) S().objective = null;
+      objOwned = false;
+      return;
+    }
     text(el.mTitle, '支線任務');
     style(el.mTitle, 'color', '');
-    toggle(el.mPanel, 'story', false);
     setObj('下一個支線即將開始…');
     text(el.mTime, '');
     html(el.steps, '');
   }
-  let storyKey = '';
   function renderStoryPanel() {
     const { mission: m, objective, player } = S(), steps = m?.steps || [], cur = m?.current | 0;
-    const title = m?.title || '主線任務';
-    let key = title + '#' + cur;
-    for (const step of steps) key += '|' + (step?.done ? '1' : '0') + step?.label;
-    if (key !== storyKey) {
-      storyKey = key;
-      text(el.mTitle, '主線 · ' + title);
-      const from = Math.max(0, Math.min(cur - 1, steps.length - 4));
-      let chips = '';
-      for (let i = from; i < Math.min(steps.length, from + 4); i++) {
-        const step = steps[i] || {}, cls = step.done ? ' ok' : i === cur ? ' on' : '';
-        const number = step.done ? '✓' : CIRC[i] || (i + 1);
-        chips += `<span class="ui-step${cls}">${number} ${esc(step.label || '')}</span>`;
-      }
-      html(el.steps, chips);
-    }
+    text(el.mTitle, '主線 · ' + (m?.title || '主線任務'));
+    renderChips(steps, cur, true);
     const dist = objective?.pos && player?.pos ? metres(dist2D(refPos(player), objective.pos)) : '';
     setObj(m?.info || steps[cur]?.label || objective?.label || '', dist);
     const time = m?.timer ?? m?.timeLeft, timed = typeof time === 'number';
@@ -993,7 +949,7 @@
 
   let objRef, objOwned = false;
   function syncObjective() {
-    const pos = mission.active && objectivePos();
+    const pos = mission.active && sideObjective();
     if (pos) {
       if (!objRef) objRef = { pos: window.THREE ? new THREE.Vector3() : {} };
       Object.assign(objRef.pos, { x: pos.x, y: 0, z: pos.z });
@@ -1019,20 +975,16 @@
     text(el.adist, metres(d));
   }
 
-  function objectivePos() {
-    if (storyOn) return S().objective?.pos || null;
-    if (!mission.active) return null;
-    if (mission.type === 'steal' && mission.stage === 0 && mission.veh && mission.veh.pos) return mission.veh.pos;
+  function sideObjective() {
+    if (mission.type === 'steal' && !mission.stage && mission.veh?.pos) return mission.veh.pos;
     if (mission.type === 'elim') {
-      var p = P(), best = null, bd = 1e9;
-      for (var i = 0; i < mission.targets.length; i++) {
-        var t = mission.targets[i];
-        if (!t || !t.pos || t.alive === false || t.state === 'dead') continue;
-        var d = dist2D(t.pos, p.pos);
-        if (d < bd) {
-          bd = d;
-          best = t.pos;
-        }
+      let best = null, nearest = 1e9;
+      for (const t of mission.targets) {
+        if (!living(t)) continue;
+        const distance = dist2D(t.pos, P().pos);
+        if (distance >= nearest) continue;
+        nearest = distance;
+        best = t.pos;
       }
       return best;
     }
@@ -1051,24 +1003,16 @@
     var half = worldHalf(), ext = Math.ceil(half * 1.12), N = 256, TC = 1536, step = 2 * ext / N;
     const { canvas: small, ctx: sc } = makeCanvas(N, N), img = sc.createImageData(N, N), d = img.data;
     var water = new Uint8Array(N * N), ztype = new Array(N * N), hasZones = !!(w.zones && w.zones.length);
-    var i, j, idx, x, z, col;
-    for (j = 0; j < N; j++) {
-      z = -ext + (j + 0.5) * step;
-      for (i = 0; i < N; i++) {
-        x = -ext + (i + 0.5) * step;
-        idx = j * N + i;
-        var wt = isWaterAt(x, z);
-        water[idx] = wt ? 1 : 0;
-        if (!wt) {
-          var zn = hasZones ? rawZone(x, z) : null;
-          ztype[idx] = zn ? (zn.type || 'city') : null;
-        }
-      }
+    const coord = i => -ext + (i + 0.5) * step;
+    for (let index = 0; index < water.length; index++) {
+      const x = coord(index % N), z = coord(Math.floor(index / N));
+      water[index] = isWaterAt(x, z);
+      const zone = !water[index] && hasZones && rawZone(x, z);
+      if (zone) ztype[index] = zone.type || 'city';
     }
-    for (j = 0; j < N; j++) for (i = 0; i < N; i++) {
-      idx = j * N + i;
-      x = -ext + (i + 0.5) * step;
-      z = -ext + (j + 0.5) * step;
+    for (let idx = 0; idx < water.length; idx++) {
+      const i = idx % N, j = Math.floor(idx / N), x = coord(i), z = coord(j);
+      let col;
       var nearW = false, nearL = false;
       for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
         var ii = i + dx, jj = j + dy;
@@ -1085,9 +1029,7 @@
         else col = C_LAND;
         if (nearW && t !== 'city' && t !== 'industrial' && t !== 'marina' && t !== 'highway') col = C_SAND;
       }
-      d[idx * 4] = col[0];
-      d[idx * 4 + 1] = col[1];
-      d[idx * 4 + 2] = col[2];
+      d.set(col, idx * 4);
       d[idx * 4 + 3] = 255;
     }
     sc.putImageData(img, 0, 0);
@@ -1096,32 +1038,23 @@
     c.drawImage(small, 0, 0, TC, TC);
     var k = TC / (2 * ext);
     c.setTransform(k, 0, 0, k, ext * k, ext * k);
-    if (w.colliders) {
-      c.fillStyle = '#585e70';
-      for (i = 0; i < w.colliders.length; i++) {
-        var b = w.colliders[i];
-        if (!b) continue;
-        var bw = b.maxX - b.minX, bh = b.maxZ - b.minZ;
-        if (bw > 120 || bh > 120) continue; // skip invisible world-bound walls
-        c.fillRect(b.minX, b.minZ, bw, bh);
-      }
+    c.fillStyle = '#585e70';
+    for (const b of w.colliders || empty) {
+      if (!b) continue;
+      const width = b.maxX - b.minX, height = b.maxZ - b.minZ;
+      if (width <= 120 && height <= 120) c.fillRect(b.minX, b.minZ, width, height);
     }
-    if (w.roads) {
-      c.lineJoin = 'round';
-      c.lineCap = 'round';
-      var st = [['#d9d2b8', 11], ['#707078', 8]];
-      for (var s = 0; s < 2; s++) {
-        c.strokeStyle = st[s][0];
-        c.lineWidth = st[s][1];
-        for (var r = 0; r < w.roads.length; r++) {
-          var rd = w.roads[r];
-          if (!rd || rd.length < 2) continue;
-          c.beginPath();
-          c.moveTo(rd[0].x, rd[0].z);
-          for (var q = 1; q < rd.length; q++) c.lineTo(rd[q].x, rd[q].z);
-          if (rd.closed !== false) c.closePath();
-          c.stroke();
-        }
+    c.lineJoin = c.lineCap = 'round';
+    for (const [color, width] of [['#d9d2b8', 11], ['#707078', 8]]) {
+      c.strokeStyle = color;
+      c.lineWidth = width;
+      for (const road of w.roads || empty) {
+        if (!road || road.length < 2) continue;
+        c.beginPath();
+        c.moveTo(road[0].x, road[0].z);
+        for (let i = 1; i < road.length; i++) c.lineTo(road[i].x, road[i].z);
+        if (road.closed !== false) c.closePath();
+        c.stroke();
       }
     }
     Object.assign(TER, { cv: big, ext, half, world: w, size: w.size || 600 });
@@ -1144,8 +1077,10 @@
   }
 
   // Blips
-  const SHOP_L = { convenience: 'S', gas: 'S', gun: 'A', clothes: 'C', bank: '$' };
-  const SHOP_C = { convenience: '#4be3a0', gas: '#ffb347', gun: '#ff5a5a', clothes: '#c77dff', bank: '#5ad1ff' };
+  const shopBlip = {
+    convenience: ['S', '#4be3a0'], gas: ['S', '#ffb347'], gun: ['A', '#ff5a5a'],
+    clothes: ['C', '#c77dff'], bank: ['$', '#5ad1ff']
+  };
   const SAFE_C = { lucia: '#ff4fa3', jason: '#4fa3ff', both: '#ffffff' };
   const hasPlace = b => b?.type === 'shop' || b?.type === 'safehouse';
   function visitBlips(visit) {
@@ -1153,7 +1088,7 @@
     if (!list.some(hasPlace)) {
       for (const b of G.world?.shops || empty) {
         const pos = b?.door || b?.counter;
-        if (pos) visit(pos.x, pos.z, SHOP_L[b.type] || 'S', SHOP_C[b.type] || '#4be3a0', false);
+        if (pos) visit(pos.x, pos.z, ...(shopBlip[b.type] || shopBlip.convenience), false);
       }
       for (const b of G.world?.safehouses || empty) {
         if (b?.door) visit(b.door.x, b.door.z, 'H', SAFE_C[b.owner] || '#fff', false);
@@ -1233,8 +1168,9 @@
     c.fillStyle = fill;
     c.strokeStyle = '#000';
     c.lineWidth = 1.5;
-    c.fill(pathFor(path));
-    c.stroke(pathFor(path));
+    const shape = pathFor(path);
+    c.fill(shape);
+    c.stroke(shape);
     c.restore();
   }
   const arrowPaths = {
@@ -1253,7 +1189,7 @@
       if (!z || (named && z.minX == null)) continue;
       const x = ((named ? (z.minX + z.maxX) / 2 : z.x * scale) + ext) * k;
       const y = ((named ? (z.minZ + z.maxZ) / 2 : z.z * scale) + ext) * k;
-      const label = named ? zoneZh(z) : DIST_CN[z.n];
+      const label = zoneZh(z);
       if (named) c.strokeText(label, x, y);
       c.fillText(label, x, y);
     }
@@ -1267,26 +1203,15 @@
     { list: 'vehicles', size: 1.4, show: v => !v.dead && v.isCop },
     { list: 'helis', size: 1.8 }
   ];
-  const radarState = [];
+  let radarState = [];
   function radarChanged(p, base, op, flash, targets) {
     const s = S(), limit = (MAP_R + 6) / MS;
-    let index = 0, dirty = false;
-    function track(value) {
-      if (radarState[index] !== value) dirty = true;
-      radarState[index++] = value;
-    }
-    track(base);
-    track(worldHalf());
-    track(p.pos.x);
-    track(p.pos.z);
-    track(H.theta);
-    track(MS);
-    track(op?.x);
-    track(op?.z);
+    const frame = [base, worldHalf(), p.pos.x, p.pos.z, H.theta, MS, op?.x, op?.z];
+    let dirty = s.search?.r > 0;
     for (const layer of radarLayers) {
-      const points = layer.points || (layer.points = []);
+      const points = layer.points ||= [];
       let count = 0;
-      for (const o of s[layer.list] || []) {
+      for (const o of s[layer.list] || empty) {
         const q = o?.pos;
         if (!q || Math.abs(q.x - p.pos.x) > limit || Math.abs(q.z - p.pos.z) > limit) continue;
         if (layer.show && !layer.show(o, p)) continue;
@@ -1296,38 +1221,20 @@
       }
       if (points.length !== count) dirty = true;
       points.length = count;
-      if (count && !layer.color) track(flash);
+      if (count && !layer.color) frame.push(flash);
     }
-    for (const t of targets) if (living(t)) {
-      track(t.pos.x);
-      track(t.pos.z);
-    }
-    track(s.blips?.length);
+    for (const t of targets) if (living(t)) frame.push(t.pos.x, t.pos.z);
+    frame.push(s.blips?.length);
     visitBlips((x, z, label, color, important) => {
-      track(x);
-      track(z);
-      track(label);
-      track(color);
-      track(important);
+      frame.push(x, z, label, color, important);
       if (important) dirty = true;
     });
-    // Include disappearing overlays so the last frame is cleared as well.
-    track(s.search?.r > 0);
-    if (netOnline()) {
-      const players = netPlayers(), me = myId();
-      for (const id in players) {
-        const q = players[id];
-        if (!q?.pos || (me != null && q.id === me)) continue;
-        track(q.id ?? id);
-        track(q.pos.x);
-        track(q.pos.z);
-        track(q.name);
-        track(q.an === 5 || (q.hp != null && q.hp <= 0));
-      }
-    }
-    if (index !== radarState.length) dirty = true;
-    radarState.length = index;
-    return dirty || s.search?.r > 0;
+    if (netOnline()) eachRemote((q, id, dead) => frame.push(id, q.pos.x, q.pos.z, q.name, dead));
+    // A pulse or search must also redraw the first frame after it disappears.
+    if (s.search?.r > 0) frame.push(true);
+    if (!dirty && frame.length === radarState.length && frame.every((v, i) => v === radarState[i])) return false;
+    radarState = frame;
+    return true;
   }
   function radarDots(c, k, police, heli, targets) {
     for (const t of targets) if (living(t)) circle(c, t.pos.x, t.pos.z, 5 / k, null, '#ff3b3b', 2 / k);
@@ -1361,7 +1268,8 @@
     const p = P(), mini = mode === 'mini', full = mode === 'full';
     if (!c || !p?.pos) return;
     const base = terrain(), ext = base ? TER.ext : Math.ceil(worldHalf() * 1.12);
-    const theta = mini ? H.theta : 0, op = objectivePos(), flash = (nowMs() / 220 | 0) % 2;
+    const op = storyOn || objOwned ? S().objective?.pos : null;
+    const theta = mini ? H.theta : 0, flash = (nowMs() / 220 | 0) % 2;
     const targets = !storyOn && mission.active && mission.type === 'elim' ? mission.targets : empty;
     if (mini) {
       const zoom = p.vehicle ? Math.max(0.42, 0.85 - Math.abs(p.vehicle.speed || 0) * 0.012) : 0.9;
@@ -1492,10 +1400,7 @@
   }
   function drawGunShape(c, id) {
     const [, main, detail, fill, stroke] = gunPaths.find(([pattern]) => pattern.test(id));
-    c.lineWidth = 1.5;
-    c.lineJoin = 'round';
-    c.fillStyle = '#f2f2f2';
-    c.strokeStyle = '#000';
+    Object.assign(c, { lineWidth: 1.5, lineJoin: 'round', fillStyle: '#f2f2f2', strokeStyle: '#000' });
     c.fill(pathFor(main));
     c.stroke(pathFor(main));
     if (fill) {
@@ -1515,25 +1420,20 @@
   }
 
   // Weapon wheel
-  const WW = { open: false, key: '' };
+  let wheelOpen = false;
   const DEF_WEAPONS = [{ id: 'fists', name: '拳頭', clip: 0, max: 0 }, { id: 'pistol', name: '手槍', clip: 12, max: 12 },
     { id: 'smg', name: '衝鋒槍', clip: 30, max: 30 }, { id: 'shotgun', name: '霰彈槍', clip: 6, max: 6 }];
   const ammoStr = w => !w ? '' : w.melee || !w.max ? '∞' : (w.clip | 0) + ' / ' + (w.max | 0);
   function updateWheel() {
-    var ww = S().weaponWheel, open = !!(ww?.open) && !PH.open;
-    if (open !== WW.open) {
-      WW.open = open;
-      el.wheel.classList.toggle('on', open);
-      WW.key = '';
-    }
+    const wheel = S().weaponWheel, open = !!wheel?.open && !PH.open;
+    const opening = open && !wheelOpen;
+    if (wheelOpen !== open) active(el.wheel, open);
+    wheelOpen = open;
     if (!open) return;
-    var ws = (G.player && G.player.weapons && G.player.weapons.length) ? G.player.weapons : DEF_WEAPONS;
-    var hov = typeof ww.hover === 'number' ? ww.hover : -1, cur = G.player && G.player.weapon ? G.player.weapon.id : '';
-    var key = hov + '|' + cur + '|' + ws.length;
-    for (var i = 0; i < ws.length; i++) key += '|' + (ws[i].clip | 0);
-    if (key === WW.key) return;
-    WW.key = key;
-    drawWheel(ws, hov, cur);
+    const ws = G.player?.weapons?.length ? G.player.weapons : DEF_WEAPONS;
+    const hover = typeof wheel.hover === 'number' ? wheel.hover : -1, cur = G.player?.weapon?.id || '';
+    const key = hover + '|' + cur + '|' + ws.map(w => w.clip | 0).join('|');
+    if (changed(el.wheel, 'weapons', key) || opening) drawWheel(ws, hover, cur);
   }
   // segment i is centred at angle -90deg + i*360/n (clockwise, 0 = top)
   function drawWheel(ws, hov, curId) {
@@ -1582,7 +1482,7 @@
 
   // Characters (chips + switch wipe)
   const CHAR = { lucia: { name: 'Luna', zh: '露娜', col: '#ff4fa3' }, jason: { name: 'Jace', zh: '傑斯', col: '#19d3c5' } };
-  let chipEls = null, chipCur = null;
+  let chipEls;
   function drawPortrait(c, id, col) {
     const W = 104, R = W / 2, jace = id === 'jason', hair = jace ? '#3a2416' : '#1d0f0a';
     function ellipse(color, y, rx, ry) {
@@ -1634,35 +1534,26 @@
     return CHAR[id] || { name: name || String(id), zh: '', col: avatarCol(id) };
   }
   function updateChars() {
-    var pl = G.player, list = pl?.characters;
+    const list = G.player?.characters;
     style(el.chars, 'display', list?.length ? '' : 'none');
     if (!list?.length) return;
     if (!chipEls) {
-      chipEls = {};
-      el.chars.innerHTML = '';
-      for (var i = 0; i < list.length; i++) {
-        var ch = list[i], d = charDef(ch.id, ch.name);
-        var chip = $('div', null, 'ui-chip', el.chars);
-        const portrait = makeCanvas(104, 104);
-        chip.appendChild(portrait.canvas);
-        drawPortrait(portrait.ctx, ch.id, d.col);
-        $('div', null, 'nm', chip, esc(d.zh || ch.name || d.name));
+      chipEls = list.map(({ id, name }) => {
+        const d = charDef(id, name), portrait = makeCanvas(104, 104);
+        const chip = append(el.chars, 'ui-chip');
         chip.style.setProperty('--cc', d.col);
-        chipEls[ch.id] = chip;
-      }
-      $('div', null, 'ui-chipkey', el.chars, '<kbd>C</kbd> 切換');
+        chip.appendChild(portrait.canvas);
+        drawPortrait(portrait.ctx, id, d.col);
+        append(chip, 'nm', esc(d.zh || name || d.name));
+        return { id, chip };
+      });
+      append(el.chars, 'ui-chipkey', '<kbd>C</kbd> 切換');
     }
-    var cur = pl.current;
-    if (cur !== chipCur) {
-      chipCur = cur;
-      for (var k in chipEls) chipEls[k].classList.toggle('on', k === cur);
-    }
-    var lock = S().story && S().story.lockSwitch, wl = P() && (P().wanted | 0);
-    toggle(el.chars, 'locked', !!lock || wl > 0);
+    for (const { chip, id } of chipEls) active(chip, id === G.player.current);
+    toggle(el.chars, 'locked', !!S().story?.lockSwitch || (P()?.wanted | 0) > 0);
   }
   function playWipe(id) {
-    var pl = G.player, nm = '';
-    if (pl?.characters) for (var i = 0; i < pl.characters.length; i++) if (pl.characters[i].id === id) nm = pl.characters[i].name;
+    const nm = G.player?.characters?.find(ch => ch.id === id)?.name;
     var d = charDef(id, nm);
     el.wipe.className = '';
     el.wipe.style.setProperty('--c1', d.col);
@@ -1689,38 +1580,23 @@
     SUB.key = key;
     SUB.at = nowMs();
     var col = d.color != null ? hexCol(d.color, '#ffd14f') : (SPK[String(spId).toLowerCase()] || SPK[String(sp).toLowerCase()] || '#ffd14f');
-    html(el.subs, (sp ? '<b style="color:' + col + '">' + esc(sp) + '：</b> ' : '') + esc(tx));
+    html(el.subs, (sp ? '<b style="color:' + esc(col) + '">' + esc(sp) + '：</b> ' : '') + esc(tx));
     el.subs.classList.add('on');
     SUB.t = d.duration || (d.until && S().time != null ? Math.max(1, d.until - S().time) : 0) || Math.max(2.6, 1.2 + String(tx).length * 0.055);
   }
   function updateSubs(rdt) {
-    var sd = S().storyDialogue;
-    if (sd && (sd !== SUB.obj || sd.text !== SUB.txt)) {
-      SUB.obj = sd;
-      SUB.txt = sd.text;
-      showSub(sd);
+    const sd = S().storyDialogue;
+    if (sd !== SUB.obj || sd?.text !== SUB.txt) {
+      Object.assign(SUB, { obj: sd, txt: sd?.text });
+      if (sd) showSub(sd);
     }
-    else if (!sd && SUB.obj) {
-      SUB.obj = null;
-      SUB.txt = '';
-    }
-    if (SUB.t > 0) {
-      SUB.t -= rdt;
-      if (SUB.t <= 0) el.subs.classList.remove('on');
-    }
+    if (SUB.t > 0 && (SUB.t -= rdt) <= 0) el.subs.classList.remove('on');
   }
-  let ipKey = null;
   function updateInteract() {
-    var s = S(), ip = s.interactPrompt, txt = null, key = 'G';
-    if (typeof ip === 'string') txt = ip;
-    else if (ip && typeof ip === 'object') {
-      txt = ip.text || ip.label || null;
-      if (ip.key) key = ip.key;
-    }
-    if (PH.open || (P() && P().alive === false)) txt = null;
-    var k = txt ? key + '|' + txt : '';
-    if (k === ipKey) return;
-    ipKey = k;
+    const ip = S().interactPrompt, key = ip?.key || 'G';
+    let txt = typeof ip === 'string' ? ip : ip?.text || ip?.label;
+    if (PH.open || P()?.alive === false) txt = null;
+    if (!changed(el.iprompt, 'prompt', txt ? key + '|' + txt : '')) return;
     if (!txt) {
       el.iprompt.classList.remove('on');
       return;
@@ -1733,36 +1609,26 @@
     replay(el.iprompt);
   }
   function updateRobbery() {
-    var r = S().robbery;
+    const r = S().robbery;
     display(el.rob, r && r.active !== false);
     if (!r || r.active === false) return;
-    var prog = r.progress != null ? r.progress : (r.duration ? (r.t || 0) / r.duration : 0);
-    var aiming = r.phase && r.phase !== 'bag';
-    if (aiming && r.aim != null && r.progress === 0) prog = Math.max(0, Math.min(1, 1 - r.aim / 3));
-    prog = Math.max(0, Math.min(1, prog || 0));
+    let prog = r.progress ?? (r.duration ? (r.t || 0) / r.duration : 0);
+    const aiming = r.phase && r.phase !== 'bag';
+    if (aiming && r.aim != null && r.progress === 0) prog = 1 - r.aim / 3;
+    prog = clamp(prog || 0, 0, 1);
     style(el.robFill, 'width', (prog * 100).toFixed(1) + '%');
     toggle(el.rob, 'aim', aiming);
     var lbl = (aiming ? '威嚇店員' : '裝錢中') + (r.shop ? '  —  ' + shopZh(r.shop) : '');
     text(el.robLbl, lbl);
   }
   function shopZh(nm) {
-    var t = String(nm == null ? '' : nm), w = G.world, L = (w?.shops) || [];
-    for (var i = 0; i < L.length; i++) {
-      var sh = L[i];
-      if (sh?.nameZh && (t === sh.id || (sh.name && t.indexOf(sh.name) === 0))) return sh.nameZh;
-    }
-    return t;
+    const name = String(nm ?? '');
+    const shop = G.world?.shops?.find(s => s?.nameZh && (name === s.id || (s.name && name.startsWith(s.name))));
+    return shop?.nameZh || name;
   }
-  function showMissionFailed(reason) {
-    text(el.mfailR, reason || '');
-    replay(el.mfail);
-    clearTimeout(showMissionFailed._t);
-    showMissionFailed._t = setTimeout(function () { el.mfail.classList.remove('on'); }, 3800);
-  }
-
   // Phone
   const PH = { open: false, view: 'home', sel: 0, isel: 0, lockT: 0, unlocked: false, feed: [], unread: 0, tx: [], refT: 0,
-    musicMuted: false, lastHtml: '', calling: false, hintHidden: false };
+    musicMuted: false, calling: false, hintHidden: false };
   const ICON = {
     map: '<svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.6A2.6 2.6 0 1 1 12 6.4a2.6 2.6 0 0 1 0 5.2z" fill="#fff"/></svg>',
     contacts: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.2" fill="#fff"/><path d="M3.5 21.5c0-4.6 3.8-7.4 8.5-7.4s8.5 2.8 8.5 7.4z" fill="#fff"/></svg>',
@@ -1783,18 +1649,21 @@
   const IMG_G = ['linear-gradient(170deg,#ff6a88,#ff99ac 45%,#fcb69f)', 'linear-gradient(170deg,#2b5876,#4e4376)', 'linear-gradient(170deg,#f7971e,#ffd200)',
     'linear-gradient(170deg,#0f2027,#2c5364)', 'linear-gradient(170deg,#7a2bff,#ff3cac 60%,#ffb36b)', 'linear-gradient(170deg,#11998e,#38ef7d)'];
 
+  function bindChoices(items, select, activate) {
+    items.forEach((item, i) => {
+      item.addEventListener('mouseenter', () => select(i));
+      item.addEventListener('click', () => activate(i));
+    });
+  }
   function bindPhone() {
     el.phApps = [...el.phone.querySelectorAll('.ph-app')];
-    el.phApps.forEach((tile, i) => {
-      const select = () => {
-        PH.sel = i;
-        phSel();
-      };
-      tile.addEventListener('mouseenter', select);
-      tile.addEventListener('click', () => {
-        select();
-        openApp(APPS[i].id);
-      });
+    const select = i => {
+      PH.sel = i;
+      phSel();
+    };
+    bindChoices(el.phApps, select, i => {
+      select(i);
+      openApp(APPS[i].id);
     });
     el.phBody.addEventListener('click', e => {
       const item = e.target.closest('.ph-item');
@@ -1812,15 +1681,11 @@
   }
   function openPhone() {
     if (PH.open) return;
-    PH.open = true;
+    Object.assign(PH, { open: true, unlocked: false, lockT: 0.8 });
     S().phoneOpen = true;
-    PH.unlocked = false;
-    PH.lockT = 0.8;
     el.phLock.classList.remove('up');
-    el.phApp.classList.remove('on');
-    PH.view = 'home';
-    el.phCall.classList.remove('on');
-    PH.calling = false;
+    phHome();
+    hangUp();
     var n = PH.feed[0];
     html(el.phLNote, PH.unread && n ? '<b>Swarmgram</b> · ' + PH.unread + ' 則新貼文<br><span>' + esc(n.author) + ': ' + esc(String(n.text).slice(0, 60)) + '</span>' : '');
     el.phLNote.style.display = PH.unread ? '' : 'none';
@@ -1828,14 +1693,14 @@
     phClock(true);
     el.phone.classList.add('on');
     tryOr(() => document.exitPointerLock?.());
-    if (G.emit) G.emit('phone', { open: true });
+    G.emit?.('phone', { open: true });
   }
   function closePhone(noLock) {
     if (!PH.open) return;
     PH.open = false;
     S().phoneOpen = false;
     el.phone.classList.remove('on');
-    if (G.emit) G.emit('phone', { open: false });
+    G.emit?.('phone', { open: false });
     var s = S();
     if (!noLock && s.running && !s.paused) lockPointer();
   }
@@ -1844,7 +1709,7 @@
     PH.lockT = 0;
     el.phLock.classList.add('up');
   }
-  const phSel = () => el.phApps.forEach((tile, i) => toggle(tile, 'sel', i === PH.sel));
+  const phSel = () => highlight(el.phApps, PH.sel);
   function phHome() {
     PH.view = 'home';
     el.phApp.classList.remove('on');
@@ -1855,7 +1720,6 @@
     if (!PH.unlocked) unlockPhone();
     PH.view = id;
     PH.isel = 0;
-    PH.lastHtml = '';
     html(el.phTitle, id === 'swarmgram' ? '<span class="sg">Swarmgram</span>' : a.name);
     el.phApp.className = 'ph-appview on app-' + id;
     if (id === 'swarmgram') {
@@ -1865,12 +1729,7 @@
     renderApp(true);
     el.phBody.scrollTop = 0;
   }
-  function phFlash(msg) {
-    text(el.phFlash, msg);
-    replay(el.phFlash);
-    clearTimeout(phFlash._t);
-    phFlash._t = setTimeout(function () { el.phFlash.classList.remove('on'); }, 2200);
-  }
+  const phFlash = message => replayMessage(el.phFlash, message, 2200);
   function syncBadge() {
     if (!el.phBadge) return;
     text(el.phBadge, PH.unread > 9 ? '9+' : String(PH.unread));
@@ -2010,8 +1869,7 @@
   function renderApp(force) {
     if (PH.view === 'home') return;
     const h = appHtml[PH.view]();
-    if (!force && h === PH.lastHtml) return;
-    PH.lastHtml = h;
+    if (!changed(el.phBody, 'content', h) && !force) return;
     var sc = el.phBody.scrollTop;
     el.phBody.innerHTML = h;
     if (!force) el.phBody.scrollTop = sc;
@@ -2020,10 +1878,10 @@
     phItemSel(true);
   }
   function phItemSel(noScroll) {
-    var items = el.phBody.querySelectorAll('.ph-item');
-    if (PH.isel >= items.length) PH.isel = Math.max(0, items.length - 1);
-    for (var i = 0; i < items.length; i++) items[i].classList.toggle('sel', i === PH.isel);
-    if (!noScroll && items[PH.isel] && items[PH.isel].scrollIntoView) { try { items[PH.isel].scrollIntoView({ block: 'nearest' }); } catch {} }
+    const items = el.phBody.querySelectorAll('.ph-item');
+    PH.isel = clamp(PH.isel, 0, Math.max(0, items.length - 1));
+    highlight(items, PH.isel);
+    if (!noScroll) tryOr(() => items[PH.isel]?.scrollIntoView?.({ block: 'nearest' }));
   }
   const settingActions = {
     q: toggleQuality,
@@ -2054,30 +1912,27 @@
       if (key !== 'r') renderApp();
     }
   }
+  function hangUp() {
+    PH.calling = false;
+    el.phCall.classList.remove('on');
+  }
   function callContact(c) {
     if (PH.calling) return;
-    if (storyActive()) {
-      phFlash('忙線中，請先完成目前的任務');
-      return;
-    }
+    if (storyActive()) return phFlash('忙線中，請先完成目前的任務');
     PH.calling = true;
     el.phCall.innerHTML = avatar(c.name, 92) + '<b>' + esc(c.name) + '</b><small>撥號中…</small><span class="hang">✕</span>';
     el.phCall.classList.add('on');
     el.phCall.querySelector('.hang').addEventListener('click', e => {
       e.stopPropagation();
-      PH.calling = false;
-      el.phCall.classList.remove('on');
+      hangUp();
     });
     setTimeout(function () {
       if (!PH.calling) return;
       PH.calling = false;
-      var st = G.story, ok = false;
-      if (c.mid && st && typeof st.startMission === 'function') {
-        try { ok = st.startMission(c.mid) !== false; } catch (e) { ok = false; }
-        if (ok) {
+      if (c.mid && typeof G.story?.startMission === 'function') {
+        if (tryOr(() => G.story.startMission(c.mid) !== false)) {
           el.phCall.classList.remove('on');
-          closePhone();
-          return;
+          return closePhone();
         }
         el.phCall.querySelector('small').textContent = '現在不方便通話';
         phFlash((P() && P().wanted > 0) ? '先甩掉警察再說' : c.name + '暫時沒有任務給你');
@@ -2094,49 +1949,31 @@
     drawMap('phone', ctx.phone);
     text(el.phLocation, zoneZh(zoneInfo(pos.x, pos.z)) + ' — ' + streetAt(pos.x, pos.z));
   }
+  const appMove = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: 3 };
   function phKey(code) {
     if (!PH.unlocked) {
       unlockPhone();
-      if (code === 'Enter' || code === 'NumpadEnter') return;
+      if (isEnter(code)) return;
     }
     if (PH.calling) {
-      if (code === 'Backspace') {
-        PH.calling = false;
-        el.phCall.classList.remove('on');
-      }
+      if (code === 'Backspace') hangUp();
       return;
     }
-    var n = APPS.length;
-    if (PH.view === 'home') {
-      if (code === 'ArrowLeft') PH.sel = (PH.sel - 1 + n) % n;
-      else if (code === 'ArrowRight') PH.sel = (PH.sel + 1) % n;
-      else if (code === 'ArrowDown') PH.sel = (PH.sel + 3) % n;
-      else if (code === 'Enter' || code === 'NumpadEnter') {
-        openApp(APPS[PH.sel].id);
-        return;
-      }
-      else if (code === 'Backspace') {
-        closePhone();
-        return;
-      }
-      phSel();
-      return;
+    const home = PH.view === 'home';
+    if (code === 'Backspace') return home ? closePhone() : phHome();
+    if (home) {
+      if (isEnter(code)) return openApp(APPS[PH.sel].id);
+      PH.sel = (PH.sel + appMove[code] + APPS.length) % APPS.length;
+      return phSel();
     }
-    var cnt = el.phBody.querySelectorAll('.ph-item').length;
-    if (code === 'Backspace' || (code === 'ArrowLeft' && PH.isel <= 0)) {
-      phHome();
-      return;
-    }
-    if (!cnt) {
+    if (code === 'ArrowLeft' && !PH.isel) return phHome();
+    const count = el.phBody.querySelectorAll('.ph-item').length;
+    if (!count) {
       if (code === 'ArrowDown') el.phBody.scrollTop += 60;
       return;
     }
-    if (code === 'ArrowDown' || code === 'ArrowRight') PH.isel = Math.min(cnt - 1, PH.isel + 1);
-    else if (code === 'ArrowLeft') PH.isel = Math.max(0, PH.isel - 1);
-    else if (code === 'Enter' || code === 'NumpadEnter') {
-      phActivate();
-      return;
-    }
+    if (isEnter(code)) return phActivate();
+    PH.isel = clamp(PH.isel + Math.sign(appMove[code]), 0, count - 1);
     phItemSel();
   }
 
@@ -2151,17 +1988,14 @@
     if (q.img != null) q.palm = palmPath(60 + hs % 180, 175, 120 + hs % 30, (hs % 50) - 25, 7);
     PH.feed.unshift(q);
     if (PH.feed.length > 50) PH.feed.length = 50;
-    if (agoMin == null) {
-      if (!(PH.open && PH.view === 'swarmgram')) {
-        PH.unread++;
-        syncBadge();
-      }
-      if (!PH.open) toast(q);
-      else if (PH.view === 'swarmgram') {
-        PH.isel++;
-        renderApp();
-      }
+    if (agoMin != null) return;
+    if (PH.open && PH.view === 'swarmgram') {
+      PH.isel++;
+      return renderApp();
     }
+    PH.unread++;
+    syncBadge();
+    if (!PH.open) toast(q);
   }
   function seedPosts() {
     var seeds = [
@@ -2172,15 +2006,15 @@
       [{ author: '阿肯', handle: 'kennyp_flips', text: '買了一台水上摩托車，現在放在我家客廳，請不要再問了 #船生活', likes: 1203, img: 1 }, 18],
       [{ author: '霓虹海灘日報', handle: 'neonbeachdaily', text: '海洋大道某飯店泳池又出現鱷魚，經理表示牠「有付房錢」。 #只有索拉拉才有', likes: 48200 }, 4]
     ];
-    for (var i = 0; i < seeds.length; i++) addPost(seeds[i][0], seeds[i][1]);
+    for (const [post, age] of seeds) addPost(post, age);
   }
   function toast(q) {
     while (el.toasts.childNodes.length >= 3) el.toasts.removeChild(el.toasts.firstChild);
-    var t = $('div', null, 'ui-toast', el.toasts,
+    var t = append(el.toasts, 'ui-toast',
       '<div class="ti"><span class="sgi">' + ICON.swarmgram + '</span><b>SWARMGRAM</b><small>剛剛</small></div>' +
       '<div class="tb">' + avatar(q.author, 30) + '<p><b>' + esc(q.author) + '</b> ' + esc(String(q.text).slice(0, 90)) + (String(q.text).length > 90 ? '…' : '') + '</p></div>');
     setTimeout(function () { t.classList.add('out'); }, 4300);
-    setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 4900);
+    setTimeout(() => t.remove(), 4900);
   }
 
   // ---- bank transactions ----
@@ -2203,8 +2037,8 @@
 
   // HUD update
   function addDelta(n) {
-    var d = $('div', null, 'ui-delta ' + (n > 0 ? 'p' : 'n'), el.deltas, (n > 0 ? '+$' : '-$') + fmt(Math.abs(n)));
-    setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 1900);
+    var d = append(el.deltas, 'ui-delta ' + (n > 0 ? 'p' : 'n'), (n > 0 ? '+$' : '-$') + fmt(Math.abs(n)));
+    setTimeout(() => d.remove(), 1900);
   }
   function hurtFlash() {
     var t = nowMs();
@@ -2213,16 +2047,16 @@
     replay(el.vig, 'hurt');
   }
   function toastDistrict(name, zh) {
-    html(el.dtoast, esc(zh || DIST_CN[name] || name) + '<small>索拉拉州</small>');
+    html(el.dtoast, esc(zh || name) + '<small>索拉拉州</small>');
     replay(el.dtoast);
   }
-  function addFeed(text) {
-    var l = $('div', null, 'ui-feedline ui-shadow', el.feed);
-    l.textContent = text;
-    while (el.feed.childNodes.length > 5) el.feed.removeChild(el.feed.firstChild);
-    setTimeout(function () { if (l.parentNode) l.parentNode.removeChild(l); }, 4600);
+  function feedLine() {
+    const line = append(el.feed, 'ui-feedline ui-shadow');
+    while (el.feed.childNodes.length > 5) el.feed.firstChild.remove();
+    setTimeout(() => line.remove(), 4600);
+    return line;
   }
-
+  function addFeed(message) { feedLine().textContent = message; }
   function policeSearching(s, p) {
     if (s.wantedSeen !== undefined) return s.wantedSeen === false || !!s.search;
     if (s.search !== undefined) return !!s.search;
@@ -2253,18 +2087,15 @@
       lastDistrict = name;
     }
     const label = zoneZh(zone);
-    if (changed(el.district, 'location', label + '|' + street)) {
-      html(el.district, esc(label) + '<small>' + esc(street) + '</small>');
-    }
+    html(el.district, esc(label) + '<small>' + esc(street) + '</small>');
   }
-  const speedUnits = { boat: '節' };
   function equipmentHUD(vehicle) {
     display(el.spanel, !!vehicle);
     display(el.wpanel, !vehicle);
     if (vehicle) {
       display(el.speed, true);
       const speed = Math.round(Math.abs(vehicle.speed || 0) * 3.6);
-      html(el.speed, speed + '<small>' + (speedUnits[vehicle.type] || 'km/h') + '</small>');
+      html(el.speed, speed + '<small>' + (vehicle.type === 'boat' ? '節' : 'km/h') + '</small>');
       return;
     }
     const wp = G.player?.weapon, ammo = G.player?.ammo, id = wp ? wp.id : 'pistol';
@@ -2275,7 +2106,6 @@
     html(el.ammo, melee ? '&infin;' : clip + '<small> / ' + max + '</small>');
     toggle(el.ammo, 'low', !melee && clip <= 2);
   }
-  const radioFields = [['name', '♪ ', 'radio']];
   function updateHUD(dt) {
     const s = S(), p = s.player;
     if (!p?.pos) return;
@@ -2307,16 +2137,15 @@
     wantedHUD(s, p, alive);
     updateLocation(s, p.pos);
     if (s.radio && s.radio.name !== lastRadio) {
-      for (const [field, prefix, key] of radioFields) {
-        if (lastRadio === null || !s.radio[field]) continue;
-        text(el[key], prefix + s.radio[field]);
-        replay(el[key]);
+      if (lastRadio !== null && s.radio.name) {
+        text(el.radio, '♪ ' + s.radio.name);
+        replay(el.radio);
       }
       lastRadio = s.radio.name;
     }
     equipmentHUD(p.vehicle);
     const onFoot = !p.vehicle && alive && !PH.open;
-    active(el.cross, onFoot && !WW.open);
+    active(el.cross, onFoot && !wheelOpen);
     active(el.prompt, onFoot && s.vehicles?.some(v => v?.pos && !v.dead && distanceSq(v.pos, p.pos) < 16));
     if (bannerT > 0 && (bannerT -= dt) <= 0) el.banner.classList.remove('on');
   }
@@ -2338,7 +2167,7 @@
 
   // v5 MULTIPLAYER UI
   const NT = { ever: false, w: 1280, h: 720, tv: null, pool: [], tagN: 0, scoreOn: false, scoreList: null, scoreT: 0,
-    badgeT: 0, fadeT: 0, badgeKey: '', hintOnline: null,  };
+    badgeT: 0, fadeT: 0, badgeKey: '' };
   const mp = { open: false, busy: false, view: 'main', mode: '', token: 0, key: '' };
 
   const isTextTarget = t => ['INPUT', 'TEXTAREA', 'SELECT'].includes(t?.tagName);
@@ -2390,33 +2219,30 @@
       }
     });
   }
-  function stopKeys(inp) {
-    ['keydown', 'keyup', 'keypress'].forEach(ev => { inp.addEventListener(ev, e => e.stopPropagation()); });
-  }
-
+  const isEnter = code => code === 'Enter' || code === 'NumpadEnter';
   function bindMultiplayer() {
-    [el.mpName, el.mpCodeIn, el.mpSrv].forEach(inp => {
-      stopKeys(inp);
-      inp.addEventListener('keydown', e => {
+    const stop = e => e.stopPropagation();
+    for (const input of [el.mpName, el.mpCodeIn, el.mpSrv, el.chatIn]) {
+      input.addEventListener('keyup', stop);
+      input.addEventListener('keypress', stop);
+      input.addEventListener('keydown', e => {
+        e.stopPropagation();
         if (e.isComposing || e.keyCode === 229) return;
-        if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-          e.preventDefault();
-          if (inp === el.mpSrv) mpConnect();
-          else if (inp === el.mpCodeIn) mpJoinRoom();
-          else if (el.mpJoinBox.style.display !== 'none') mpJoinRoom();
-        } else if (e.code === 'Escape') {
-          e.preventDefault();
-          mpEscape();
-        }
+        const enter = isEnter(e.code);
+        if (!enter && e.code !== 'Escape') return;
+        e.preventDefault();
+        if (input === el.chatIn) closeChat(enter);
+        else if (!enter) mpEscape();
+        else if (input === el.mpSrv) mpConnect();
+        else if (input === el.mpCodeIn || el.mpJoinBox.style.display !== 'none') mpJoinRoom();
       });
-    });
+    }
     el.mpCodeIn.addEventListener('input', () => {
       var c = cleanCode(el.mpCodeIn.value);
       if (el.mpCodeIn.value !== c) el.mpCodeIn.value = c;
     });
     el.mpCodeIn.addEventListener('paste', e => {
-      var t = '';
-      try { t = (e.clipboardData || window.clipboardData).getData('text'); } catch (x) { t = ''; }
+      const t = tryOr(() => (e.clipboardData || window.clipboardData).getData('text'));
       if (!t) return; // let the browser paste, the input handler cleans it
       e.preventDefault();
       el.mpCodeIn.value = cleanCode(t);
@@ -2429,22 +2255,7 @@
       }
       else mpJoinRoom();
     });
-    el.mpJoinNo.addEventListener('click', () => {
-      el.mpJoinBox.style.display = 'none';
-      setMpErr('');
-    });
-    stopKeys(el.chatIn);
-    el.chatIn.addEventListener('keydown', e => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-        e.preventDefault();
-        closeChat(true);
-      }
-      else if (e.code === 'Escape') {
-        e.preventDefault();
-        closeChat(false);
-      }
-    });
+    el.mpJoinNo.addEventListener('click', hideJoin);
     el.badge.addEventListener('click', () => {
       const code = roomCode();
       if (code) copyText(code, ok => {
@@ -2461,8 +2272,8 @@
   }
   function setMpView(v) {
     mp.view = v;
-    el.mpMain.style.display = v === 'main' ? '' : 'none';
-    el.mpHosted.style.display = v === 'host' ? '' : 'none';
+    style(el.mpMain, 'display', v === 'main' ? '' : 'none');
+    style(el.mpHosted, 'display', v === 'host' ? '' : 'none');
   }
   function setMpErr(message) {
     text(el.mpErr, message || '');
@@ -2480,25 +2291,20 @@
   const netLeave = () => tryOr(() => typeof G.net?.leaveRoom === 'function' ? G.net.leaveRoom() : G.net?.disconnect?.());
   function openMp() {
     if (started) return;
-    mp.open = true;
-    mp.key = '';
-    mp.mode = '';
+    Object.assign(mp, { open: true, key: '', mode: '' });
     mp.token++;
     el.mpName.value = defaultName();
     el.mpSrv.value = defaultServer();
     el.mpCodeIn.value = '';
-    el.mpJoinBox.style.display = 'none';
+    hideJoin();
     setBusy(false);
-    setMpErr('');
     setMpStat('', '');
     setMpView('main');
     el.mpPanel.style.display = 'block';
     el.menu.style.display = 'none';
     mpSync();
-    try {
-      el.mpName.focus();
-      if (el.mpName.select) el.mpName.select();
-    } catch {}
+    tryOr(() => el.mpName.focus());
+    tryOr(() => el.mpName.select?.());
   }
   function closeMp(cancel) {
     if (!mp.open) return;
@@ -2509,31 +2315,26 @@
     setBusy(false);
     el.mpPanel.style.display = 'none';
     el.menu.style.display = '';
-    try {
-      el.mpName.blur();
-      el.mpSrv.blur();
-      el.mpCodeIn.blur();
-    } catch {}
+    for (const input of [el.mpName, el.mpSrv, el.mpCodeIn]) tryOr(() => input.blur());
   }
   function cancelConnection() {
     mp.token++;
     mp.mode = '';
     netLeave();
-    setBusy(false);
-    setMpStat('', '');
-    setMpErr('');
+    resetConnection('');
   }
   const mpBack = () => mp.busy ? cancelConnection() : closeMp(true);
   function mpCloseRoom() {
     cancelConnection();
     setMpView('main');
   }
+  function hideJoin() {
+    el.mpJoinBox.style.display = 'none';
+    setMpErr('');
+  }
   function mpEscape() {
     if (mp.view === 'host') mpCloseRoom();
-    else if (el.mpJoinBox.style.display !== 'none') {
-      el.mpJoinBox.style.display = 'none';
-      setMpErr('');
-    }
+    else if (el.mpJoinBox.style.display !== 'none') hideJoin();
     else mpBack();
   }
   function mpNameVal() {
@@ -2557,14 +2358,16 @@
     mp.key = '';
     mpSync();
   }
-  function failMp(e, tk) {
-    if (tk !== mp.token) return;
+  function resetConnection(error) {
     setBusy(false);
     mp.mode = '';
     setMpStat('', '');
-    setMpErr(netErrText(e));
-    var n = netState();
-    if (n?.status === 'connecting') netLeave();
+    setMpErr(error);
+  }
+  function failMp(e, tk) {
+    if (tk !== mp.token) return;
+    resetConnection(netErrText(e));
+    if (netState()?.status === 'connecting') netLeave();
   }
   const mpHostRoom = () => connectRoom('host');
   const mpJoinRoom = () => connectRoom('join');
@@ -2598,12 +2401,7 @@
       if (server) return G.net.connect(value, name);
       result = join ? G.net.joinRoom(value, name) : G.net.hostRoom(name);
     } catch (err) {
-      if (server) {
-        setBusy(false);
-        mp.mode = '';
-        setMpStat('', '');
-        return setMpErr('連線失敗：' + netErrText(err));
-      }
+      if (server) return resetConnection('連線失敗：' + netErrText(err));
       result = Promise.reject(err);
     }
     Promise.resolve(result).then(room => {
@@ -2627,23 +2425,16 @@
     if (n.status === 'online' && !started) {
       if (mp.mode === 'host' || (n.room && n.room.role === 'host' && mp.mode !== 'join')) {
         var code = roomCode();
-        if (mp.view !== 'host') { if (code) showHosted(code); }
-        else {
-          if (code) text(el.mpCodeBig, code);
-          text(el.mpCount, '目前房間人數：' + (n.room?.count || n.count || 1) + ' 人');
-        }
-        return;
-      }
-      if (mp.mode) { startOnline(); }
+        if (mp.view !== 'host') return code && showHosted(code);
+        if (code) text(el.mpCodeBig, code);
+        text(el.mpCount, '目前房間人數：' + (n.room?.count || n.count || 1) + ' 人');
+      } else if (mp.mode) startOnline();
       return;
     }
     if (n.status === 'connecting' && mp.mode) setMpStat('wait', connections[mp.mode][2]);
     else if (n.status === 'error' && mp.mode) {
-      setBusy(false);
-      mp.mode = '';
       if (mp.view === 'host') setMpView('main');
-      setMpStat('', '');
-      setMpErr(n.error || '連線失敗');
+      resetConnection(n.error || '連線失敗');
     }
     else if (n.status === 'offline' && mp.view === 'host' && mp.mode === 'host' && !mp.busy) {
       mp.mode = '';
@@ -2652,47 +2443,37 @@
     }
   }
   // in-game online HUD: chat, scoreboard, nametags, badge
-  function addChatLine(name, text, color, sys) {
+  function addChatLine(name, message, color, sys) {
     if (!el.chatLog) return;
-    var l = $('div', null, 'ln' + (sys ? ' sys' : ''), el.chatLog);
-    if (sys) l.textContent = String(text == null ? '' : text);
+    const line = append(el.chatLog, sys ? 'ln sys' : 'ln');
+    if (sys) line.textContent = message ?? '';
     else {
-      var a = $('span', null, 'n', l);
-      a.textContent = String(name == null ? '?' : name) + ': ';
-      if (color) a.style.color = color;
-      var b = $('span', null, 't', l);
-      b.textContent = String(text == null ? '' : text);
+      const sender = append(line, 'n', null, 'span');
+      sender.textContent = (name ?? '?') + ': ';
+      if (color) sender.style.color = color;
+      append(line, 't', null, 'span').textContent = message ?? '';
     }
-    l._t = nowMs();
-    while (el.chatLog.childNodes.length > 8) el.chatLog.removeChild(el.chatLog.firstChild);
+    line._t = nowMs();
+    while (el.chatLog.childNodes.length > 8) el.chatLog.firstChild.remove();
   }
   function openChat() {
-    if (!chatAllowed()) return;
-    var s = S();
-    s.chatOpen = true;
-    if (G.input) {
-      G.input.keys = {};
-      G.input.mouseDown = false;
-      G.input.rightDown = false;
-    }
-    try { if (document.exitPointerLock) document.exitPointerLock(); } catch {}
+    S().chatOpen = true;
+    if (G.input) Object.assign(G.input, { keys: {}, mouseDown: false, rightDown: false });
+    tryOr(() => document.exitPointerLock?.());
     el.chat.classList.add('open');
     el.chatIn.value = '';
     try { el.chatIn.focus(); } catch {}
   }
   function closeChat(send) {
-    var s = S();
+    const s = S();
     if (!s.chatOpen) return;
-    var txt = (el.chatIn.value || '').trim().slice(0, 120);
+    const txt = (el.chatIn.value || '').trim().slice(0, 120);
     s.chatOpen = false;
     el.chatIn.value = '';
     try { el.chatIn.blur(); } catch {}
     el.chat.classList.remove('open');
-    if (G.input) {
-      G.input.keys = {};
-      G.input.mouseDown = false;
-    }
-    if (send && txt && netOnline() && G.net && typeof G.net.sendChat === 'function') { try { G.net.sendChat(txt); } catch {} }
+    if (G.input) Object.assign(G.input, { keys: {}, mouseDown: false });
+    if (send && txt && netOnline()) tryOr(() => G.net?.sendChat?.(txt));
     if (!s.paused && s.running) lockPointer();
   }
   function showScore(on) {
@@ -2733,24 +2514,21 @@
   function killName(id, name) { return name != null && name !== '' ? String(name) : ('#' + id); }
   function addNetFeed(parts, border) {
     if (!el.feed) return;
-    var l = $('div', null, 'ui-feedline ui-shadow', el.feed);
-    for (var i = 0; i < parts.length; i++) {
-      var sp = document.createElement('span');
-      sp.textContent = parts[i][0];
-      if (parts[i][1]) sp.style.color = parts[i][1];
-      l.appendChild(sp);
-      if (i < parts.length - 1) l.appendChild(document.createTextNode(' '));
+    const line = feedLine();
+    for (const [label, color] of parts) {
+      if (line.firstChild) line.append(' ');
+      const span = line.appendChild(document.createElement('span'));
+      span.textContent = label;
+      if (color) span.style.color = color;
     }
-    if (border) l.style.borderRightColor = border;
-    while (el.feed.childNodes.length > 5) el.feed.removeChild(el.feed.firstChild);
-    setTimeout(function () { if (l.parentNode) l.parentNode.removeChild(l); }, 4600);
+    if (border) line.style.borderRightColor = border;
   }
   function netDisconnect() {
     netLeave();
     NT.ever = false;
     closeChat(false);
     showScore(false);
-    if (el.chatLog) while (el.chatLog.firstChild) el.chatLog.removeChild(el.chatLog.firstChild);
+    el.chatLog?.replaceChildren();
     hideTags(0);
   }
   function syncNetPause() {
@@ -2782,35 +2560,33 @@
     });
     G.on('netChat', d => {
       if (!d) return;
-      if (!d.id) addChatLine('', d.text, null, true);
-      else addChatLine(d.name, d.text, playerColor(d.id), false);
+      addChatLine(d.name, d.text, d.id && playerColor(d.id), !d.id);
     });
-    G.on('netJoin', d => {
-      var p = d?.player;
-      if (!p || (myId() != null && p.id === myId())) return;
-      addNetFeed([[killName(p.id, p.name), playerColor(p.id)], ['加入了遊戲', '#9be8a6']], '#4be3a0');
-    });
-    G.on('netLeave', d => {
-      var p = d?.player;
-      if (!p) return;
-      addNetFeed([[killName(p.id, p.name), playerColor(p.id)], ['離開了遊戲', '#bbb']], '#888');
-    });
+    function memberNotice(player, joining) {
+      if (!player || (joining && myId() != null && player.id === myId())) return;
+      const name = [killName(player.id, player.name), playerColor(player.id)];
+      const action = joining ? ['加入了遊戲', '#9be8a6'] : ['離開了遊戲', '#bbb'];
+      addNetFeed([name, action], joining ? '#4be3a0' : '#888');
+    }
+    G.on('netJoin', d => memberNotice(d?.player, true));
+    G.on('netLeave', d => memberNotice(d?.player, false));
     G.on('netKill', d => {
       if (!d) return;
       var me = myId(), vn = killName(d.victim, d.vn), w = WPN_ZH[String(d.wp || '').toLowerCase()] || (d.wp ? String(d.wp) : '');
-      var border = d.victim === me ? '#ff5252' : (d.killer === me ? '#ffd23c' : '#ff5252');
+      const border = d.victim !== me && d.killer === me ? '#ffd23c' : '#ff5252';
       if (!d.killer || d.killer === d.victim) addNetFeed([[vn, playerColor(d.victim)], ['陣亡了', '#ddd']], border);
       else addNetFeed([[killName(d.killer, d.kn), playerColor(d.killer)], ['[' + w + ']', '#ffd23c'], [vn, playerColor(d.victim)]], border);
     });
-    G.on('netScore', d => { if (d?.list) {
+    G.on('netScore', d => {
+      if (!d?.list) return;
       NT.scoreList = d.list;
       if (NT.scoreOn) NT.scoreT = 0;
-    } });
+    });
   }
 
   // nametags
   function mkTag() {
-    const node = $('div', null, 'ui-tag', el.tags, '<span class="nm"></span><div class="hp"><i></i></div>');
+    const node = append(el.tags, 'ui-tag', '<span class="nm"></span><div class="hp"><i></i></div>');
     return { node, name: node.firstChild, fill: node.querySelector('i') };
   }
   function showTag(tag, visible) {
@@ -2821,52 +2597,56 @@
     for (let i = from; i < NT.tagN; i++) showTag(NT.pool[i], false);
     NT.tagN = from;
   }
+  function eachRemote(visit) {
+    const players = netPlayers(), me = myId();
+    for (const id in players) {
+      const q = players[id];
+      if (!q?.pos || (me != null && q.id === me)) continue;
+      visit(q, q.id ?? id, q.an === 5 || (q.hp != null && q.hp <= 0));
+    }
+  }
   function updateTags() {
     const players = netPlayers(), camera = G.camera, p = P();
     if (!players || !camera || !p?.pos || mapHeld || PH.open || S().paused || !window.THREE) return hideTags(0);
     if (!NT.tv) NT.tv = new THREE.Vector3();
-    const v = NT.tv, me = myId();
+    const v = NT.tv;
     let i = 0;
     camera.updateMatrixWorld?.();
-    for (const id in players) {
-      const q = players[id];
-      if (!q?.pos || (me != null && q.id === me)) continue;
+    eachRemote((q, id, dead) => {
       const tag = NT.pool[i] || (NT.pool[i] = mkTag());
       i++;
       const d = Math.sqrt(distanceSq(q.pos, p.pos) + (q.pos.y - (p.pos.y || 0)) ** 2);
-      let visible = d <= 120 && q.an !== 5 && (q.hp == null || q.hp > 0);
+      let visible = d <= 120 && !dead;
       if (visible) {
         v.set(q.pos.x, q.pos.y + (q.veh ? 2.7 : 2.15), q.pos.z).project(camera);
         visible = Math.abs(v.z) < 1 && Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15;
       }
       showTag(tag, visible);
-      if (!visible) continue;
+      if (!visible) return;
       const hp = clamp(q.hp ?? 100, 0, 100) | 0;
       const x = Math.round((v.x * 0.5 + 0.5) * NT.w * 2) / 2, y = Math.round((-v.y * 0.5 + 0.5) * NT.h * 2) / 2;
       text(tag.name, String(q.name ?? '?'));
-      style(tag.name, 'color', playerColor(q.id ?? id));
+      style(tag.name, 'color', playerColor(id));
       style(tag.fill, 'width', hp + '%');
       style(tag.fill, 'background', hp < 30 ? '#ff4040' : hp < 60 ? '#ffb53c' : '#4dff6a');
       style(tag.node, 'transform', `translate3d(${x}px,${y}px,0) translate(-50%,-100%)`);
       style(tag.node, 'opacity', Math.round(clamp(1 - (d - 45) / 90, 0.3, 1) * 20) / 20);
-    }
+    });
     hideTags(i);
   }
   // minimap / Tab map dots
   const shortName = (n, m) => String(n ?? '?').slice(0, m);
   function drawPlayers(c, full, ext, k, px, pz, cs, sn) {
-    const players = netPlayers(), me = myId(), limit = MAP_R - 7;
-    if (!players || !netOnline()) return;
+    if (!netOnline() || !netPlayers()) return;
+    const limit = MAP_R - 7;
     c.save();
     if (full) c.lineJoin = 'round';
     else clipRadar(c);
     c.font = (full ? '900 13px Arial' : '700 9px Arial') + FF;
     c.textAlign = 'center';
     c.textBaseline = full ? 'bottom' : 'top';
-    for (const id in players) {
-      const q = players[id];
-      if (!q?.pos || (me != null && q.id === me)) continue;
-      const color = playerColor(q.id ?? id);
+    eachRemote((q, id, dead) => {
+      const color = playerColor(id);
       let x = (q.pos.x + ext) * k, y = (q.pos.z + ext) * k, edge = false;
       if (!full) {
         const dx = q.pos.x - px, dz = q.pos.z - pz;
@@ -2874,24 +2654,23 @@
         edge = d > limit;
         x = MAP_R + (edge ? sx / d * limit : sx);
         y = MAP_R + (edge ? sy / d * limit : sy);
-        c.globalAlpha = q.an === 5 || (q.hp != null && q.hp <= 0) ? 0.45 : 1;
+        c.globalAlpha = dead ? 0.45 : 1;
       }
       circle(c, x, y, full ? 6 : edge ? 3 : 4.2, color, '#000', full ? 2 : 1.5);
-      if (edge) continue;
+      if (edge) return;
       c.lineWidth = full ? 4 : 2.5;
       c.strokeStyle = full ? 'rgba(0,0,0,.8)' : 'rgba(0,0,0,.85)';
       const label = shortName(q.name, full ? 12 : 6);
       y += full ? -8 : 6;
       c.strokeText(label, x, y);
       c.fillText(label, x, y);
-    }
+    });
     c.restore();
   }
 
   function updateNet(dt) {
     const n = netState(), on = netOnline();
-    if (on !== NT.hintOnline) {
-      NT.hintOnline = on;
+    if (changed(el.hint, 'net', on)) {
       style(el.hintT, 'display', on ? 'none' : '');
       toggle(el.hint, 'online', on);
       active(el.chat, on);
@@ -2903,7 +2682,6 @@
     if ((NT.badgeT -= dt) <= 0) {
       NT.badgeT = 0.5;
       const show = on || (NT.ever && n && n.status !== 'offline');
-      active(el.badge, show);
       if (show) {
         const code = on && roomCode(), ping = n.ping == null ? '--' : Math.round(n.ping);
         const count = n.count || n.room?.count || 1;
@@ -2917,27 +2695,19 @@
           if (changed(el.badge, 'title', !!code)) el.badge.title = code ? '點擊複製房號' : '';
         }
       } else NT.badgeKey = '';
+      active(el.badge, show);
     }
     if (!on) return hideTags(0);
     // chat fade (throttled)
     NT.fadeT -= dt;
     if (NT.fadeT <= 0) {
       NT.fadeT = 0.3;
-      var t = nowMs(), L = el.chatLog.childNodes;
-      for (var i = 0; i < L.length; i++) {
-        var old = (t - L[i]._t) > 8000;
-        if (old !== !!L[i]._old) {
-          L[i]._old = old;
-          L[i].classList.toggle('old', old);
-        }
-      }
+      const cutoff = nowMs() - 8000;
+      for (const line of el.chatLog.children) toggle(line, 'old', line._t < cutoff);
     }
-    if (NT.scoreOn) {
-      NT.scoreT -= dt;
-      if (NT.scoreT <= 0) {
-        NT.scoreT = 0.5;
-        renderScore();
-      }
+    if (NT.scoreOn && (NT.scoreT -= dt) <= 0) {
+      NT.scoreT = 0.5;
+      renderScore();
     }
     updateTags();
   }
@@ -2945,8 +2715,7 @@
   // module
   function startHUD() {
     started = true;
-    hideStart();
-    startMission();
+    showHUD();
   }
   function init(game) {
     if (inited) {
@@ -2999,24 +2768,20 @@
     window.addEventListener('keydown', e => {
       if (e.code === 'F3') {
         e.preventDefault();
-        fpsOn = !fpsOn;
-        el.fps.classList.toggle('on', fpsOn);
+        Game.ui.toggleStats();
       } else if (e.code === 'Escape' && mp.open && !S().running) {
         mpEscape();
-      } else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && S().running) {
-        if (!e.repeat && !isTextTarget(e.target) && netOnline() && chatAllowed()) {
+      } else if (isEnter(e.code)) {
+        if (S().running) {
+          if (e.repeat || isTextTarget(e.target) || !chatAllowed()) return;
           e.preventDefault();
           openChat();
+        } else if (!mp.open) {
+          if (el.ctl.classList.contains('on')) el.ctl.classList.remove('on');
+          else menuAct(menuSel);
         }
-      } else if (e.code === 'KeyB' && S().running) {
-        if (!isTextTarget(e.target) && netOnline() && !S().chatOpen) showScore(true);
-      } else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !S().running) {
-        if (mp.open) return;
-        if (el.ctl.classList.contains('on')) {
-          el.ctl.classList.remove('on');
-          return;
-        }
-        menuAct(menuSel);
+      } else if (e.code === 'KeyB' && S().running && !isTextTarget(e.target)) {
+        if (netOnline() && !S().chatOpen) showScore(true);
       } else if (e.code === 'Tab') {
         e.preventDefault();
         if (S().running && !S().paused && !PH.open) showMap(true);
@@ -3044,20 +2809,16 @@
 
     if (G.on) {
       G.on('start', startHUD);
-      G.on('playerDied', () => {
+      function interruptMission(arrest) {
         closePhone(true);
-        replay(el.wasted);
-        if (best > 0) saveBest();
-        tagMoney('醫療費');
-        fail('你陣亡了');
-      });
-      G.on('busted', () => {
-        closePhone(true);
-        replay(el.busted);
-        setTimeout(function () { el.busted.classList.remove('on'); }, 3800);
-        tagMoney('罰款');
-        fail('被警察逮捕了');
-      });
+        replay(arrest ? el.busted : el.wasted);
+        if (arrest) setTimeout(() => el.busted.classList.remove('on'), 3800);
+        else if (best > 0) saveBest();
+        tagMoney(arrest ? '罰款' : '醫療費');
+        fail(arrest ? '被警察逮捕了' : '你陣亡了');
+      }
+      G.on('playerDied', () => interruptMission(false));
+      G.on('busted', () => interruptMission(true));
       G.on('playerRespawn', () => {
         el.wasted.classList.remove('on');
         el.busted.classList.remove('on');
@@ -3091,24 +2852,17 @@
       G.on('missionComplete', d => {
         if (selfEmit) return;
         tagMoney('任務酬勞' + (d?.title ? ' — ' + d.title : ''));
-        storyKey = '';
       });
-      G.on('missionFailed', d => {
-        showMissionFailed((d && (d.reason || d.text)) || '');
-        storyKey = '';
-      });
+      G.on('missionFailed', d => replayMessage(el.mfailR, d?.reason || d?.text || '', 3800, el.mfail));
       G.on('storyBanner', d => {
         if (!d || !d.title) return;
         if (/^(MISSION FAILED|任務失敗)/i.test(d.title)) return; // full-screen failed screen handles it
         var passed = /PASSED|COMPLETE|任務完成|完成|成功/i.test(d.title);
-        banner(esc(d.title), esc(d.text || ''), passed ? 4.5 : 3.2, passed ? 'passed' : '', passed ? '' : hexCol(d.color, ''));
+        banner(d.title, d.text || '', passed ? 4.5 : 3.2, passed ? 'passed' : '', passed ? '' : hexCol(d.color, ''));
       });
       G.on('storyDialogue', showSub);
       G.on('socialPost', d => addPost(d));
-      G.on('characterSwitched', d => {
-        playWipe((d?.id) || (G.player && G.player.current));
-        chipCur = null;
-      });
+      G.on('characterSwitched', d => playWipe(d?.id || G.player?.current));
       G.on('gameReset', refreshMenu);
     }
     if (S().running) startHUD();
@@ -3133,20 +2887,13 @@
     }
     if (mp.open) mpSync();
     if (!s.running) return;
-    if (el.hud && !el.hud.classList.contains('on')) {
-      hideStart();
-      startMission();
-    }
-    if (el.pause && el.pause.classList.contains('on') !== !!s.paused) showPause(s.paused);
+    if (!el.hud.classList.contains('on')) showHUD();
+    if (el.pause.classList.contains('on') !== !!s.paused) showPause(s.paused);
     if (PH.open && (s.paused || (s.player && s.player.alive === false))) closePhone(true);
     computeHeading();
 
     // story missions own the objective: pause side jobs
-    if (storyOn !== storyActive()) {
-      storyOn = !storyOn;
-      if (storyOn) suspendSide();
-      else resumeSide();
-    }
+    if (storyOn !== storyActive()) switchObjective(!storyOn);
     if (!storyOn) {
       if (!s.paused) updateMission(dt);
       syncObjective();

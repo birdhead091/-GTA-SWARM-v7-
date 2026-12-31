@@ -3,7 +3,7 @@
   'use strict';
   const G = window.Game;
   const { rand, pick, clamp, bindEvents } = G.u;
-  const { makeBeacon, disposeObj } = G.gfx;
+  const { disposeObj } = G.gfx;
   const { world, isWater, groundAt, spawnPt } = G.wq;
 
   const SAVE_KEY = 'gtaswarm.save', ROB_AIM = 3, ROB_BAG = 4, ROB_CD = 180;
@@ -20,7 +20,7 @@
   const curChar = () => G.player?.current || P()?.character || story.lastChar || 'lucia';
   const charName = id => (id === 'jason' || id === 'jace' ? '傑斯' : id === 'lucia' || id === 'luna' ? '露娜' : id || '露娜');
   const sName = s => s?.nameZh || s?.name || '';
-  const hName = h => h?.nameZh || h?.name || '安全屋';
+  const hName = h => sName(h) || '安全屋';
   const safe = fn => { try { return fn(); } catch { return null; } };
   const SPK_ZH = { Luna: '露娜', Jace: '傑斯', Marisol: '瑪莉索', 'Big Teo': '大提歐', 'Gator Boy': '鱷魚幫小弟', Nadia: '娜迪雅', Clerk: '店員' };
 
@@ -83,11 +83,9 @@
     });
   }
   function bankPos() {
-    const bk = world()?.bank;
-    if (bk?.x != null) return { x: bk.x, z: bk.z };
-    if (bk?.door) return { x: bk.door.x, z: bk.door.z };
-    const b = shopOf('bank');
-    if (b?.type === 'bank') return { x: b.door.x, z: b.door.z };
+    const bank = world()?.bank;
+    const pos = bank?.x != null ? bank : bank?.door || shops.find(s => s.type === 'bank')?.door;
+    if (pos) return { x: pos.x, z: pos.z };
     const z = zone('city'), c = z ? zMid(z) : spawnPt('player');
     const q = roadNear(c.x + (z ? 20 : 110), c.z + (z ? 20 : -60));
     return { x: q.x + 4, z: q.z };
@@ -108,13 +106,13 @@
     return false;
   }
   function buyAt(store) {
-    const { def: shop, type } = store;
-    const { item, cost } = SHOP_INFO[type] || {};
+    const { item, cost } = SHOP_INFO[store.type] || {};
     const player = P(), pl = G.player;
     if (!item) return reject(sName(store) + '已打烊');
     if (item === 'snacks' && player.hp >= player.maxHp) return reject('你不餓');
     if ((player.money || 0) < cost) return reject('錢不夠（需要 $' + cost + '）');
     addMoney(-cost);
+    const purchase = () => emit('shopPurchase', { shop: store.def, item, cost });
     if (item === 'snacks') {
       player.hp = Math.min(player.maxHp || 100, player.hp + 30);
       feed('零食 +30 生命  -$10');
@@ -128,12 +126,12 @@
       story.outfits[character] = seed;
       safe(() => pl?.setOutfit?.(seed, character));
       emit('outfitChanged', { character, seed });
-      emit('shopPurchase', { shop, item, cost });
+      purchase();
       feed(charName(character) + '換了新衣服  -$100');
       if (Math.random() < 0.6) post(character, pick(['新造型，請問哪位？', '購物療法 > 真正的心理治療', '如果你看到我這麼好看，不，你什麼都沒看到']), 'drama');
       return true;
     }
-    emit('shopPurchase', { shop, item, cost });
+    purchase();
     if (item === 'ammo') emit('ammoRefill', {});
     return true;
   }
@@ -144,14 +142,12 @@
     clerk: null, clerkDeadAt: 0, cooldownUntil: 0, handsT: 0
   });
   function syncWorldPlaces() {
-    const ws = world()?.shops;
-    if (ws?.length) {
-      if (ws !== wShops || shops.length !== ws.length) {
-        clearClerks();
-        wShops = ws;
-        shops = ws.map(mkShop);
-      }
-    } else if (!fbMade) {
+    const { shops: ws, safehouses: wh } = world() || {};
+    if (ws?.length && (ws !== wShops || shops.length !== ws.length)) {
+      clearClerks();
+      wShops = ws;
+      shops = ws.map(mkShop);
+    } else if (!ws?.length && !fbMade) {
       fbMade = true;
       clearClerks();
       const sp = spawnPt('player');
@@ -161,13 +157,10 @@
         return mkShop({ id: 'fb_' + type, type, name, nameZh, door, counter: { x: door.x + 1.5, z: door.z, yaw: -Math.PI / 2 } });
       });
     }
-    const wh = world()?.safehouses;
-    if (wh?.length) {
-      if (wh !== wHouses || houses.length !== wh.length) {
-        wHouses = wh;
-        houses = wh.map(h => ({ def: h, id: h.id, name: h.name || 'Safehouse', nameZh: h.nameZh || '', door: h.door, owner: h.owner || 'both' }));
-      }
-    } else if (!houses.length) {
+    if (wh?.length && (wh !== wHouses || houses.length !== wh.length)) {
+      wHouses = wh;
+      houses = wh.map(h => ({ def: h, id: h.id, name: h.name || 'Safehouse', nameZh: h.nameZh || '', door: h.door, owner: h.owner || 'both' }));
+    } else if (!wh?.length && !houses.length) {
       const sp = spawnPt('player'), q = roadNear(sp.x + 25, sp.z + 20), q2 = roadNear(sp.x - 60, sp.z - 40);
       houses = [
         { id: 'fb_lucia', name: "Luna's Apartment", nameZh: '露娜的公寓', door: { x: q.x + 5, z: q.z }, owner: 'lucia' },
@@ -213,7 +206,6 @@
     const pp = P().pos;
     for (const s of shops) {
       const c = s.counter, dd = distanceSq(c);
-      const fx = c.x + Math.sin(c.yaw || 0) * 3, fz = c.z + Math.cos(c.yaw || 0) * 3;
       if (s.clerk && !hasPed(s.clerk)) s.clerk = null;
       if (s.clerk && !s.clerk.alive) {
         if (!s.clerkDeadAt) s.clerkDeadAt = now();
@@ -226,20 +218,18 @@
           Object.assign(s, { clerk: p, clerkDeadAt: 0 });
         }
       }
-      if (s.clerk?.alive) {
-        pinPed(s.clerk, c.x, c.z, fx, fz);
-        if (s.handsT > 0) {
-          s.handsT -= dt;
-          s.clerk.cx = pp.x;
-          s.clerk.cz = pp.z;
-          const u = s.clerk.mesh?.userData;
-          if (u?.armL) {
-            u.armL.rotation.x = u.armR.rotation.x = -2.9;
-            u.armL.rotation.z = 0.25;
-            u.armR.rotation.z = -0.25;
-          }
-        }
-      }
+      if (!s.clerk?.alive) continue;
+      const yaw = c.yaw || 0, handsUp = s.handsT > 0;
+      const fx = handsUp ? pp.x : c.x + Math.sin(yaw) * 3;
+      const fz = handsUp ? pp.z : c.z + Math.cos(yaw) * 3;
+      pinPed(s.clerk, c.x, c.z, fx, fz);
+      if (!handsUp) continue;
+      s.handsT -= dt;
+      const arms = s.clerk.mesh?.userData;
+      if (!arms?.armL) continue;
+      arms.armL.rotation.x = arms.armR.rotation.x = -2.9;
+      arms.armL.rotation.z = 0.25;
+      arms.armR.rotation.z = -0.25;
     }
   }
 
@@ -264,10 +254,7 @@
         if (!p.alive) {
           setWanted(w0);
           feed('幫派分子倒下了');
-        } else {
-          p.state = 'walk';
-          p.fleeT = 0;
-        }
+        } else Object.assign(p, { state: 'walk', fleeT: 0 });
       };
       gang.push(p);
     }
@@ -357,29 +344,28 @@
       return;
     }
     if (!b && G.scene && window.THREE) {
-      b = beams[name] = makeBeacon(color, 80, 1.6);
-      // Match the original story beacon's proportions and opacity.
-      const { beam, core, ring } = b.userData;
-      beam.material.opacity = 0.32;
-      core.material.opacity = 0.55;
-      core.geometry.dispose();
-      core.geometry = new THREE.CylinderGeometry(0.35, 0.35, 80, 8, 1, true);
-      ring.geometry.dispose();
-      ring.geometry = new THREE.RingGeometry(2.2, 3, 36);
+      // Build each mesh once. Extra geometries advance Three's UUID RNG and change story rewards.
+      b = beams[name] = new THREE.Group();
+      const material = (color, opacity, side = THREE.DoubleSide) => new THREE.MeshBasicMaterial({
+        color, opacity, side, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+      });
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 80, 18, 1, true), material(color, 0.32));
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 80, 8, 1, true), material(0xffffff, 0.55, THREE.FrontSide));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(2.2, 3, 36), material(color, 0.65));
+      beam.position.y = core.position.y = 40;
+      ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.15;
-      ring.material.opacity = 0.65;
+      b.add(beam, core, ring);
+      b.userData = { beam, core, ring, mats: [beam.material, ring.material] };
       G.scene.add(b);
     }
     if (!b) return;
     b.visible = true;
     b.position.set(pos.x, groundAt(pos.x, pos.z), pos.z);
-    const m = b.userData.mats;
-    if (m[0].color.getHex() !== color) {
-      m[0].color.setHex(color);
-      m[1].color.setHex(color);
-    }
+    const { mats, ring } = b.userData;
+    if (mats[0].color.getHex() !== color) for (const mat of mats) mat.color.setHex(color);
     const sc = (scale || 1) * (1 + Math.sin(now() * 4) * 0.08);
-    b.userData.ring.scale.set(sc, sc, sc);
+    ring.scale.setScalar(sc);
     b.rotation.y += 0.02;
   }
 
@@ -440,13 +426,21 @@
 
   // --- mission factories & 8 campaign missions ---
   const distanceSq = ({ x, z }) => d2(P().pos.x, P().pos.z, x, z);
-  const reach = (r, foot) => ({ target }) => !target || ((!foot || onFoot()) && distanceSq(target) < r * r);
+  const within = (target, r) => !!target && distanceSq(target) < r * r;
   const distInfo = ({ target }) => target ? Math.round(Math.sqrt(distanceSq(target))) + ' m' : '';
   const vehDead = ({ data: { mv, mvName } }) => mv && (mv.dead || mv.hp <= 0) ? (mvName || '載具') + '被毀了' : null;
   const bankTarget = ({ data }) => data.bank ||= bankPos();
-  const hDoor = who => () => houseFor(who).door;
+  const homeDoor = () => houseFor('lucia').door;
   const gotoStep = (label, r, pos, { foot, enter, fail } = {}) => ({
-    label, type: 'goto', r, pos, enter, fail, check: reach(r, foot), info: distInfo
+    label, type: 'goto', r, pos, enter, fail, info: distInfo,
+    check: ({ target }) => !target || ((!foot || onFoot()) && within(target, r))
+  });
+  const areaStep = (label, r, key, type, dx, dz, setup) => gotoStep(label, r, c => c.data[key], {
+    enter({ data }) {
+      const sp = spawnPt('player');
+      data[key] = landIn(type, sp.x + (typeof dx === 'function' ? dx() : dx), sp.z + dz);
+      setup?.(data[key]);
+    }
   });
   const vehStep = (label, enter, { any, exact, info } = {}) => ({
     label, type: 'vehicle', enter, fail: vehDead, pos: c => c.data.mv?.pos || null,
@@ -471,14 +465,21 @@
     const ready = check || (c => inVeh(c.data.mv) || (!exactVeh && !c.data.mv));
     return {
       label, type: 'deliver', r, pos, enter, fail: vehDead,
-      check: c => !!c.target && ready(c) && distanceSq(c.target) < r * r,
+      check: c => within(c.target, r) && ready(c),
       info: info || (c => ready(c) ? distInfo(c) : backMsg)
     };
   }
+  const boatDelivery = (label, r, destination, options) => deliverStep(label, r, c => c.data.dst, {
+    enter({ data }) {
+      const { x, z } = data.mv?.pos || P().pos;
+      data.dst = destination(x, z, isBoat(data.mv));
+    },
+    ...options
+  });
   const holdStep = (label, secs, r, pos, extra) => ({
     label, type: 'hold', r, pos, enter: c => { c.data.hold = 0; },
     check: (c, dt) => {
-      const inside = !!(c.target && onFoot() && distanceSq(c.target) < r * r);
+      const inside = onFoot() && within(c.target, r);
       c.data.hold = inside ? c.data.hold + dt : Math.max(0, c.data.hold - dt * 2);
       extra?.(c, inside);
       return c.data.hold >= secs;
@@ -495,8 +496,8 @@
           const q = roadNear(P().pos.x + 6, P().pos.z + 6);
           Object.assign(c.data, { mv: spawnVeh('convertible', q), mvName: '車' });
         }, { any: true }),
-        gotoStep('開去安全屋', 7, hDoor('lucia'), { enter: () => say([['Jace', '那地方在水邊。別撞到會呼吸的東西。']]) }),
-        gotoStep('走到前門', 2.6, hDoor('lucia'), { foot: true })
+        gotoStep('開去安全屋', 7, homeDoor, { enter: () => say([['Jace', '那地方在水邊。別撞到會呼吸的東西。']]) }),
+        gotoStep('走到前門', 2.6, homeDoor, { foot: true })
       ]),
     mission('corner_store', '街角商店', 'jason', 400,
       [['Jace', '房租到期了，房東不收好心情。'], ['Luna', '所以我們得動點腦筋。'], ['Jace', '街角那間店。瞄準、保持冷靜，沒人會受傷。']],
@@ -530,21 +531,14 @@
           fail: vehDead
         }),
         vehStep('偷走那艘快艇', () => say([['Marisol', '鑰匙還插著。有錢人啊，真是的。']]), { exact: true }),
-        deliverStep('把它送到買家的碼頭', 12, c => c.data.dst, {
-          enter: c => {
-            const f = c.data.mv?.pos || P().pos;
-            c.data.dst = (isBoat(c.data.mv) && (waterIn('swamp') || waterIn('beach') || openWaterFar(f.x, f.z, 140))) || roadNear(f.x - 160, f.z + 60);
-          },
-          exactVeh: true, backMsg: '回到船上！'
-        })
+        boatDelivery('把它送到買家的碼頭', 12, (x, z, boat) =>
+          (boat && (waterIn('swamp') || waterIn('beach') || openWaterFar(x, z, 140))) || roadNear(x - 160, z + 60),
+          { exactVeh: true, backMsg: '回到船上！' })
       ]),
     mission('swamp_deal', '沼澤交易', 'jason', 1000,
       [['Big Teo', '把錢帶到我的小屋來。一個人來。順便帶點零食。'], ['Jace', '提歐，為什麼我覺得這是個圈套？'], ['Big Teo', '因為你疑心病太重啦，老兄。']],
       [['Jace', '提歐把我們賣給鱷魚幫了。真可愛。'], ['Luna', '那他就欠我們。還要加利息。']], [
-        gotoStep('開車前往沼澤小屋', 10, c => c.data.shack, { enter: c => {
-          const sp = spawnPt('player');
-          c.data.shack = landIn('swamp', sp.x - 170, sp.z + 150);
-        } }),
+        areaStep('開車前往沼澤小屋', 10, 'shack', 'swamp', -170, 150),
         killStep('撐過埋伏：幹掉鱷魚幫', 5, 24, 'shack', [['Gator Boy', '提歐說嗨！'], ['Jace', '他當然會。趴下！']]),
         escapeStep('離開沼澤', null, {
           r: 1, check: c => distanceSq(c.data.shack) > 12100,
@@ -562,7 +556,7 @@
           setWanted(Math.max(wanted(), 2));
           say([['Luna', '警報響了！誰會在重機上裝警報啊？！']]);
         }, { fail: vehDead }),
-        deliverStep('把重機騎回安全屋', 8, hDoor('lucia'), { backMsg: '回到重機上！' })
+        deliverStep('把重機騎回安全屋', 8, homeDoor, { backMsg: '回到重機上！' })
       ]),
     mission('inside_job', '內應', 'jason', 700,
       [['Nadia', '索拉拉聯邦銀行。金庫三週後升級。機會就是現在。'], ['Jace', '妳需要什麼？'], ['Nadia', '大廳的照片。裝得像觀光客，別裝得像你自己。']],
@@ -579,18 +573,12 @@
               emit('photoTaken', { pos: P().pos });
             }
           }),
-        gotoStep('把照片帶給露娜', 3, hDoor('lucia'), { foot: true, enter: () => say([['Jace', '拍到了。沒人多看我一眼。']]) })
+        gotoStep('把照片帶給露娜', 3, homeDoor, { foot: true, enter: () => say([['Jace', '拍到了。沒人多看我一眼。']]) })
       ], { fail: c => (c.step <= 1 && wanted() > 0 ? '你引起了銀行的注意' : null) }),
     mission('big_score', '大案子', 'lucia', 5000,
       [['Luna', '人馬在倉庫集合。傑斯開車，我負責講話。'], ['Jace', '妳總是在講話。'], ['Luna', '而且每次都有用。']],
       [['Jace', '我們辦到了。我們真的辦到了。'], ['Luna', '別大聲說出來。永遠別。']], [
-        gotoStep('到倉庫與夥伴會合', 8, c => c.data.ware, {
-          enter: c => {
-            const sp = spawnPt('player');
-            c.data.ware = landIn('industrial', sp.x + 90, sp.z - 140);
-            spawnCrew(c.data.ware.x + 3, c.data.ware.z + 3);
-          }
-        }),
+        areaStep('到倉庫與夥伴會合', 8, 'ware', 'industrial', 90, -140, q => spawnCrew(q.x + 3, q.z + 3)),
         {
           label: '切換到另一位角色（按 C）', type: 'switch', pos: () => null, check: c => c.data.switched,
           enter: c => {
@@ -614,10 +602,7 @@
     mission('finale', '索拉拉日出', 'jason', 10000,
       [['Big Teo', '聽說你們兩個發財了。鱷魚幫要分一杯羹。'], ['Jace', '又是提歐。海灘見，我們了結這件事。'], ['Luna', '然後我們就走。這次是真的。']],
       [['Luna', '太陽要升起來了。沒人在追我們。'], ['Jace', '感覺好怪。'], ['Luna', '習慣吧。歡迎來到我們的下半輩子。']], [
-        gotoStep('開車前往海灘決戰', 12, c => c.data.beach, { enter: c => {
-          const sp = spawnPt('player');
-          c.data.beach = landIn('beach', sp.x + (world()?.size || 600) * 0.4, sp.z);
-        } }),
+        areaStep('開車前往海灘決戰', 12, 'beach', 'beach', () => (world()?.size || 600) * 0.4, 0),
         killStep('解決提歐的人馬', 7, 26, 'beach', [['Big Teo', '沒什麼個人恩怨啦，老兄！'], ['Luna', '全都是個人恩怨。']]),
         vehStep('上逃亡用的船', c => {
           if (wanted() < 2) setWanted(2);
@@ -625,13 +610,9 @@
           c.data.mv = (w && spawnVeh('boat', w)) || spawnVeh('sports', roadNear(b.x + 10, b.z + 10));
           c.data.mvName = '逃脫載具';
         }, { info: true }),
-        deliverStep('駛向日出', 15, c => c.data.dst, {
-          enter: c => {
-            const f = c.data.mv?.pos || P().pos;
-            c.data.dst = (isBoat(c.data.mv) && openWaterFar(f.x, f.z, 120)) || roadNear(f.x + 150, f.z - 120, 100);
-          },
-          check: () => wanted() <= 2, info: c => (wanted() > 2 ? '先降低通緝等級' : distInfo(c))
-        })
+        boatDelivery('駛向日出', 15, (x, z, boat) =>
+          (boat && openWaterFar(x, z, 120)) || roadNear(x + 150, z - 120, 100),
+          { check: () => wanted() <= 2, info: c => (wanted() > 2 ? '先降低通緝等級' : distInfo(c)) })
       ])
   ];
   const BY_ID = Object.create(null);
@@ -647,10 +628,11 @@
   const availM = m => !!(m && (story.completed.includes(m.id) || nextM() === m));
   function switchTo(id) {
     for (const fn of ['switchCharacter', 'switchTo', 'setCharacter']) {
-      if (typeof G.player?.[fn] === 'function') { try {
+      if (typeof G.player?.[fn] !== 'function') continue;
+      try {
         G.player[fn](id, { force: true });
         return true;
-      } catch {} }
+      } catch {}
     }
     return false;
   }
@@ -661,8 +643,7 @@
     safe(() => setBeam('obj', null));
   }
   function cleanupRun(passed) {
-    safe(() => clearPeds(gang));
-    safe(() => clearPeds(crew));
+    for (const group of [gang, crew]) safe(() => clearPeds(group));
     const mv = run?.data?.mv;
     if (mv && !passed && mv.driver !== 'player') safe(() => {
       rmEnt('vehicles', mv);
@@ -675,18 +656,8 @@
     const note = '已安全中止異常任務避免卡死';
     if (G.reportError) G.reportError('story:mission', err, note);
     else console.error('[story:mission]', err);
-    const id = run?.def?.id || null, title = run?.def?.title || '';
-    pendFail = null;
-    rob = null;
-    if (S()) S().robbery = null;
-    try { cleanupRun(false); } catch { resetRun(); }
-    markCd = now() + 4;
-    if (id) {
-      story.failed = { id, reason: note };
-      retryAt = now() + 15;
-      safe(() => banner('任務異常已中止', title ? title + ' - 已安全恢復自由行動' : '已安全恢復自由行動', '#ff4455'));
-      safe(() => emit('missionFailed', { reason: note, id, title }));
-    } else safe(() => feed(note));
+    endRob();
+    failMission(note, true);
   }
   function startMission(id) {
     const m = resolveM(id);
@@ -732,43 +703,49 @@
     if (run.step) emit('missionStep', { id: def.id, step: run.step, label: next.label });
   }
   function passMission() {
-    if (!run) return;
-    try {
-      const m = run.def, reward = m.reward;
-      cleanupRun(true);
-      if (!story.completed.includes(m.id)) story.completed.push(m.id);
-      stats.missionsDone++;
-      addMoney(reward);
-      say(m.outro || []);
-      banner('任務完成', m.title + '  +$' + reward, '#ffd23c');
-      emit('missionComplete', { reward, id: m.id, title: m.title, story: true });
-      post(m.contact === 'jason' ? 'jason' : 'lucia', pick([
-        '又是平凡的一天，又搞定一件「' + m.title + '」。#索拉拉生活',
-        '今天的事不能說。但我可以確認進行得非常順利。#' + m.id.replace(/_/g, ''),
-        '顯化。執行。「' + m.title + '」完成。#蜂群'
-      ]), 'mission');
-      if (m.id === 'finale' && !story.storyComplete) {
-        story.storyComplete = true;
-        emit('storyComplete', {});
-        post('news', '有人目擊兩名神秘人物在日出時乘船離去。警方本週第九次表示「無可奉告」。', 'finale');
-        banner('索拉拉蜂群', '故事完結 - 感謝遊玩', '#ff4fa3');
-      }
-      save(true);
-    } catch (err) { recoverMission(err); }
+    const m = run.def, reward = m.reward;
+    cleanupRun(true);
+    if (!story.completed.includes(m.id)) story.completed.push(m.id);
+    stats.missionsDone++;
+    addMoney(reward);
+    say(m.outro || []);
+    banner('任務完成', m.title + '  +$' + reward, '#ffd23c');
+    emit('missionComplete', { reward, id: m.id, title: m.title, story: true });
+    post(m.contact === 'jason' ? 'jason' : 'lucia', pick([
+      '又是平凡的一天，又搞定一件「' + m.title + '」。#索拉拉生活',
+      '今天的事不能說。但我可以確認進行得非常順利。#' + m.id.replace(/_/g, ''),
+      '顯化。執行。「' + m.title + '」完成。#蜂群'
+    ]), 'mission');
+    if (m.id === 'finale' && !story.storyComplete) {
+      story.storyComplete = true;
+      emit('storyComplete', {});
+      post('news', '有人目擊兩名神秘人物在日出時乘船離去。警方本週第九次表示「無可奉告」。', 'finale');
+      banner('索拉拉蜂群', '故事完結 - 感謝遊玩', '#ff4fa3');
+    }
+    save(true);
   }
-  function failMission(reason) {
-    if (!run) return;
-    const { id, title } = run.def;
+  function failMission(reason, recovering = false) {
+    if (!run && !recovering) return;
+    const { id, title } = run?.def || {};
     pendFail = null;
-    cleanupRun(false);
+    try { cleanupRun(false); } catch (err) {
+      if (!recovering) throw err;
+      resetRun();
+    }
+    markCd = now() + 4;
+    if (!id) return safe(() => feed(reason));
     story.failed = { id, reason };
     retryAt = now() + 15;
-    markCd = now() + 4;
-    banner('任務失敗', reason, '#ff4455');
-    emit('missionFailed', { reason, id, title });
+    if (recovering) {
+      safe(() => banner('任務異常已中止', (title ? title + ' - ' : '') + '已安全恢復自由行動', '#ff4455'));
+      safe(() => emit('missionFailed', { reason, id, title }));
+    } else {
+      banner('任務失敗', reason, '#ff4455');
+      emit('missionFailed', { reason, id, title });
+    }
   }
   const retry = () => (story.failed && P().alive !== false ? startMission(story.failed.id) : false);
-  const abortMission = () => { if (run) failMission('任務已放棄'); };
+  const abortMission = () => failMission('任務已放棄');
 
   function updateMission(dt) {
     if (!run) return;
@@ -804,7 +781,7 @@
   let rob = null;
   const endRob = () => {
     rob = null;
-    S().robbery = null;
+    if (S()) S().robbery = null;
   };
   const aiming = () => !!(G.player?.aiming || G.input?.rightDown);
   const armed = () => {
@@ -874,6 +851,7 @@
     }
   }
   function nearestDoor() {
+    if (!onFoot()) return null;
     let best = null, limit = 3.2 ** 2;
     for (const [kind, places] of [['shop', shops], ['house', houses]]) {
       for (const o of places) {
@@ -885,12 +863,13 @@
     }
     return best;
   }
+  const canRetry = () => story.failed && !run && now() < retryAt;
   function computePrompt() {
     const st = S();
     if ((!st.running && st.running !== undefined) || P().alive === false) return null;
     if (rob) return rob.phase === 'bag' ? '待在附近，正在裝錢' : '持續瞄準店員';
-    if (story.failed && !run && now() < retryAt) return 'G  重試任務：' + (BY_ID[story.failed.id] || {}).title;
-    const n = onFoot() ? nearestDoor() : null;
+    if (canRetry()) return 'G  重試任務：' + BY_ID[story.failed.id]?.title;
+    const n = nearestDoor();
     if (!n) return null;
     if (n.kind === 'house') return wanted() > 0 ? '先甩掉警察才能使用安全屋' : 'G  存檔 / 睡覺 - ' + hName(n.o);
     const s = n.o, inf = SHOP_INFO[s.type] || {};
@@ -898,8 +877,8 @@
   }
   function interact() {
     if (P().alive === false) return false;
-    const n = onFoot() ? nearestDoor() : null;
-    if (!n) return story.failed && !run && now() < retryAt ? retry() : false;
+    const n = nearestDoor();
+    if (!n) return canRetry() ? retry() : false;
     if (n.kind === 'shop') return buyAt(n.o);
     if (wanted() > 0) return reject('先甩掉警察');
     const st = S();
@@ -999,33 +978,31 @@
     if (run) pendFail = reason;
     endRob();
   }
-  function hookEvents() {
-    bindEvents(unsubs, [
-      ['pedKilled', d => {
-        if (d?.ped?.role === 'clerk') feed('店員死了。幹得真好。');
-        stats.kills++;
-      }],
-      ['copKilled', () => { stats.kills++; }],
-      ['wantedChanged', d => {
-        const l = d?.level || 0;
-        if (l > stats.wantedMax) stats.wantedMax = l;
-        if (l >= 4 && !run && Math.random() < 0.5) post('cops', '各單位前往處理 ' + l + ' 星通緝事件。請別再問我們是不是「蜂群」幹的。', 'chaos');
-      }],
-      ['playerDied', () => interrupt('你死了')],
-      ['busted', () => interrupt('你被逮捕了')],
-      ['characterSwitched', d => {
-        if (d?.id) story.lastChar = d.id;
-        if (run?.def.steps[run.step]?.type === 'switch') run.data.switched = true;
-        if (!run && Math.random() < 0.35) drama();
-      }],
-      ['start', () => {
-        if (!loaded) return;
-        if (loaded.current && G.player?.characters && curChar() !== loaded.current) switchTo(loaded.current);
-        for (const k in story.outfits) safe(() => G.player?.setOutfit?.(story.outfits[k], k));
-        feed('已讀取存檔 - 主線任務 ' + story.completed.length + '/' + MISSIONS.length);
-      }]
-    ]);
-  }
+  const listeners = [
+    ['pedKilled', d => {
+      if (d?.ped?.role === 'clerk') feed('店員死了。幹得真好。');
+      stats.kills++;
+    }],
+    ['copKilled', () => { stats.kills++; }],
+    ['wantedChanged', d => {
+      const l = d?.level || 0;
+      if (l > stats.wantedMax) stats.wantedMax = l;
+      if (l >= 4 && !run && Math.random() < 0.5) post('cops', '各單位前往處理 ' + l + ' 星通緝事件。請別再問我們是不是「蜂群」幹的。', 'chaos');
+    }],
+    ['playerDied', () => interrupt('你死了')],
+    ['busted', () => interrupt('你被逮捕了')],
+    ['characterSwitched', d => {
+      if (d?.id) story.lastChar = d.id;
+      if (run?.def.steps[run.step]?.type === 'switch') run.data.switched = true;
+      if (!run && Math.random() < 0.35) drama();
+    }],
+    ['start', () => {
+      if (!loaded) return;
+      if (loaded.current && G.player?.characters && curChar() !== loaded.current) switchTo(loaded.current);
+      for (const k in story.outfits) safe(() => G.player?.setOutfit?.(story.outfits[k], k));
+      feed('已讀取存檔 - 主線任務 ' + story.completed.length + '/' + MISSIONS.length);
+    }]
+  ];
   function init() {
     const st = S();
     if (!inited) {
@@ -1035,7 +1012,7 @@
     // Reconnect listeners without reloading a save or resetting the active step and switch lock.
     Object.assign(st, { story, stats });
     if (!inited) syncWorldPlaces();
-    hookEvents();
+    bindEvents(unsubs, listeners);
     if (!inited) load();
     inited = true;
   }
@@ -1054,13 +1031,11 @@
     if (!P()?.pos) return;
     stats.timePlayed += dt;
     const v = P().vehicle;
-    if (v?.pos) {
-      if (lastVP?.v === v) {
-        const dd = Math.sqrt(d2(v.pos.x, v.pos.z, lastVP.x, lastVP.z));
-        if (dd < 20) stats.distanceDriven += dd;
-      }
-      lastVP = { v, x: v.pos.x, z: v.pos.z };
-    } else lastVP = null;
+    if (v?.pos && lastVP?.v === v) {
+      const dd = Math.sqrt(d2(v.pos.x, v.pos.z, lastVP.x, lastVP.z));
+      if (dd < 20) stats.distanceDriven += dd;
+    }
+    lastVP = v?.pos ? { v, x: v.pos.x, z: v.pos.z } : null;
     if (wanted() > stats.wantedMax) stats.wantedMax = wanted();
     updateClerks(dt);
     updateGangAndCrew(dt);
@@ -1069,13 +1044,11 @@
     updateDialogue(dt);
 
     const cm = contactMarker();
-    if (cm) {
-      setBeam('contact', cm, cm.m.contact === 'jason' ? 0x4fa3ff : 0xff4fa3, 0.7);
-      if (onFoot() && now() > markCd && distanceSq(cm) < 2.6 ** 2) {
-        markCd = now() + 3;
-        if (!startMission(cm.m.id) && wanted() > 0) feed('先甩掉警察');
-      }
-    } else setBeam('contact', null);
+    setBeam('contact', cm, cm?.m.contact === 'jason' ? 0x4fa3ff : 0xff4fa3, 0.7);
+    if (cm && onFoot() && now() > markCd && within(cm, 2.6)) {
+      markCd = now() + 3;
+      if (!startMission(cm.m.id) && wanted() > 0) feed('先甩掉警察');
+    }
 
     const keys = G.input?.keys, kc = !!keys?.KeyC, g = !!keys?.KeyG;
     if (kc && !keyCPrev && run?.def.steps[run.step]?.type === 'switch' && !G.player?.characters) run.data.switched = true;
