@@ -74,6 +74,9 @@
     if (o.d !== undefined) p.d = o.d | 0;
     return p;
   }
+  const poseLimits = { pitch: [-1, .8], bank: [-.95, .95], rotorSpeed: [0, 1], thr: [0, 1], gY: [-20000, 20000] };
+  const poseKeys = Object.keys(poseLimits);
+  const poseValue = (value, key) => Number.isFinite(value) ? r2(clamp(value, ...poseLimits[key])) : undefined;
   const recent = (p, age) => p.samples[(p._head + BUF - age - 1) % BUF];
   function applyState(p, s, time) {
     if (s.p?.length >= 3) {
@@ -102,7 +105,8 @@
     p.veh ||= {};
     p.veh.of = v.of | 0;
     p.veh.seat = v.of ? clamp(v.seat | 0, 1, 3) : 0;
-    for (const key of ['pitch', 'bank', 'rotorSpeed', 'thr', 'gY']) p.veh[key] = p.pose[key] = num(v[key]);
+    // Clear previous samples without overriding the visual's legacy defaults with zero.
+    for (const key of poseKeys) p.veh[key] = p.pose[key] = poseValue(v[key], key);
     p.veh.roof = !!v.roof;
     p.veh.ty = typeof v.ty === 'string' && /^[a-zA-Z0-9_-]{1,16}$/.test(v.ty) &&
       !Object.hasOwn(Object.prototype, v.ty) ? v.ty : 'sedan';
@@ -305,7 +309,8 @@
     m.position.copy(p.pos);
     if (m.rotation.y !== p.yaw) m.rotation.y = p.yaw;
     if (driving) {
-      if (p.dist < 120) {
+      const spec = G.vehicle?.specs?.[p.veh.ty];
+      if (p.dist < 120 || spec?.air || spec?.heli) {
         av.update(dt, p.pose);
         if (shadows !== p._sh) av.setShadows?.(shadows);
         p._sh = shadows;
@@ -459,8 +464,9 @@
       hp: Math.round(clamp(num(+st.hp, 100), 0, 100)),
       veh: v ? {
         ...(v === ride?.proxy ? { of: ride.id, seat: ride.seat } : {}),
-        pitch: r2(num(v.pAng)), bank: r2(num(v.bank)), rotorSpeed: r2(num(v.rotorSpeed)),
-        thr: r2(num(v.thr)), gY: r2(num(v.gY)), roof: !!v.roof,
+        pitch: poseValue(v.pAng, 'pitch'), bank: poseValue(v.bank, 'bank'),
+        rotorSpeed: poseValue(v.rotorSpeed, 'rotorSpeed'), thr: poseValue(v.thr, 'thr'),
+        gY: poseValue(v.gY, 'gY'), roof: !!v.roof,
         ty: v.type || 'sedan', c: (v.color | 0) || 0xcc2222, y: yaw,
         sp: r2(num(v.speed)), ln: r2(num(v.lean)), st: r2(clamp(num(v.steerSm ?? v.control?.steer), -1, 1))
       } : null

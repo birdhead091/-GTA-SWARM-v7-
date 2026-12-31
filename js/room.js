@@ -108,6 +108,9 @@
   function num(v, lo, hi, d) { return typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; }
   function r2(v) { return Math.round(v * 100) / 100; }
   function r2n(v, lo, hi, d) { return r2(num(v, lo, hi, d)); }
+  function optionalPose(v, lo, hi) {
+    return Number.isFinite(v) ? r2n(v, lo, hi) : undefined;
+  }
   function intn(v, lo, hi, d) { return Math.floor(num(v, lo, hi, d)); }
   function vec3(a, lim) {
     if (!Array.isArray(a) || a.length < 3) return null;
@@ -144,8 +147,8 @@
           s.veh = {
             ty:wpStr(v.ty) || 'car', c:intn(v.c,0,0xffffff,0), y:r2n(v.y,-1000,1000,s.yaw),
             sp:r2n(v.sp,-500,500,0), ln:r2n(v.ln,-10,10,0), st:r2n(v.st,-1,1,0),
-            pitch:r2n(v.pitch,-2,2,0), bank:r2n(v.bank,-2,2,0), rotorSpeed:r2n(v.rotorSpeed,0,1,0),
-            thr:r2n(v.thr,0,1,0), gY:r2n(v.gY,-20000,20000,0), roof:!!v.roof
+            pitch:optionalPose(v.pitch,-1,.8), bank:optionalPose(v.bank,-.95,.95), rotorSpeed:optionalPose(v.rotorSpeed,0,1),
+            thr:optionalPose(v.thr,0,1), gY:optionalPose(v.gY,-20000,20000), roof:!!v.roof
           };
         }
       }
