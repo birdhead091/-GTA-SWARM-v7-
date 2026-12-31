@@ -11,7 +11,7 @@
   'use strict';
   const Game = window.Game;
   Game.state.vehicles ||= [];
-  const { clamp, rand: rnd, lerp, s2l, pick, bindEvents } = Game.u;
+  const { clamp, rand: rnd, lerp, num, s2l, pick, bindEvents } = Game.u;
   const { makeCanvas, makeRadialTex, disposeObj } = Game.gfx;
   const { groundAt, surfaceAt, waterLevel, isWater: waterAt } = Game.wq;
   const { sin, cos, abs, min, max, sqrt, PI } = Math;
@@ -3193,8 +3193,8 @@
       mesh: info.group, type, info,
       update(dt, pose) {
         if (disposed) return;
-        const speed = +pose?.speed || 0, steer = +pose?.steer || 0;
-        if (!(dt > 0)) dt = 0;
+        const speed = num(+pose?.speed), steer = num(+pose?.steer);
+        if (!(dt > 0) || !Number.isFinite(dt)) dt = 0;
         elapsed += dt;
         rotation += speed * dt / s.wr;
         turnWheels(info, rotation, steer, speed);
@@ -3206,9 +3206,18 @@
           bg.rotation.x = sin(elapsed * 1.6 + phase) * .02 - min(.08, abs(speed) * .003);
           bg.rotation.z = sin(elapsed * 1.3 + phase * 2) * .03;
         } else if (s.heli || s.air) {
-          bg.rotation.x = s.heli ? clamp(speed * .0042, -.1, .2) : clamp(-(+pose?.pitch || 0), -.7, .7);
-          bg.rotation.z = s.heli ? clamp(-steer * speed * .004, -.24, .24) : clamp(-steer * .7, -.7, .7);
-          spinRotor(info, dt, 1);
+          const rotor = clamp(num(pose?.rotorSpeed, 1), 0, 1);
+          if (s.air) {
+            // The wire carries pAng and bank, opposite to body X and Z.
+            bg.rotation.x = -clamp(num(pose?.pitch), -1, .8);
+            bg.rotation.z = -clamp(num(pose?.bank, clamp(steer, -1, 1) * .7), -.95, .95);
+          } else {
+            // Helicopters do not send the local spring angles or lateral slip.
+            const flying = rotor > .6 && (!Number.isFinite(pose?.gY) || info.group.position.y - pose.gY > .4);
+            bg.rotation.x = flying ? clamp(speed * .0042, -.1, .2) : 0;
+            bg.rotation.z = flying ? clamp(-steer * speed * .004, -.24, .24) : 0;
+          }
+          spinRotor(info, dt, rotor);
         } else bg.rotation.z = clamp(-steer * speed * .0025, -.06, .06);
         refreshEnvIntensity();
         syncRemote(vis);

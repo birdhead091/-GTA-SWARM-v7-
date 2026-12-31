@@ -48,6 +48,45 @@ for (const type of a.types) {
   model.update(.1, { speed: 10, steer: .2 });
   model.dispose();
 }
+
+// Remote fixed wings use the transmitted angles, even while counter-steering.
+const close = (x, expected) => assert(Math.abs(x - expected) < 1e-8, x + ' vs ' + expected);
+for (const type of ['plane', 'jet']) {
+  const model = a.createVisual(type);
+  const { bodyG, rotorG } = model.info;
+  model.update(.1, { pitch: -.88, bank: .91, steer: -1, rotorSpeed: .25 });
+  close(bodyG.rotation.x, .88);
+  close(bodyG.rotation.z, -.91);
+  model.update(.1, { pitch: 0, bank: 0, steer: 1, rotorSpeed: 0 });
+  close(bodyG.rotation.x, 0);
+  close(bodyG.rotation.z, 0);
+  if (type === 'plane') close(rotorG.rotation.z, 1.2);
+  model.update(.1, { pitch: 2, bank: -2 });
+  close(bodyG.rotation.x, -.8);
+  close(bodyG.rotation.z, .95);
+  model.update(.1, { pitch: Infinity, bank: NaN, steer: .5 });
+  close(bodyG.rotation.x, 0);
+  close(bodyG.rotation.z, -.35);
+  model.dispose();
+}
+const heli = a.createVisual('helicopter');
+const { rotorG, tailG, bodyG } = heli.info;
+heli.mesh.position.y = 10;
+for (const rotorSpeed of [0, .25, 1.2, .5, 0, -1]) {
+  heli.update(.1, { rotorSpeed, speed: 20, steer: .5, gY: 10 });
+  close(bodyG.rotation.x, 0);
+  close(bodyG.rotation.z, 0);
+}
+close(rotorG.rotation.y, 34 * .175);
+close(tailG.rotation.x, 55 * .175);
+heli.update(.1, { speed: 20, steer: .5 }); // legacy pose
+close(bodyG.rotation.x, .084);
+close(bodyG.rotation.z, -.04);
+close(rotorG.rotation.y, 34 * .275);
+heli.dispose();
+heli.update(.1, { rotorSpeed: 1 });
+close(rotorG.rotation.y, 34 * .275);
+
 for (const type of ['helicopter', 'plane', 'jet']) {
   const v = state.vehicles.find(v => v.type === type && v.seeded);
   assert(v, type);
