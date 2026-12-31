@@ -403,7 +403,7 @@
 
   function propGeometry(palette, pieces) {
     const geometry = new THREE.BufferGeometry();
-    const positions = [], normals = [], colors = [], indices = [];
+    const positions = [], normals = [], colors = [];
     const transform = new THREE.Matrix4();
     const groups = [[], [], []];
     for (const [slot, width, height, depth, y, z, segments] of pieces) {
@@ -419,11 +419,7 @@
         colors.push(color.r, color.g, color.b);
       }
     }
-    groups.forEach((group, slot) => {
-      if (group.length) geometry.addGroup(indices.length, group.length, slot);
-      indices.push(...group);
-    });
-    geometry.setIndex(indices);
+    G.charRig.setGroupedIndex(geometry, groups);
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));

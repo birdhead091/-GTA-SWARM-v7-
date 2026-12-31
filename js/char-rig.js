@@ -3,7 +3,6 @@
   'use strict';
   var G = root.Game = root.Game || {}, T = root.THREE || (typeof THREE!=='undefined' && THREE);
   var slots = ['skin','eye','hair','cotton','denim','leather','fabric','metal'];
-  var NPC_PBR = [[.64,0],[.26,0],[.56,.05],[.88,0],[.92,0],[.78,.04],[.92,.03],[.26,.88]];
   var tau = 2*Math.PI, sin = Math.sin, cos = Math.cos;
   // Shoulder: torso/clavicle/arm. Hip pairs use ONLY the ipsilateral thigh.
   var JOINT_PROFILES = {
@@ -105,14 +104,19 @@
     }
     return i;
   };
+  // Keep material slots stable even when some groups are empty.
+  function setGroupedIndex(geometry, groups) {
+    const indices = [];
+    groups.forEach((faces, slot) => {
+      if (!faces.length) return;
+      geometry.addGroup(indices.length, faces.length, slot);
+      for (let i = 0; i < faces.length; i++) indices.push(faces[i]);
+    });
+    geometry.setIndex(indices);
+    return indices;
+  }
   RigBuilder.prototype.build=function () {
-    var g=new T.BufferGeometry(), idx=[], i, j, k;
-    for (k=0;k<this.faces.length;k++) {
-      var f=this.faces[k];
-      if (f.length) g.addGroup(idx.length,f.length,k);
-      for (i=0;i<f.length;i++) idx.push(f[i]);
-    }
-    g.setIndex(idx);
+    var g=new T.BufferGeometry(), idx=setGroupedIndex(g,this.faces), i, j, k;
     var sizes={position:3,uv:2,color:3,skinThin:1,skinIndex:4,skinWeight:4};
     for (var key in sizes) {
       var A=key==='skinIndex'?Uint16Array:Float32Array;
@@ -524,7 +528,7 @@
     ctx.putImageData(pixels,0,0);
     return ctx.canvas;
   }
-  var maps, cache=[], npcCache=[], low=!!(G.settings && G.settings.quality==='low'), env=1;
+  var maps, cache=[], low=!!(G.settings && G.settings.quality==='low'), env=1;
   function createMaps() {
     var height=new Float32Array(65536), seed=17;
     for (var i=0;i<height.length;i++) {
@@ -572,10 +576,6 @@
       m.envMapIntensity=intensities[i]*env;
     });
   }
-  function tuneNpc(m) {
-    if (m.normalScale) m.normalScale.setScalar(low?0:1);
-    m.envMapIntensity=env;
-  }
   function getMaterials(skinned) {
     var key=+!!skinned;
     if (cache[key]) return cache[key];
@@ -593,51 +593,13 @@
     tune(set);
     return cache[key]=set;
   }
-  function getNpcMaterial(skinned) {
-    var key=+!!skinned;
-    if (npcCache[key]) return npcCache[key];
-    var m=new T.MeshStandardMaterial({name:'npc-unified',skinning:!!skinned,vertexColors:true,
-      roughness:1.0,metalness:1.0,side:T.DoubleSide});
-    m.onBeforeCompile=function (s) {
-      var vs=s.vertexShader, fs=s.fragmentShader;
-      if (vs && vs.indexOf('#include <begin_vertex>')>=0) {
-        s.vertexShader='attribute vec2 npcMat;\nvarying vec2 vNpcMat;\n'+
-          vs.replace('#include <begin_vertex>','#include <begin_vertex>\nvNpcMat = npcMat;');
-      }
-      if (fs && fs.indexOf('#include <roughnessmap_fragment>')>=0 && fs.indexOf('#include <metalnessmap_fragment>')>=0) {
-        s.fragmentShader='varying vec2 vNpcMat;\n'+fs
-          .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor *= vNpcMat.x;')
-          .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor *= vNpcMat.y;');
-      }
-    };
-    m.customProgramCacheKey=function () { return 'npc-pbr-r128-v1'; };
-    tuneNpc(m);
-    return npcCache[key]=m;
-  }
-  function bakeNpcGeo(geo) {
-    var arr=new Float32Array(geo.attributes.position.count*2);
-    var groups=geo.groups, idx=geo.index && geo.index.array, i, j;
-    for (i=0;i<groups.length;i++) {
-      var gr=groups[i], pair=NPC_PBR[gr.materialIndex] || NPC_PBR[0];
-      for (j=gr.start;j<gr.start+gr.count;j++) {
-        var vi=(idx?idx[j]:j)*2;
-        arr[vi]=pair[0];
-        arr[vi+1]=pair[1];
-      }
-    }
-    geo.setAttribute('npcMat',new T.Float32BufferAttribute(arr,2));
-    geo.clearGroups();
-    return geo;
-  }
   function setQuality(value) {
     low=typeof value==='string'?value==='low':!!value;
     cache.forEach(tune);
-    npcCache.forEach(tuneNpc);
   }
   function syncEnvIntensity(value) {
     env=value;
     cache.forEach(tune);
-    npcCache.forEach(tuneNpc);
   }
   function settings(s) { setQuality((s || G.settings || {}).quality==='low'); }
   if (G.charRig && G.charRig.unsubscribe) G.charRig.unsubscribe();
@@ -645,12 +607,13 @@
   G.charRig={
     unsubscribe:typeof unsub==='function'?unsub:function () { if (G.off) G.off('settingsChanged',settings); },
     slots:slots,JOINT_PROFILES:JOINT_PROFILES,RigBuilder:RigBuilder,
+    setGroupedIndex,
     createBuilder:function (max) { return new RigBuilder(max); },
     loftTube:loftTube,smoothBlendWeight:smoothBlendWeight,normalizeInfluences:normalizeInfluences,
     normalizeWeights:normalizeWeights,paintSlots:paintSlots,recolorRegion:recolorRegion,
     ensureUniqueColors:ensureUniqueColors,addSculptedHead:addSculptedHead,addLayeredHair:addLayeredHair,
     addPonytail:addPonytail,addArticulatedHand:addArticulatedHand,addSculptedFoot:addSculptedFoot,
-    installSkin128:installSkin128,getMaterials:getMaterials,getNpcMaterial:getNpcMaterial,
-    bakeNpcGeo:bakeNpcGeo,setQuality:setQuality,syncEnvIntensity:syncEnvIntensity
+    installSkin128:installSkin128,getMaterials:getMaterials,
+    setQuality:setQuality,syncEnvIntensity:syncEnvIntensity
   };
 })(typeof window==='undefined'?globalThis:window);
