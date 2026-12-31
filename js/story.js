@@ -336,6 +336,27 @@
   const inVeh = v => !!(v && P().vehicle === v);
   const isBoat = v => !!v && (safe(() => G.vehicle?.isBoat?.(v.type)) ?? v.type === 'boat');
 
+  // Keep mesh construction order stable: Three UUIDs consume gameplay RNG.
+  G.gfx.missionBeacon = function (color, sideJob = false) {
+    if (!window.THREE || !G.scene) return null;
+    const group = new THREE.Group(), height = sideJob ? 90 : 80;
+    const material = (color, opacity, side = THREE.DoubleSide) => new THREE.MeshBasicMaterial({
+      color, opacity, side, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
+    });
+    const cylinder = (radius, segments) => new THREE.CylinderGeometry(radius, radius, height, segments, 1, true);
+    const beam = new THREE.Mesh(cylinder(sideJob ? 2.2 : 1.6, sideJob ? 20 : 18), material(color, sideJob ? 0.35 : 0.32));
+    const core = new THREE.Mesh(cylinder(sideJob ? 0.5 : 0.35, 8), material(0xffffff, sideJob ? 0.6 : 0.55, THREE.FrontSide));
+    const ring = new THREE.Mesh(sideJob ? new THREE.RingGeometry(6, 8, 40) : new THREE.RingGeometry(2.2, 3, 36),
+      material(color, sideJob ? 0.6 : 0.65));
+    beam.position.y = core.position.y = height / 2;
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = sideJob ? 0.2 : 0.15;
+    group.add(beam, core, ring);
+    group.userData = { beam, core, ring, mats: [beam.material, ring.material] };
+    G.scene.add(group);
+    return group;
+  };
+
   const beams = {};
   function setBeam(name, pos, color, scale) {
     let b = beams[name];
@@ -343,22 +364,7 @@
       if (b) b.visible = false;
       return;
     }
-    if (!b && G.scene && window.THREE) {
-      // Build each mesh once. Extra geometries advance Three's UUID RNG and change story rewards.
-      b = beams[name] = new THREE.Group();
-      const material = (color, opacity, side = THREE.DoubleSide) => new THREE.MeshBasicMaterial({
-        color, opacity, side, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
-      });
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 80, 18, 1, true), material(color, 0.32));
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 80, 8, 1, true), material(0xffffff, 0.55, THREE.FrontSide));
-      const ring = new THREE.Mesh(new THREE.RingGeometry(2.2, 3, 36), material(color, 0.65));
-      beam.position.y = core.position.y = 40;
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.15;
-      b.add(beam, core, ring);
-      b.userData = { beam, core, ring, mats: [beam.material, ring.material] };
-      G.scene.add(b);
-    }
+    if (!b) b = beams[name] = G.gfx.missionBeacon(color);
     if (!b) return;
     b.visible = true;
     b.position.set(pos.x, groundAt(pos.x, pos.z), pos.z);

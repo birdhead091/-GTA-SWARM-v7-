@@ -243,6 +243,9 @@
   );
   function buildDOM() {
     root = uiRoot();
+    const slots = (...ids) => ids.map(id => `<div id="ui-${id}"></div>`).join('');
+    const button = (cls, name, label) =>
+      `<button class="ui-${cls}" data-ref="${name}Btn">${label}</button>`;
     const roomButton = (action, label, extra = '', ref = 'mp' + action) =>
       `<button id="ui-mp-${action.toLowerCase()}" class="ui-mbtn mp-btn${extra}" data-ref="${ref}">${label}</button>`;
     const icon = (letter, color, label) => `<div><b style="background:${color}">${letter}</b>${label}</div>`;
@@ -268,10 +271,10 @@
           </div>
           <div id="ui-sub">歡迎來到索拉拉</div>
           <div id="ui-menu" class="wait">
-            <button class="ui-mbtn" data-ref="contBtn">繼續遊戲</button>
-            <button class="ui-mbtn" data-ref="newBtn">新遊戲</button>
-            <button class="ui-mbtn" data-ref="mpBtn">多人連線</button>
-            <button class="ui-mbtn ghost" data-ref="ctlBtn">操作說明</button>
+            ${button('mbtn', 'cont', '繼續遊戲')}
+            ${button('mbtn', 'new', '新遊戲')}
+            ${button('mbtn', 'mp', '多人連線')}
+            ${button('mbtn ghost', 'ctl', '操作說明')}
           </div>
           <div id="ui-mp" data-ref="mpPanel">
             <div class="mp-title">多人連線</div>
@@ -388,21 +391,14 @@
         </div>
         <div id="ui-speedp" class="ui-panel ui-shadow" data-ref="spanel"><div id="ui-speed">0<small>km/h</small></div></div>
         <div id="ui-arrow"><svg viewBox="0 0 44 44"><path d="M22 3 L38 38 L22 30 L6 38 Z" fill="#ffd14f" stroke="#fff3c0" stroke-width="2" stroke-linejoin="round"/></svg></div>
-        <div id="ui-adist"></div>
-        <div id="ui-cross"></div>
-        <div id="ui-hit"></div>
+        ${slots('adist', 'cross', 'hit')}
         <div id="ui-prompt">按 <b>F</b> 上車</div>
         <div id="ui-iprompt"></div>
         <div id="ui-rob">
           <div class="lbl" data-ref="robLbl">搶劫</div>
           <div class="bar"><div class="fill" data-ref="robFill"></div></div>
         </div>
-        <div id="ui-subs"></div>
-        <div id="ui-banner"></div>
-        <div id="ui-radio"></div>
-        <div id="ui-feed"></div>
-        <div id="ui-toasts"></div>
-        <div id="ui-fps"></div>
+        ${slots('subs', 'banner', 'radio', 'feed', 'toasts', 'fps')}
         <div id="ui-wheel">
           <div class="slo">子彈時間</div>
           <canvas data-ref="wheelCv" width="460" height="460"></canvas>
@@ -437,8 +433,8 @@
       <div id="ui-pause">
         <div class="ui-pbox">
           <h2>暫停</h2>
-          <button class="ui-pbtn" data-ref="resumeBtn">繼續遊戲</button>
-          <button class="ui-pbtn alt" data-ref="gfxBtn">畫質：高</button>
+          ${button('pbtn', 'resume', '繼續遊戲')}
+          ${button('pbtn alt', 'gfx', '畫質：高')}
           <div class="ui-pnote" data-ref="pnote">暫停只影響你自己（連線中）</div>
           <div id="ui-proom" class="ui-proom" data-ref="pRoom">
             <span class="pr-l">房號</span>
@@ -446,8 +442,8 @@
             <button class="pr-b" data-ref="pCopy">複製房號</button>
             <div class="pr-n" data-ref="pRoomNote"></div>
           </div>
-          <button class="ui-pbtn alt" data-ref="discBtn">中斷連線</button>
-          <button class="ui-pbtn red" data-ref="restartBtn">重新開始</button>
+          ${button('pbtn alt', 'disc', '中斷連線')}
+          ${button('pbtn red', 'restart', '重新開始')}
           <div class="ui-phead">操作說明</div>
           <div class="ui-keylist">${keys}</div>
         </div>
@@ -640,25 +636,6 @@
     return { x, z };
   }
 
-  function createSideBeacon() {
-    if (!window.THREE || !G.scene) return null;
-    // Replacing the default beacon geometries also advances Three's UUID RNG before job selection.
-    const group = new THREE.Group();
-    const material = (color, opacity, side = THREE.DoubleSide) => new THREE.MeshBasicMaterial({
-      color, opacity, side, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false
-    });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 90, 20, 1, true), material(0xffd23c, 0.35));
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 90, 8, 1, true), material(0xffffff, 0.6, THREE.FrontSide));
-    const ring = new THREE.Mesh(new THREE.RingGeometry(6, 8, 40), material(0xffd23c, 0.6));
-    beam.position.y = core.position.y = 45;
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.2;
-    group.add(beam, core, ring);
-    group.userData = { beam, core, ring, mats: [beam.material, ring.material] };
-    G.scene.add(group);
-    return group;
-  }
-
   let arrowGeo = null;
   function addMarker(obj, color, h = 3.2) {
     const marker = { obj, g: null };
@@ -727,7 +704,7 @@
   }
   function waypoint(from, color) {
     mission.pos = pickWaypoint();
-    const beam = mission.beam ||= createSideBeacon();
+    const beam = mission.beam ||= G.gfx.missionBeacon(0xffd23c, true);
     if (beam) {
       beam.position.set(mission.pos.x, 0, mission.pos.z);
       beam.visible = true;
@@ -2845,8 +2822,6 @@
         syncGfx();
         if (PH.open && PH.view === 'settings') renderApp();
       });
-      G.on('moneyChanged', () => { /* HUD polls state; ledger built from deltas */ });
-      G.on('wantedChanged', () => { });
       G.on('copKilled', () => tagMoney('賞金'));
       G.on('shopPurchase', d => tagMoney('購物' + (d?.item ? ' — ' + d.item : '')));
       G.on('missionComplete', d => {
