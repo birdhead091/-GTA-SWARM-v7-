@@ -21,7 +21,8 @@
   var TRAFFIC_SPAWN_MIN = 38, TRAFFIC_SPAWN_MAX = 125, TRAFFIC_DESPAWN = 160;
   var HEAT_LEVELS = [1, 4, 8, 14, 22];
   var FOOT_COPS = [0, 2, 3, 4, 5, 6];
-  var COP_CARS = [0, 1, 2, 3, 3, 4];
+  var COP_CARS = [0, 1, 2, 3, 4, 5];            // v7 police tuning: cars per star level (hard cap COP_CAR_MAX total)
+  var COP_CAR_MAX = 6, COP_SPAWN_GAP = 12, COP_SPEED_FRAC = 0.85;
   function lowQ() { return !!(Game.settings && Game.settings.quality === 'low'); }
   function shadowsOn() { return !!(Game.settings && Game.settings.shadows !== false && !lowQ()); }
   function pedTarget() { return lowQ() ? 18 : 44; }
@@ -230,9 +231,12 @@
     m.rotation.order = 'YXZ';
     return m;
   }
-  // ---------- people: palettes & 16 declarative archetypes ----------
-  var SKIN = [0xf6d2b4, 0xf1c8a0, 0xe0ac80, 0xd9a577, 0xc68642, 0xa86b3c, 0x8d5524, 0x855338, 0x7c5034];
-  var HAIRC = [0x111111, 0x1e140c, 0x2b1a10, 0x5a3519, 0x8a5a2b, 0xc9a050, 0xe2cf8e, 0xa0301c];
+
+  // NPC profiles, social behaviour, interiors and aircraft from guo11223344/guo11223344-gta-swarm (09d9afc).
+  // ---------- people: palettes & looks ----------
+  var SKIN = [0xffdfc4, 0xf6d2b4, 0xf1c8a0, 0xe8b88e, 0xe0ac80, 0xd9a577, 0xc68642, 0xb07a4a, 0xa86b3c, 0x8d5524, 0x75481f, 0x6b4226, 0x5c3a21];
+  var HAIRC = [0x111111, 0x1e140c, 0x2b1a10, 0x3a2414, 0x5a3519, 0x8a5a2b, 0xc9a050, 0xe2cf8e, 0xa0301c, 0x111111, 0x2b1a10, 0x5a3519];
+  var HAIRDYE = [0xff4fa3, 0x4fc3ff, 0x9b5de5, 0x34d399, 0xff7a2f];
   var EYES = [0x3b2314, 0x5a3a1a, 0x2e6fa8, 0x3f7f4f, 0x222222, 0x6b5a3a];
   var BRIGHT = [0xe63946, 0x2a9df4, 0x2ec4b6, 0xffbe0b, 0xfb5607, 0xff006e, 0x8338ec, 0x06d6a0, 0xef476f, 0x118ab2, 0xf4a261, 0x9b5de5];
   var CASUAL = [0x2c3e50, 0x7f8c8d, 0xc0392b, 0x2980b9, 0x27ae60, 0xf1c40f, 0x8e44ad, 0xecf0f1, 0xe67e22, 0x16a085, 0x34495e, 0xd35400, 0x95a5a6, 0x1abc9c];
@@ -244,7 +248,6 @@
   var SWIM = [0xff4d6d, 0x00b4d8, 0xffd60a, 0x80ed99, 0xff9f1c, 0xb5179e, 0x3a86ff, 0xf72585, 0x111111];
   var CAMO = [[0x5b6236, 0x3d4226], [0x6b5b3e, 0x473a28], [0x4f5b3a, 0x2f3622]];
   var FLANNEL = [[0xa4161a, 0x3a0a0a], [0x1d3557, 0x0b1a2e], [0x2d6a4f, 0x14302a], [0x8a5a2b, 0x3a2a18]];
-  var BW_MAP = { slim: 0.9, avg: 1, heavy: 1.12, muscle: 1.08 };
   var GANGS = {
     industrial: { name: '港口之王幫', col: 0xb01818 },
     swamp: { name: '鋸草濕地幫', col: 0x2e7d32 },
@@ -271,160 +274,146 @@
     highway: ['roadrage_ray', 'i95_ian', 'tollbooth_tina']
   };
 
-  function chance(p) { return Math.random() < p; }
-  const uniform = { shoeCol: 0x0a0a0a, belt: 0x0a0a0a, prop: 'gun', kid: false, elder: false };
-  const workBoots = { shoeCol: 0x3a2a18, boots: true };
-  const skirtOrPants = L => L.sex === 'f' && chance(.5) ? 'skirt' : 'pants';
-  const sunglasses = probability => () => chance(probability) ? 'sun' : null;
-  const hatColor = palette => L => L.hat ? pick(palette) : L.hatCol;
-  const fullBeard = probability => L => L.sex === 'm' && chance(probability) ? 'full' : L.beard;
-
-  // Resolve each outfit in order. Arrays are palettes, functions can use earlier choices.
-  const ARCH = {
-    business: {
-      top: 'suit', topCol: SUITS, topCol2: TIES, sleeves: 'long', bottom: skirtOrPants,
-      botCol: L => L.topCol, shoeCol: 0x111111, belt: 0x111111, glasses: () => chance(.25) ? 'reg' : null,
-      hairStyle: L => /^(afro|curly)$/.test(L.hairStyle) ? (L.sex === 'f' ? 'bun' : 'short') : L.hairStyle,
-      sidebag: () => chance(.3) ? 0x3a2a1a : undefined
-    },
-    tourist: {
-      top: 'hawaii', topCol: BRIGHT, topCol2: [0xffffff, 0xfff3b0, 0xffb703, 0x8ecae6],
-      bottom: 'shorts', botCol: SHORTS, shoeCol: [0xf0f0f0, 0x5a3a1a, 0x2a9df4],
-      hat: ['sun', 'bucket', 'cap', null], hatCol: [0xe9d8a6, 0xf4f1de, 0x2a9df4, 0xffffff],
-      camera: () => chance(.7) || undefined, backpack: () => chance(.3) ? pick(BRIGHT) : undefined,
-      glasses: sunglasses(.5), skin: L => chance(.3) ? 0xf2a08a : L.skin
-    },
-    jogger: {
-      top: ['tank', 'tee'], sleeves: L => L.top === 'tank' ? 'none' : 'short',
-      topCol: BRIGHT, bottom: 'shorts', botCol: [0x111111, 0x2c3e50, 0x555555], shoeCol: BRIGHT,
-      hat: () => chance(.4) ? 'cap' : chance(.5) ? 'band' : null, hatCol: BRIGHT, glasses: sunglasses(.4)
-    },
-    swim: {
-      top: L => L.sex === 'f' ? 'bikini' : 'none', bottom: L => L.sex === 'f' ? 'bikini' : 'trunks',
-      sleeves: 'none', swimCol: SWIM, botCol: L => L.swimCol, topCol: L => L.swimCol,
-      barefoot: () => chance(.5), shoeCol: BRIGHT, glasses: sunglasses(.55),
-      hat: () => chance(.25) ? 'sun' : null, hatCol: hatColor([0xe9d8a6, 0xf4f1de, 0xffffff])
-    },
-    beachwear: {
-      top: 'tank', sleeves: 'none', topCol: BRIGHT.concat(PASTEL),
-      bottom: L => L.sex === 'f' && chance(.4) ? 'skirt' : 'shorts', botCol: SHORTS, shoeCol: BRIGHT,
-      glasses: sunglasses(.6), hat: ['cap', 'sun', null, null], hatCol: BRIGHT,
-      chain: L => L.sex === 'm' && chance(.3) || undefined
-    },
-    sailor: {
-      top: () => chance(.6) ? 'stripe' : 'polo', topCol: 0xf4f4f4, topCol2: 0x1d3557,
-      bottom: ['pants', 'shorts'], botCol: [0x1d3557, 0xf0f0f0, 0x23395d], shoeCol: 0x6b4226,
-      hat: () => chance(.35) ? 'captain' : chance(.5) ? 'cap' : null, hatCol: 0x1d3557, beard: fullBeard(.4)
-    },
-    yacht: {
-      top: 'polo', topCol: PASTEL, topCol2: 0xffffff, bottom: 'shorts',
-      botCol: [0xf0f0f0, 0xc8b48a, 0x1d3557], shoeCol: 0x8a5a2b, glasses: 'sun',
-      hat: () => chance(.3) ? 'cap' : null, hatCol: L => L.hat ? 0xffffff : L.hatCol
-    },
-    hunter: {
-      top: 'camo', topCol3: 0x4a3b28, sleeves: 'long', botCol: L => chance(.5) ? L.topCol : L.topCol3,
-      ...workBoots, hat: ['trucker', 'cap', 'bucket'], hatCol: L => chance(.5) ? L.topCol2 : 0xff6f00,
-      beard: fullBeard(.55)
-    },
-    overalls: {
-      top: 'overalls', sleeves: ['long', 'short'], botCol: 0x3b5b8a, ...workBoots,
-      hat: () => chance(.6) ? 'trucker' : null,
-      hatCol: hatColor([0x2e7d32, 0xb01818, 0x1d3557, 0xff6f00]),
-      beard: L => L.sex === 'm' && chance(.5) ? pick(['full', 'stubble']) : L.beard
-    },
-    worker: {
-      top: 'hivis', topCol: [0x5a6b7a, 0x2c3e50, 0xe0e0e0, 0x3b5b8a],
-      vestCol: [0xff7b00, 0xd4ff00, 0xffd000], sleeves: ['long', 'short'],
-      botCol: [0x3a3a3a, 0x2c3e50, 0x3b5b8a, 0x4a3b28], ...workBoots, belt: 0x222222,
-      hat: () => chance(.8) ? 'hard' : null,
-      hatCol: hatColor([0xffd000, 0xf4f4f4, 0xff7b00, 0x2a9df4]),
-      gloves: () => chance(.4) ? 0x8a6a3a : undefined
-    },
-    elder: {
-      top: ['shirt', 'polo'], topCol: PASTEL.concat([0xc8b48a, 0x95a5a6]), topCol2: 0xffffff,
-      bottom: skirtOrPants, botCol: [0xc8b48a, 0x7f8c8d, 0x34495e], shoeCol: 0xf0f0f0,
-      glasses: () => chance(.5) ? 'reg' : null, hat: L => chance(.4) ? (L.sex === 'f' ? 'sun' : 'bucket') : null,
-      hatCol: L => L.hat ? 0xe9d8a6 : L.hatCol
-    },
-    gang: {
-      gangCol: L => (GANGS[L.zone] || GANGS.def).col, top: ['tank', 'hoodie'],
-      sleeves: L => L.top === 'tank' ? 'none' : 'long', topCol: L => chance(.5) ? L.gangCol : pick([0xf4f4f4, 0x111111]),
-      topCol2: L => shade(L.gangCol, .6), botCol: [0x1b1b1b, 0x3b5b8a, 0x4a4a4a], shoeCol: [0xf0f0f0, 0x111111],
-      hat: () => chance(.6) ? 'bandana' : 'cap', capBack: true, hatCol: L => L.gangCol,
-      chain: () => chance(.6) || undefined, glasses: sunglasses(.5), prop: 'gun',
-      hairStyle: L => L.hairStyle === 'long' || L.hairStyle === 'bun' ? 'pony' : L.hairStyle
-    },
-    vendor: {
-      topCol: [0xffffff, 0xe63946, 0x2a9df4, 0xffbe0b], apron: true, hat: 'cap',
-      hatCol: [0xe63946, 0xffffff, 0x2a9df4], botCol: PANTS
-    },
-    cop: {
-      ...uniform, top: 'police', topCol: 0x1f3a7a, topCol2: 0xd4af37, botCol: 0x14213d,
-      hat: 'police', hatCol: 0x10151f, glasses: sunglasses(.3)
-    },
-    swat: {
-      top: 'swat', topCol: 0x1d232b, sleeves: 'long', botCol: 0x141414, boots: true,
-      hat: 'helmet', gloves: 0x111111, ...uniform, build: 'muscle', bw: 1.1
-    },
-    casual: {
-      top: ['tee', 'tee', 'shirt', 'polo', 'hoodie', 'tank'],
-      sleeves: L => L.top === 'tank' ? 'none' : L.top === 'hoodie' ? 'long' : chance(.6) ? 'short' : 'long',
-      bottom: L => L.sex === 'f' && chance(.35) ? 'skirt' : chance(.35) ? 'shorts' : 'pants',
-      botCol: L => pick(L.bottom === 'shorts' ? SHORTS : PANTS),
-      hat: (L, r) => r < .15 ? 'cap' : r < .22 ? 'beanie' : null,
-      glasses: () => chance(.15) ? pick(['sun', 'reg']) : null
-    }
-  };
-
-  // Multiplayer avatars replay this random sequence from their outfit seed.
-  const builds = [['slim', 25], ['avg', 45], ['heavy', 18], ['muscle', 12]];
-  const hairStyles = {
-    f: ['long', 'long', 'pony', 'bun', 'short', 'curly', 'afro', 'long'],
-    m: ['short', 'short', 'buzz', 'bald', 'curly', 'afro', 'short', 'buzz']
-  };
   function genLook(zone, kind) {
-    let fem = chance(0.5);
-    if (kind === 'gang' || kind === 'worker' || kind === 'hunter') fem = chance(0.18);
-    if (kind === 'cop' || kind === 'swat') fem = chance(0.2);
-    const skin = pick(SKIN);
-    const L = {
-      sex: fem ? 'f' : 'm', kind, zone, skin, eyeCol: pick(EYES),
-      lip: fem ? pick([0xb5485a, 0xc06070, 0xa8404f, 0xd07a7a]) : shade(skin, 0.72),
-      hairCol: pick(HAIRC), build: wpick(builds), height: rand(0.94, 1.07) * (fem ? 0.96 : 1),
-      elder: kind === 'elder' || (chance(0.06) && !/^(gang|jogger|cop|swat)$/.test(kind))
-    };
-    L.bw = BW_MAP[L.build];
-    L.kid = !L.elder && /^(casual|tourist|swim)$/.test(kind) && chance(0.07);
+    var L = {}, fem = Math.random() < 0.5;
+    if (kind === 'gang' || kind === 'worker' || kind === 'hunter') fem = Math.random() < 0.18;
+    if (kind === 'cop' || kind === 'swat') fem = Math.random() < 0.2;
+    L.sex = fem ? 'f' : 'm'; L.kind = kind; L.zone = zone;
+    L.skin = pick(SKIN); L.eyeCol = pick(EYES);
+    L.lip = fem ? pick([0xb5485a, 0xc06070, 0xa8404f, 0xd07a7a]) : shade(L.skin, 0.72);
+    L.hairCol = pick(HAIRC);
+    L.build = wpick([['slim', 25], ['avg', 45], ['heavy', 18], ['muscle', 12]]);
+    L.bw = L.build === 'slim' ? 0.9 : (L.build === 'heavy' ? 1.12 : (L.build === 'muscle' ? 1.08 : 1));
+    L.height = rand(0.94, 1.07) * (fem ? 0.96 : 1);
+    L.elder = kind === 'elder' || (Math.random() < 0.06 && kind !== 'gang' && kind !== 'jogger' && kind !== 'cop' && kind !== 'swat');
+    L.kid = !L.elder && (kind === 'casual' || kind === 'tourist' || kind === 'swim') && Math.random() < 0.07;
     if (L.elder) L.hairCol = pick([0xbbbbbb, 0xdddddd, 0x999999, 0xeeeeee]);
-    L.hairStyle = pick(hairStyles[L.sex]);
-    if (L.elder && !fem && chance(0.5)) L.hairStyle = 'bald';
-    Object.assign(L, {
-      beard: !fem && !L.kid && chance(0.3) ? pick(['full', 'goatee', 'stubble']) : null,
-      top: 'tee', topCol: pick(CASUAL), topCol2: pick(CASUAL), sleeves: 'short',
-      bottom: 'pants', botCol: pick(PANTS), shoeCol: pick([0x111111, 0xf0f0f0, 0x5a3a1a, 0x2c3e50, 0x8b0000]),
-      hat: null, hatCol: pick(CASUAL), glasses: null, prop: 'phone'
-    });
-    const style = ARCH[kind] || ARCH.casual;
-    const hatRoll = Math.random();
-    if (kind === 'hunter' || kind === 'overalls') [L.topCol, L.topCol2] = pick(kind === 'hunter' ? CAMO : FLANNEL);
-    for (const key in style) {
-      const field = style[key];
-      const value = Array.isArray(field) ? pick(field) : typeof field === 'function' ? field(L, hatRoll) : field;
-      if (value !== undefined) L[key] = value;
+    L.hairStyle = fem ? pick(['long', 'long', 'wavy', 'pony', 'bun', 'bob', 'short', 'curly', 'afro', 'long', 'bob']) : pick(['short', 'sidepart', 'short', 'buzz', 'bald', 'curly', 'afro', 'sidepart', 'buzz', 'spiky', 'mohawk', 'short']);
+    if (Math.random() < 0.05 && !L.elder) L.hairCol = pick(HAIRDYE);
+    L.seed = (Math.random() * 4294967295) >>> 0;
+    L.mouth = pick(['smile', 'smile', 'neutral', 'neutral', 'frown']); L.freckles = Math.random() < 0.08; L.eyeDroop = Math.random() * 0.6 - 0.2; L.browTilt = Math.random() * 0.18 - 0.09;
+    L.limb = rand(0.94, 1.08); L.shw = rand(0.95, 1.06); L.hpw = rand(0.95, 1.06);
+    if (Math.random() < 0.2) L.hairHi = shade(L.hairCol, 1.35);
+    if (L.elder && !fem && Math.random() < 0.5) L.hairStyle = 'bald';
+    L.beard = (!fem && !L.kid && Math.random() < 0.3) ? pick(['full', 'goatee', 'stubble']) : null;
+    L.top = 'tee'; L.topCol = pick(CASUAL); L.topCol2 = pick(CASUAL); L.sleeves = 'short';
+    L.bottom = 'pants'; L.botCol = pick(PANTS); L.shoeCol = pick([0x111111, 0xf0f0f0, 0x5a3a1a, 0x2c3e50, 0x8b0000]);
+    L.botTex = Math.random() < 0.45 ? 'denim' : null; L.knit = Math.random() < 0.4; L.shoeType = pick(['sneaker', 'sneaker', 'sneaker', 'dress']);
+    if (Math.random() < 0.18) L.watch = pick([0x222222, 0xd9b84a, 0xc0c0c0]); if (fem && Math.random() < 0.3) L.earring = pick([0xd9b84a, 0xe0e0e0, 0xff6f91]); if (Math.random() < 0.12) L.ring = true;
+    L.hat = null; L.hatCol = pick(CASUAL); L.glasses = null; L.prop = 'phone';
+    var r = Math.random();
+    switch (kind) {
+      case 'business':
+        L.top = 'suit'; L.topCol = pick(SUITS); L.topCol2 = pick(TIES); L.sleeves = 'long';
+        L.bottom = fem && Math.random() < 0.5 ? 'skirt' : 'pants'; L.botCol = L.topCol; L.shoeCol = 0x111111;
+        if (Math.random() < 0.25) L.glasses = 'reg'; L.belt = 0x111111; L.pinstripe = Math.random() < 0.3; L.botTex = 'pin'; L.shoeType = fem && L.bottom === 'skirt' ? 'heel' : 'dress'; L.watch = pick([0xd9b84a, 0xc0c0c0, 0x222222]);
+        if (L.hairStyle === 'afro' || L.hairStyle === 'curly') L.hairStyle = fem ? 'bun' : 'short';
+        if (Math.random() < 0.3) L.sidebag = 0x3a2a1a;
+        break;
+      case 'tourist':
+        L.top = 'hawaii'; L.topCol = pick(BRIGHT); L.topCol2 = pick([0xffffff, 0xfff3b0, 0xffb703, 0x8ecae6]);
+        L.bottom = 'shorts'; L.botCol = pick(SHORTS); L.shoeCol = pick([0xf0f0f0, 0x5a3a1a, 0x2a9df4]);
+        L.hat = pick(['sun', 'bucket', 'cap', null]); L.hatCol = pick([0xe9d8a6, 0xf4f1de, 0x2a9df4, 0xffffff]);
+        if (Math.random() < 0.7) L.camera = true; if (Math.random() < 0.3) L.backpack = pick(BRIGHT);
+        if (Math.random() < 0.5) L.glasses = 'sun';
+        if (Math.random() < 0.3) L.skin = 0xf2a08a; // sunburnt
+        break;
+      case 'jogger':
+        L.top = Math.random() < 0.5 ? 'tank' : 'tee'; L.sleeves = L.top === 'tank' ? 'none' : 'short';
+        L.topCol = pick(BRIGHT); L.bottom = 'shorts'; L.botCol = pick([0x111111, 0x2c3e50, 0x555555]);
+        L.shoeCol = pick(BRIGHT); L.hat = Math.random() < 0.4 ? 'cap' : (Math.random() < 0.5 ? 'band' : null); L.hatCol = pick(BRIGHT);
+        if (Math.random() < 0.4) L.glasses = 'sun'; L.prop = 'phone';
+        break;
+      case 'swim':
+        if (fem) { L.top = 'bikini'; L.bottom = 'bikini'; } else { L.top = 'none'; L.bottom = 'trunks'; }
+        L.sleeves = 'none'; L.swimCol = pick(SWIM); L.botCol = L.swimCol; L.topCol = L.swimCol;
+        L.barefoot = Math.random() < 0.5; L.shoeCol = pick(BRIGHT);
+        if (Math.random() < 0.55) L.glasses = 'sun';
+        if (Math.random() < 0.25) { L.hat = 'sun'; L.hatCol = pick([0xe9d8a6, 0xf4f1de, 0xffffff]); }
+        break;
+      case 'beachwear':
+        L.top = 'tank'; L.sleeves = 'none'; L.topCol = pick(BRIGHT.concat(PASTEL)); L.bottom = fem && Math.random() < 0.4 ? 'skirt' : 'shorts';
+        L.botCol = pick(SHORTS); L.shoeCol = pick(BRIGHT); if (Math.random() < 0.6) L.glasses = 'sun';
+        L.hat = pick(['cap', 'sun', null, null]); L.hatCol = pick(BRIGHT); if (!fem && Math.random() < 0.3) L.chain = true;
+        break;
+      case 'sailor':
+        if (Math.random() < 0.6) { L.top = 'stripe'; L.topCol = 0xf4f4f4; L.topCol2 = 0x1d3557; } else { L.top = 'polo'; L.topCol = 0xf4f4f4; L.topCol2 = 0x1d3557; }
+        L.bottom = Math.random() < 0.5 ? 'pants' : 'shorts'; L.botCol = pick([0x1d3557, 0xf0f0f0, 0x23395d]); L.shoeCol = 0x6b4226;
+        L.hat = Math.random() < 0.35 ? 'captain' : (Math.random() < 0.5 ? 'cap' : null); L.hatCol = 0x1d3557;
+        if (!fem && Math.random() < 0.4) L.beard = 'full';
+        break;
+      case 'yacht':
+        L.top = 'polo'; L.topCol = pick(PASTEL); L.topCol2 = 0xffffff; L.bottom = 'shorts'; L.botCol = pick([0xf0f0f0, 0xc8b48a, 0x1d3557]);
+        L.shoeCol = 0x8a5a2b; L.glasses = 'sun'; if (Math.random() < 0.3) { L.hat = 'cap'; L.hatCol = 0xffffff; }
+        break;
+      case 'hunter':
+        var cm = pick(CAMO); L.top = 'camo'; L.topCol = cm[0]; L.topCol2 = cm[1]; L.sleeves = 'long';
+        L.bottom = 'pants'; L.botCol = Math.random() < 0.5 ? cm[0] : 0x4a3b28; L.shoeCol = 0x3a2a18; L.boots = true;
+        L.hat = pick(['trucker', 'cap', 'bucket']); L.hatCol = Math.random() < 0.5 ? cm[1] : 0xff6f00; L.topCol3 = 0x4a3b28;
+        if (!fem && Math.random() < 0.55) L.beard = 'full';
+        break;
+      case 'overalls':
+        var fl = pick(FLANNEL); L.top = 'overalls'; L.topCol = fl[0]; L.topCol2 = fl[1]; L.sleeves = Math.random() < 0.5 ? 'long' : 'short';
+        L.bottom = 'pants'; L.botCol = 0x3b5b8a; L.shoeCol = 0x3a2a18; L.boots = true;
+        if (Math.random() < 0.6) { L.hat = 'trucker'; L.hatCol = pick([0x2e7d32, 0xb01818, 0x1d3557, 0xff6f00]); }
+        if (!fem && Math.random() < 0.5) L.beard = pick(['full', 'stubble']);
+        break;
+      case 'worker':
+        L.top = 'hivis'; L.topCol = pick([0x5a6b7a, 0x2c3e50, 0xe0e0e0, 0x3b5b8a]); L.vestCol = pick([0xff7b00, 0xd4ff00, 0xffd000]);
+        L.sleeves = Math.random() < 0.5 ? 'long' : 'short'; L.bottom = 'pants'; L.botCol = pick([0x3a3a3a, 0x2c3e50, 0x3b5b8a, 0x4a3b28]);
+        L.shoeCol = 0x3a2a18; L.boots = true; L.belt = 0x222222;
+        if (Math.random() < 0.8) { L.hat = 'hard'; L.hatCol = pick([0xffd000, 0xf4f4f4, 0xff7b00, 0x2a9df4]); }
+        if (Math.random() < 0.4) L.gloves = 0x8a6a3a;
+        break;
+      case 'elder':
+        L.elder = true; L.top = Math.random() < 0.5 ? 'shirt' : 'polo'; L.topCol = pick(PASTEL.concat([0xc8b48a, 0x95a5a6]));
+        L.topCol2 = 0xffffff; L.bottom = fem && Math.random() < 0.5 ? 'skirt' : 'pants'; L.botCol = pick([0xc8b48a, 0x7f8c8d, 0x34495e]);
+        L.shoeCol = 0xf0f0f0; if (Math.random() < 0.5) L.glasses = 'reg'; if (Math.random() < 0.4) { L.hat = fem ? 'sun' : 'bucket'; L.hatCol = 0xe9d8a6; }
+        break;
+      case 'gang':
+        var gg = GANGS[zone] || GANGS.def; L.gangCol = gg.col;
+        L.top = Math.random() < 0.5 ? 'tank' : 'hoodie'; L.sleeves = L.top === 'tank' ? 'none' : 'long';
+        L.topCol = Math.random() < 0.5 ? gg.col : pick([0xf4f4f4, 0x111111]); L.topCol2 = shade(gg.col, 0.6);
+        L.bottom = 'pants'; L.botCol = pick([0x1b1b1b, 0x3b5b8a, 0x4a4a4a]); L.shoeCol = pick([0xf0f0f0, 0x111111]);
+        L.hat = Math.random() < 0.6 ? 'bandana' : 'cap'; L.capBack = true; L.hatCol = gg.col;
+        if (Math.random() < 0.6) L.chain = true; if (Math.random() < 0.5) L.glasses = 'sun'; L.prop = 'gun';
+        if (L.hairStyle === 'long' || L.hairStyle === 'bun') L.hairStyle = 'pony';
+        L.tattoo = Math.random() < 0.7; L.botTex = Math.random() < 0.6 ? 'denim' : null; L.earring = Math.random() < 0.4 ? 0xd9b84a : null;
+        break;
+      case 'vendor':
+        L.top = 'tee'; L.topCol = pick([0xffffff, 0xe63946, 0x2a9df4, 0xffbe0b]); L.apron = true; L.hat = 'cap'; L.hatCol = pick([0xe63946, 0xffffff, 0x2a9df4]);
+        L.bottom = 'pants'; L.botCol = pick(PANTS);
+        break;
+      case 'cop':
+        L.top = 'police'; L.topCol = 0x1f3a7a; L.topCol2 = 0xd4af37; L.sleeves = 'short'; L.bottom = 'pants'; L.botCol = 0x14213d;
+        L.shoeCol = 0x0a0a0a; L.belt = 0x0a0a0a; L.hat = 'police'; L.hatCol = 0x10151f; L.prop = 'gun'; L.kid = false; L.elder = false; L.duty = true; L.shoeType = 'dress'; L.hairStyle = L.hairStyle === 'afro' || L.hairStyle === 'mohawk' || L.hairStyle === 'spiky' ? 'short' : L.hairStyle; L.watch = 0x222222;
+        if (Math.random() < 0.3) L.glasses = 'sun';
+        break;
+      case 'swat':
+        L.top = 'swat'; L.topCol = 0x1d232b; L.sleeves = 'long'; L.bottom = 'pants'; L.botCol = 0x141414; L.shoeCol = 0x0a0a0a; L.boots = true;
+        L.hat = 'helmet'; L.gloves = 0x111111; L.prop = 'gun'; L.belt = 0x0a0a0a; L.kid = false; L.elder = false; L.build = 'muscle'; L.bw = 1.1; L.duty = true; L.mask = true; L.knee = true; L.glasses = null; L.beard = null;
+        break;
+      default: // casual
+        L.top = pick(['tee', 'tee', 'shirt', 'polo', 'hoodie', 'tank']); L.sleeves = L.top === 'tank' ? 'none' : (L.top === 'hoodie' ? 'long' : (Math.random() < 0.6 ? 'short' : 'long'));
+        L.bottom = fem && Math.random() < 0.35 ? 'skirt' : (Math.random() < 0.35 ? 'shorts' : 'pants');
+        L.botCol = L.bottom === 'shorts' ? pick(SHORTS) : pick(PANTS);
+        if (r < 0.15) L.hat = 'cap'; else if (r < 0.22) L.hat = 'beanie';
+        if (Math.random() < 0.15) L.glasses = Math.random() < 0.5 ? 'sun' : 'reg';
+        var r2 = Math.random(); if (r2 < 0.14) L.backpack = pick(CASUAL); else if (r2 < 0.28) L.sidebag = pick(CASUAL);
+        if (!fem && Math.random() < 0.12) L.chain = true;
+        if (Math.random() < 0.25) L.print = pick(BRIGHT);
+        if (Math.random() < 0.14) { L.top = 'jacket'; L.sleeves = 'long'; L.topCol2 = shade(pick([0x2c3e50, 0x5a3a1a, 0x7f8c8d, 0x1b1b1b, 0x6b4f2a, 0x3b5a3b]), 1); L.print = null; }
+        else if (fem && Math.random() < 0.2) { L.top = 'dress'; L.sleeves = Math.random() < 0.5 ? 'short' : 'none'; L.topCol = pick(BRIGHT.concat(PASTEL)); L.bottom = 'skirt'; L.botCol = L.topCol; L.dots = Math.random() < 0.4; L.shoeType = pick(['sneaker', 'sandal', 'heel']); L.print = null; }
+        else if (Math.random() < 0.15) L.plaid = true;
+        if (fem && Math.random() < 0.05) { L.hat = 'scarf'; L.hatCol = pick(BRIGHT.concat(PASTEL)); }
+        if (Math.random() < 0.08) L.scarf = pick(BRIGHT);
     }
-    if (style === ARCH.casual) {
-      const bag = Math.random();
-      if (bag < .14) L.backpack = pick(CASUAL);
-      else if (bag < .28) L.sidebag = pick(CASUAL);
-      if (!fem && chance(.12)) L.chain = true;
-      if (chance(.25)) L.print = pick(BRIGHT);
-    }
-    if (L.topCol === 0xffffff) L.topCol = 0xf2f2f2;
-    L.shirt = L.topCol;
-    L.pants = L.botCol;
+    if (L.topCol === 0xffffff) L.topCol = 0xf2f2f2; // keep distinct from material white (story tintPed)
+    L.shirt = L.topCol; L.pants = L.botCol; // v1 field names
     return L;
   }
-
+  function sstep(a, b, x) { var t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
   // ---------- shared bind geometry, per-instance colors and skeleton ----------
   // Minimal fallback only when Game.charRig is absent in headless unit tests.
   function humanGeoFallback(L) {
@@ -446,17 +435,20 @@
   const templates = new Map();
   const optionalParts = ['barefoot', 'boots', 'apron', 'belt', 'backpack', 'sidebag',
     'chain', 'camera', 'print', 'gloves', 'capBack', 'vestCol'];
-  function humanTemplate(L) {
+  // Bucket continuous v8 proportions so similar looks can reuse tube profiles.
+  function proportion(v) { return Math.round(clamp(v || 1,.9,1.1)*20)/20; }
+  function humanTemplate(L,lod) {
     let flags = 0;
     for (let i = 0; i < optionalParts.length; i++) {
       if (L[optionalParts[i]]) flags |= 1 << i;
     }
     const key = [L.sex, L.build, L.bw || 1, L.top, L.bottom, L.sleeves,
-      L.prop, L.glasses, L.beard, L.hairStyle, L.hat, flags].join('|');
+      L.prop, L.glasses, L.beard, L.hairStyle, L.hat, flags, lod, L.mouth, L.eyeDroop > .15,
+      proportion(L.limb), proportion(L.shw), proportion(L.hpw)].join('|');
     let template = templates.get(key);
     if (template) templates.delete(key);
     else {
-      template = humanGeoOrganic(L);
+      template = humanGeoOrganic(L,lod);
       // Eviction drops only the cache reference. Live wrappers still own their buffers.
       if (templates.size >= 96) templates.delete(templates.keys().next().value);
     }
@@ -529,11 +521,11 @@
     return geo;
   }
 
-  function humanGeoOrganic(L) {
+  function humanGeoOrganic(L,lod) {
     var R = Game.charRig, parts = [], blend = R.smoothBlendWeight;
     var fem = L.sex === 'f', heavy = L.build === 'heavy', muscle = L.build === 'muscle', bw = L.bw || 1;
-    var sh = (fem ? 190 : 220) * bw * (muscle ? 1.1 : 1), waist = (fem ? 150 : 170) * bw * (heavy ? 1.16 : 1);
-    var hip = (fem ? 180 : 170) * bw * (heavy ? 1.1 : 1), sx = sh + 50, lx = Math.max(85, hip * 0.58);
+    var sh = (fem ? 190 : 220) * proportion(L.shw) * bw * (muscle ? 1.1 : 1), waist = (fem ? 150 : 170) * bw * (heavy ? 1.16 : 1);
+    var hip = (fem ? 180 : 170) * proportion(L.hpw) * bw * (heavy ? 1.1 : 1), sx = sh + 50, lx = Math.max(85, hip * 0.58);
     var top = L.top, dark = 0x17191e, gold = 0xe3b84a;
     var cloth = /^(suit|swat|police|camo|hivis)$/.test(top) ? 'fabric' : 'cotton';
     var pants = cloth === 'fabric' ? cloth : 'denim', belly = heavy ? 168 : 119, chest = muscle ? 149 : fem ? 139 : 126;
@@ -542,10 +534,11 @@
     // Horizontal profiles in mm [height, x radius, z radius, forward, sideways].
     // A paint is a palette key for the instance or a fixed RGB value for every copy.
     function tube(bn, mat, paint, x, rows, n, weights, thin, uv, open) {
+      n = Math.max(4, Math.round(n * [1,.75,.5][lod]));
       // Blend weights are determined by bone and ring height, eye UVs by x/y.
       const key = JSON.stringify([bn, mat, paint, x, rows, n, !!weights, thin, !!uv, open]);
       if (profiles.has(key)) return parts.push(profiles.get(key));
-      const profile = R.createBuilder(12);
+      const profile = R.createBuilder(16);
       const fixed = typeof paint === 'number';
       R.loftTube(profile, {
         bone: bn, matSlot: mat, col: fixed ? paint : 0xffffff, region: fixed ? 'fixed' : paint, segments: n, thin,
@@ -632,7 +625,7 @@
       var legs = [[79, 51, 57], [156, 52, 59], [284, 69, 78, -12], [360, 74, 82, -11], [445, 65, 70],
         [480, 69, 77, 8], [525, 70, 78, 5], [650, 83, 94], [740, 88, 101], [831, 94, 112, -4], [920, 90, 103], [964, 70, 80]];
       if (L.bottom === 'skirt') legs.splice(7, 5, [620, 70, 75]);
-      legs.forEach(function (r) { r[1] *= bw; });
+      legs.forEach(function (r) { r[1] *= bw * proportion(L.limb); });
       limb(thigh, x, legs, 10, function (y) {
         return y < 700 ? blend(y - 480, 83, thigh + 1, thigh) : blend(y - 891, 78, thigh, 1);
       }, hem, pants, 'bot');
@@ -644,13 +637,13 @@
       var arms = [[866, 36, 39, 16], [951, 43, 49, 9], [1040, 55, 62], [1110, 49, 55], [1140, 49, 54, -4],
         [1190, 53, 57], [1260, 61, 70], [1340, 66, 76], [1380, 72, 81, 0, -s * 10], [1416, 69, 77, 0, -s * 26],
         [1441, 57, 65, 0, -s * 51], [1457, 34, 44, 0, -s * 81], [1464, 18, 28, 0, -s * 111]];
-      arms.forEach(function (r) { r[1] *= bw; });
+      arms.forEach(function (r) { r[1] *= bw * proportion(L.limb); });
       limb(arm, a, arms, 9, function (y) {
         return y < 1300 ? blend(y - 1140, 72, arm + 1, arm) : blend(y - 1416, 48, arm, 6);
       }, L.sleeves === 'long' ? 0 : L.sleeves === 'short' ? 1260 : Infinity, cloth, 'top');
       var hMat = L.gloves ? 'leather' : 'skin', hCol = L.gloves ? 'gloves' : 'skin';
-      oval(arm + 1, hMat, hCol, a, 817, 23, 41, 82, 50);
-      oval(arm + 1, hMat, hCol, a - s * 26, 833, 63, 20, 42, 23);
+      oval(s > 0 ? 13 : 14, hMat, hCol, a, 817, 23, 41, 82, 50);
+      oval(s > 0 ? 13 : 14, hMat, hCol, a - s * 26, 833, 63, 20, 42, 23);
       if (s > 0 && /^(suit|polo|police)$/.test(top)) tube(arm + 1, 'metal', dark, a, [[880, 43, 47, 15], [906, 44, 49, 15]], 8);
       if (top === 'suit' || top === 'overalls' || L.apron || L.backpack || L.chain || L.camera) {
         var lapel = top === 'suit', chain = L.chain, strap = top === 'overalls' ? 'denim' : chain ? 'metal' : 'fabric';
@@ -674,10 +667,12 @@
       [1705, 108, 119, -4], [1752, 96, 108, -9], [1790, 65, 77, -9], [1803, 25, 32, -9]], 14);
     tube(7, 'skin', 'skin', 0, [[1618, 14, 11, 116], [1632, 17, 20, 117], [1678, 8, 9, 111]], 7, null, 0.30);
     oval(7, 'skin', 'lip', 0, 1589, 111, 31, 7, 6);
+    if (L.mouth && L.mouth !== 'neutral') for (const side of [-1,1])
+      oval(7,'skin','lip',side*25,L.mouth==='smile'?1593:1585,108,10,4,5);
     [-1, 1].forEach(function (s) {
       oval(7, 'skin', 'skin', s * 105, 1638, 0, 17, 35, 19, 0.85);
       oval(7, 'eye', 0xc8beb2, s * 42, 1661, 104, 23, 11, 10);
-      oval(7, 'skin', 'skin', s * 42, 1672, 106, 25, 6, 9);
+      oval(7, 'skin', 'skin', s * 42, L.eyeDroop > .15 ? 1669 : 1672, 106, 25, 6, 9);
       oval(7, 'hair', 'hair', s * 43, 1686, 106, 29, 6, 8);
       if (L.glasses) oval(7, 'metal', L.glasses === 'sun' ? dark : 0x829aa3, s * 46, 1661, 121, 45, 26, 8);
     });
@@ -685,11 +680,15 @@
     if (L.beard) oval(7, 'hair', L.beard === 'stubble' ? 'stubble' : 'hair',
       0, 1556, 81, L.beard === 'goatee' ? 36 : 77, L.beard === 'full' ? 43 : 25, 34);
     var style = L.hairStyle, hat = L.hat;
+    if (style === 'bob' || style === 'wavy') {
+      for (const side of [-1,1]) tube(7,'hair','hair',side*90,[
+        [style === 'bob'?1550:1430,22,48,-42],[1610,30,74,-28],[1725,20,59,-8]],8);
+    }
     if (style !== 'bald') {
       var puff = hat || style === 'long' ? 0 : style === 'afro' ? 46 : style === 'curly' ? 24 : style === 'buzz' ? 0 : 10;
       tube(7, 'hair', 'hair', 0, [[1699, 112, 123, -6], [1745, 110 + puff, 121 + puff, -9],
         [1788 + puff, 78 + puff, 91 + puff, -9], [1811 + puff, 29, 39, -9]], style === 'long' ? 14 : 12);
-      if (style === 'pony' || style === 'bun') oval(7, 'hair', 'hair', 0, style === 'bun' ? 1760 : 1580, -148, 58, style === 'bun' ? 60 : 171, 57);
+      if (style === 'pony' || style === 'bun') oval(style === 'pony' ? 15 : 7, 'hair', 'hair', 0, style === 'bun' ? 1760 : 1580, -148, 58, style === 'bun' ? 60 : 171, 57);
       if (style === 'long') {
         // Rear scalp bridge + 5 hair locks (0 rear-scalp exposure).
         tube(7, 'hair', 'hair', 0, [[1580, 94, 48, -75], [1630, 109, 75, -56], [1699, 111, 93, -40], [1730, 99, 83, -37]], 14);
@@ -731,6 +730,7 @@
       tube(12, 'metal', dark, -sx, [[770, 13, 38, 59], [905, 13, 38, 59]], 6);
     }
 
+    tube(16,'fabric',0xe5dbc8,-sx,[[784,4,4,74],[859,4,4,74]],5);
     return { geo: assembleHuman(parts), lx: lx / 1000, sx: sx / 1000, rendered: 0 };
   }
 
@@ -739,12 +739,14 @@
     var thL = bone(hips, lx, 0, 0), shL = bone(thL, 0, -0.44, 0), thR = bone(hips, -lx, 0, 0), shR = bone(thR, 0, -0.44, 0);
     var spine = bone(hips, 0, 0.08, 0), head = bone(spine, 0, 0.52, 0);
     var uaL = bone(spine, sx, 0.44, 0), faL = bone(uaL, 0, -0.3, 0), uaR = bone(spine, -sx, 0.44, 0), faR = bone(uaR, 0, -0.3, 0);
-    return [root, hips, thL, shL, thR, shR, spine, head, uaL, faL, uaR, faR, bone(faR, 0, -0.32, 0.04)];
+    var prop = bone(faR, 0, -0.32, 0.04);
+    var handL = bone(faL, 0, -0.3, 0), handR = bone(faR, 0, -0.3, 0), tail = bone(head, 0, 0.17, -0.11), cig = bone(faR, 0, -0.3, 0);
+    return [root, hips, thL, shL, thR, shR, spine, head, uaL, faL, uaR, faR, prop, handL, handR, tail, cig];
   }
 
-  function makeHuman(L) {
+  function makeHuman(L,lod=0) {
     const R = Game.charRig;
-    const template = R ? humanTemplate(L) : humanGeoFallback(L);
+    const template = R ? humanTemplate(L,lod) : humanGeoFallback(L);
     const geo = R ? R.ensureUniqueColors(template.geo) : template.geo;
     if (R) R.paintSlots(geo, lookPalette(L));
     if (THREE.Sphere) geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.65);
@@ -753,8 +755,12 @@
     if (R) trackBuffers(mesh, template);
     var rig = {
       root: arr[0], hips: arr[1], thL: arr[2], shL: arr[3], thR: arr[4], shR: arr[5],
-      spine: arr[6], head: arr[7], uaL: arr[8], faL: arr[9], uaR: arr[10], faR: arr[11], prop: arr[12]
+      spine: arr[6], head: arr[7], uaL: arr[8], faL: arr[9], uaR: arr[10], faR: arr[11], prop: arr[12],
+      handL:arr[13], handR:arr[14], tail:arr[15], cig:arr[16]
+
     };
+    rig.cig.scale.set(.001,.001,.001);
+    Object.assign(mesh.userData,{look:L,lod,recolors:[]});
     rig.prop.scale.set(0.001, 0.001, 0.001);
     Object.assign(mesh.userData, { legL: rig.thL, legR: rig.thR, armL: rig.uaL, armR: rig.uaR, rig });
     var hs = (L.height || 1) * (L.kid ? 0.72 : 1), ws = L.kid ? 0.82 : 1;
@@ -769,6 +775,7 @@
     var col = mesh && mesh.geometry && mesh.geometry.getAttribute && mesh.geometry.getAttribute('color');
     if (!col) return;
     if (Game.charRig && mesh.geometry.userData && mesh.geometry.userData.colorRegions) {
+      mesh.userData.recolors?.push([fromHex,toHex]);
       Game.charRig.recolorRegion(mesh.geometry, fromHex, toHex);
       return;
     }
@@ -778,15 +785,49 @@
     }
     col.needsUpdate = true;
   }
+  function wantedLod(d2) {
+    var q = lowQ();
+    if (d2 < (q ? 14 : 26) * (q ? 14 : 26)) return 0;
+    if (d2 < (q ? 40 : 62) * (q ? 40 : 62)) return 1;
+    return 2;
+  }
 
+  let buildBudget = 1;
+  function setLod(o,lod) {
+    const mesh = o?.mesh, data = mesh?.userData;
+    if (!Game.charRig || !data?.look || lod === data.lod || ![0,1,2].includes(lod) || buildBudget <= 0) return false;
+    buildBudget--;
+    const template = humanTemplate(data.look,lod);
+    const geo = Game.charRig.ensureUniqueColors(template.geo);
+    Game.charRig.paintSlots(geo,lookPalette(data.look));
+    for (const pair of data.recolors) Game.charRig.recolorRegion(geo,...pair);
+    geo.boundingSphere = mesh.geometry.boundingSphere;
+    mesh.geometry.dispose();
+    mesh.geometry = geo;
+    trackBuffers(mesh,template);
+    data.lod = lod;
+    return true;
+  }
   // ---------- pose / animation (bones) ----------
+  function startReact(o, type, dur) { o.react = type; o.reactD = dur || 2; o.reactT = dur || 2; }
+  function fidgetPick(o) {
+    var L = o.look || {}, w = [['look', 30], ['hips', 12], ['scratch', 10], ['watch', 12], ['stretch', 8], ['phone', 14], ['shrug', 6]];
+    if (o.smoker === undefined) o.smoker = ((L.seed || 0) % 5 === 0) || L.kind === 'worker' && Math.random() < 0.5;
+    if (o.smoker) w.push(['smoke', 24]);
+    return wpick(w);
+  }
   function poseHuman(o, dt, speed) {
     var B = o.rig; if (!B) return;
-    var k = Math.min(1, dt * 14);
-    var tL = 0, tR = 0, sL = 0, sR = 0, uaL = 0.05, uaR = 0.05, faL = -0.15, faR = -0.15, zL = 0.06, zR = -0.06;
-    var spine = 0, hx = 0, hy = 0, rootY = 0, prop = 0, mode = o.mode;
-    if (o.look && o.look.elder) spine = 0.12;
-    if (speed > 0.15) {
+    dt = Math.min(dt, 0.12);
+    var k = Math.min(1, dt * 12), id = o.id || 0, mode = o.mode, L = o.look || {};
+    var T = o.pt = (o.pt || 0) + dt;
+    var tL = 0, tR = 0, sL = 0, sR = 0, uaL = 0.06, uaR = 0.06, faL = -0.2, faR = -0.2, zL = 0.07, zR = -0.07, yL = 0, yR = 0;
+    var spine = 0, spineY = 0, spineZ = 0, hx = 0, hy = 0, hz = 0, rootY = 0, rootX = 0, hipY = 0, hipZ = 0, prop = 0, cig = 0, hdL = 0, hdR = 0, tail = 0;
+    var br = Math.sin(T * 1.6 + id) * 0.012;
+    uaL += br; uaR += br; spine += br * 0.8;
+    if (L.elder) spine += 0.12;
+    var moving = speed > 0.15, calm = !moving && o.alive !== false;
+    if (moving) {
       o.ph = (o.ph || 0) + dt * (3 + speed * 1.7);
       var amp = Math.min(1.0, 0.3 + speed * 0.14), s = Math.sin(o.ph), run = speed > 3;
       // The knee-length skirt is bound to the hips and limits stride.
@@ -798,49 +839,119 @@
       faL = faR = run ? -1.3 : -0.3;
       spine += run ? 0.18 : 0.04;
       rootY = Math.abs(Math.cos(o.ph)) * (run ? 0.06 : 0.025) - (run ? 0.03 : 0.01);
+      var c = Math.cos(o.ph);
+      hipY = s * amp * 0.2; spineY = -s * amp * 0.26; spineZ = c * 0.025; hipZ = -c * 0.02; hy = s * amp * 0.1; hz = -c * 0.015;
+      zL = run ? 0.12 : 0.05; zR = -zL;
+      tail = -s * 0.18;
+    } else {
+      hipZ = Math.sin(T * 0.45 + id) * 0.025; spineZ = -hipZ * 0.6; hz = -hipZ * 0.5;
+      tail = Math.sin(T * 1.1 + id) * 0.05;
     }
-    if (o.handsUp) { uaL = uaR = -2.9; faL = faR = -0.2; zL = 0.25; zR = -0.25; }
-    else if (o.isCop || o.state === 'hostile' || (o.role === 'gang' && o.alive)) {
-      if (o.crouch) { tL = tR = -1.25; sL = sR = 1.9; rootY = -0.36; spine = 0.25; }
-      if (o.aiming || o.state === 'hostile' || o.role === 'gang') {
-        // Keep the right forearm horizontal through running and crouching.
-        faR = -0.05; uaR = -Math.PI / 2 - spine - faR; zR = 0;
-        uaL = -1.35 - spine; faL = -0.35; zL = -0.5; prop = 1;
+    var st = o.state, aggressive = o.isCop || st === 'hostile' || (o.role === 'gang' && o.alive);
+    // ---- idle fidgets
+    var fw = 0;
+    if (calm && !o.isCop && (st === undefined || st === 'walk') && !o.handsUp && (mode === undefined || mode === 0 || mode === 'normal' || mode === 'jog' || mode === 'couple') && !(o.reactT > 0) && !(o.filmT > 0)) {
+      if (o.fidT === undefined) o.fidT = 2 + (id % 5);
+      if (!o.fid) { o.fidT -= dt; if (o.fidT <= 0) { o.fid = fidgetPick(o); o.fidL = o.fid === 'look' ? 3.6 : (o.fid === 'smoke' ? 6 : (o.fid === 'stretch' ? 2.6 : 3.2)); o.fidF = 0; } }
+      if (o.fid) {
+        o.fidF += dt; var fr = o.fidF / o.fidL;
+        if (fr >= 1) { o.fid = null; o.fidT = 3 + Math.random() * 7; }
+        else {
+          fw = Math.min(sstep(0, 0.14, fr), sstep(1, 0.86, fr)); var f = o.fidF;
+          switch (o.fid) {
+            case 'look': hy += Math.sin(f * 1.7) * 0.95 * fw; spineY += Math.sin(f * 1.7) * 0.25 * fw; break;
+            case 'stretch': uaL = lerp(uaL, -2.95, fw); uaR = lerp(uaR, -2.95, fw); faL = lerp(faL, -0.25, fw); faR = lerp(faR, -0.25, fw); spine = lerp(spine, -0.2, fw); hx = lerp(hx, -0.3, fw); zL = lerp(zL, -0.2, fw); zR = lerp(zR, 0.2, fw); break;
+            case 'watch': uaL = lerp(uaL, -0.45, fw); faL = lerp(faL, -1.95, fw); zL = lerp(zL, 0.35, fw); hx = lerp(hx, 0.32, fw); hy = lerp(hy, 0.2, fw); break;
+            case 'smoke': uaR = lerp(uaR, -0.55 - Math.max(0, Math.sin(f * 1.1)) * 0.2, fw); faR = lerp(faR, -2.1, fw); zR = lerp(zR, 0.12, fw); hx = lerp(hx, -0.08 - Math.max(0, Math.sin(f * 1.1)) * 0.2, fw); cig = 1; hdR = 0.3 * fw; break;
+            case 'hips': zL = lerp(zL, -0.85, fw); zR = lerp(zR, 0.85, fw); faL = lerp(faL, -1.6, fw); faR = lerp(faR, -1.6, fw); uaL = lerp(uaL, 0.15, fw); uaR = lerp(uaR, 0.15, fw); hy += Math.sin(f * 1.2) * 0.4 * fw; break;
+            case 'scratch': uaR = lerp(uaR, -2.5, fw); faR = lerp(faR, -1.95 + Math.sin(f * 13) * 0.22, fw); zR = lerp(zR, 0.2, fw); hz += 0.12 * fw; break;
+            case 'phone': uaR = lerp(uaR, -0.45, fw); faR = lerp(faR, -1.4, fw); hx = lerp(hx, 0.38, fw); prop = fw > 0.2 ? 1 : 0; break;
+            case 'shrug': uaL = lerp(uaL, -0.35, fw); uaR = lerp(uaR, -0.35, fw); zL = lerp(zL, -0.6, fw); zR = lerp(zR, 0.6, fw); faL = lerp(faL, -1.2, fw); faR = lerp(faR, -1.2, fw); hz += 0.15 * fw; hdL = hdR = -0.5 * fw; break;
+          }
+        }
       }
-    } else if (o.state === 'flee' && o.panic) {
-      o.ph += dt * 4;
+    } else if (o.fid) { o.fid = null; o.fidT = 2; }
+    // ---- modes
+    if (o.handsUp) { uaL = uaR = -2.9; faL = faR = -0.2; zL = -0.25; zR = 0.25; hdL = hdR = 0.2; hx = -0.1; spine = -0.05; }
+    else if (aggressive) {
+      if (o.aiming || st === 'hostile' || o.role === 'gang') { uaR = -1.5; faR = -0.05; zR = 0; uaL = -1.35; faL = -0.35; zL = 0.5; prop = 1; hx = 0.05; spine += 0.05; }
+      if (o.crouch) { tL = tR = -1.25; sL = sR = 1.9; rootY = -0.36; spine = 0.25; }
+    } else if (st === 'flee' && o.panic) {
+      o.ph = (o.ph || 0) + dt * 4;
       uaL = -2.8 + Math.sin(o.ph * 1.7) * 0.35; uaR = -2.8 + Math.sin(o.ph * 1.7 + 1.5) * 0.35;
-      zL = 0.35; zR = -0.35; faL = faR = -0.3;
-    } else if (o.state === 'fight') {
-      uaL = -0.95; faL = -1.75; uaR = -0.95; faR = -1.75; zL = 0.1; zR = -0.1; spine = 0.12;
-      if (o.punchT > 0) { uaR = -1.55; faR = -0.1; spine = 0.22; }
-    } else if (o.state !== 'flee') {
+      zL = -0.35; zR = 0.35; faL = faR = -0.3; hx = 0.1; hy = Math.sin(o.ph * 0.9) * 0.4; hdL = hdR = 0.9;
+    } else if (st === 'cower') {
+      tL = tR = -1.25; sL = sR = 1.9; rootY = -0.42 + Math.sin(T * 22) * 0.006; spine = 0.55; uaL = uaR = -2.2; faL = faR = -2.1; zL = -0.35; zR = 0.35; hx = 0.5; hy = Math.sin(T * 1.3) * 0.4; hdL = hdR = 1;
+    } else if (st === 'fight' || o.comFight) {
+      uaL = -0.95; faL = -1.75; uaR = -0.95; faR = -1.75; zL = -0.1; zR = 0.1; spine = 0.14; hdL = hdR = 1;
+      if (o.punchT > 0) { uaR = -1.55; faR = -0.1; spine = 0.25; spineY = 0.35; }
+    } else if (st !== 'flee' && st !== 'dead') {
       if (mode === 'sit') {
-        if ((o.seatY || 0) > 0.2) { tL = tR = -1.5708; sL = sR = 1.5708; rootY = o.seatY + 0.04 - 0.92; uaL = uaR = -0.35; faL = faR = -0.7; }
-        else { tL = tR = -1.45; sL = sR = 0.25; rootY = -0.8; spine = -0.3; uaL = uaR = 0.55; faL = faR = 0; zL = 0.15; zR = -0.15; }
-      } else if (mode === 'phone') { uaR = -0.45; faR = -1.35; hx = 0.35; prop = 1; }
+        if ((o.seatY || 0) > 0.2) { tL = tR = -1.5708; sL = sR = 1.5708; rootY = o.seatY + 0.04 - 0.92; uaL = uaR = -0.35; faL = faR = -0.7; spine = 0.04; }
+        else { tL = tR = -1.45; sL = sR = 0.25; rootY = -0.8; spine = -0.3; uaL = uaR = 0.55; faL = faR = 0; zL = -0.15; zR = 0.15; }
+        hipZ = 0; hipY = 0; spineY = 0; hz = 0; hy += Math.sin(T * 0.6 + id) * 0.25;
+      } else if (mode === 'phone') { uaR = -0.45; faR = -1.35; hx = 0.35; prop = 1; hdR = 0.4; hy += Math.sin(T * 0.4 + id) * 0.12; }
       else if (mode === 'chat') {
         o.talkT = (o.talkT || 0) + dt;
-        uaR = -0.5 + Math.sin(o.talkT * 3.7 + o.id) * 0.4; faR = -0.9 + Math.sin(o.talkT * 2.9 + o.id) * 0.4;
-        uaL = -0.2 + Math.sin(o.talkT * 2.3 + o.id * 2) * 0.2; faL = -0.6;
-        hy = Math.sin(o.talkT * 0.7 + o.id) * 0.3;
+        var tt = o.talkT, ph1 = tt * 3.7 + id, ph2 = tt * 2.3 + id * 2, spk = Math.sin(tt * 0.5 + id) > -0.2;
+        uaR = -0.55 + Math.sin(ph1) * 0.45; faR = -1.0 + Math.sin(tt * 2.9 + id) * 0.5; zR = 0.25 + Math.sin(ph1 * 0.5) * 0.2;
+        uaL = -0.3 + Math.sin(ph2) * 0.3; faL = -0.9 + Math.sin(ph2 * 1.3) * 0.4; zL = -0.2;
+        hy = Math.sin(tt * 0.7 + id) * 0.32; hx = (spk ? Math.sin(tt * 4.1) * 0.08 : 0.02); spineY = hy * 0.2; hdL = hdR = 0.6;
       } else if (mode === 'vendor') {
-        if (o.waving > 0) { uaR = -2.75; faR = -0.4 + Math.sin(o.waving * 12) * 0.5; zR = -0.25; }
-        else { uaL = uaR = -0.5; faL = faR = -1.2; }
-      } else if (mode === 'couple') { zL = 0.3; uaL = Math.min(uaL, -0.15); }
-      if (o.filmT > 0) { uaR = -1.2; faR = -1.05; zR = 0.15; uaL = -1.0; faL = -1.15; zL = -0.35; prop = 1; hx = -0.05; }
+        if (o.waving > 0) { uaR = -2.75; faR = -0.4 + Math.sin(o.waving * 12) * 0.5; zR = 0.25; hdR = -0.5; }
+        else { uaL = uaR = -0.5; faL = faR = -1.2; hdL = hdR = 0.4; }
+      } else if (mode === 'couple') { zL = -0.3; uaL = Math.min(uaL, -0.15); }
+      else if (mode === 'jog' && moving) { hdL = hdR = 1; }
+      if (o.filmT > 0) { uaR = -1.2; faR = -1.05; zR = -0.15; uaL = -1.0; faL = -1.15; zL = 0.35; prop = 1; hx = -0.05; }
     }
     if (o.filmT > 0 || (mode === 'vendor' && o.waving > 0)) hy = clamp(wrap(Math.atan2(o.lookX - o.pos.x, o.lookZ - o.pos.z) - o.yaw), -1.1, 1.1);
-    B.thL.rotation.x += (tL - B.thL.rotation.x) * k; B.thR.rotation.x += (tR - B.thR.rotation.x) * k;
-    B.shL.rotation.x += (sL - B.shL.rotation.x) * k; B.shR.rotation.x += (sR - B.shR.rotation.x) * k;
-    B.uaL.rotation.x += (uaL - B.uaL.rotation.x) * k; B.uaR.rotation.x += (uaR - B.uaR.rotation.x) * k;
-    B.uaL.rotation.z += (zL - B.uaL.rotation.z) * k; B.uaR.rotation.z += (zR - B.uaR.rotation.z) * k;
-    B.faL.rotation.x += (faL - B.faL.rotation.x) * k; B.faR.rotation.x += (faR - B.faR.rotation.x) * k;
-    B.spine.rotation.x += (spine - B.spine.rotation.x) * k;
-    B.head.rotation.x += (hx - B.head.rotation.x) * k; B.head.rotation.y += (hy - B.head.rotation.y) * k;
-    B.root.position.y += (rootY - B.root.position.y) * k;
+    // ---- visible reactions
+    if (o.reactT > 0 && o.alive !== false) {
+      o.reactT -= dt; var rf = o.reactD - o.reactT, rw = Math.min(sstep(0, 0.18, rf), sstep(0, 0.22, o.reactT)), ty = o.react;
+      if (ty === 'wave') { uaR = lerp(uaR, -2.75, rw); faR = lerp(faR, -0.45 + Math.sin(rf * 13) * 0.55, rw); zR = lerp(zR, 0.3, rw); hz += 0.1 * rw; hdR = 0; }
+      else if (ty === 'laugh') { spine = lerp(spine, -0.18 + Math.sin(rf * 22) * 0.05, rw); hx = lerp(hx, -0.45 + Math.sin(rf * 22) * 0.1, rw); uaL = lerp(uaL, -0.4, rw); faL = lerp(faL, -1.5, rw); uaR = lerp(uaR, -0.3, rw); faR = lerp(faR, -1.3, rw); rootY += Math.abs(Math.sin(rf * 11)) * 0.015 * rw; }
+      else if (ty === 'angry') { uaL = lerp(uaL, -1.0, rw); uaR = lerp(uaR, -1.0, rw); faL = lerp(faL, -1.95, rw); faR = lerp(faR, -1.95, rw); hy += Math.sin(rf * 17) * 0.28 * rw; spine = lerp(spine, 0.2, rw); hx = lerp(hx, 0.25, rw); rootY += Math.abs(Math.sin(rf * 9)) * 0.02 * rw; hdL = hdR = 1; }
+      else if (ty === 'highfive') { uaR = lerp(uaR, -2.5, rw); faR = lerp(faR, -0.25, rw); zR = lerp(zR, 0.12, rw); hdR = -0.3; hy = lerp(hy, 0, rw); }
+      else if (ty === 'cheer') { uaL = lerp(uaL, -3.0, rw); uaR = lerp(uaR, -3.0, rw); zL = lerp(zL, -0.4, rw); zR = lerp(zR, 0.4, rw); faL = lerp(faL, -0.2, rw); faR = lerp(faR, -0.2, rw); rootY += Math.abs(Math.sin(rf * 9)) * 0.1 * rw; hx = lerp(hx, -0.25, rw); }
+      else if (ty === 'thanks') { spine = lerp(spine, 0.55, rw); hx = lerp(hx, 0.3, rw); uaL = lerp(uaL, 0.2, rw); uaR = lerp(uaR, 0.2, rw); faL = lerp(faL, -0.5, rw); faR = lerp(faR, -0.5, rw); }
+      else if (ty === 'shrug') { uaL = lerp(uaL, -0.4, rw); uaR = lerp(uaR, -0.4, rw); zL = lerp(zL, -0.7, rw); zR = lerp(zR, 0.7, rw); faL = lerp(faL, -1.25, rw); faR = lerp(faR, -1.25, rw); hz += 0.18 * rw; hdL = hdR = -0.6; }
+      else if (ty === 'point') { uaR = lerp(uaR, -1.5, rw); faR = lerp(faR, 0, rw); zR = lerp(zR, 0.05, rw); hy = lerp(hy, clamp(o.pointRel || 0, -1, 1), rw); spineY = lerp(spineY, clamp(o.pointRel || 0, -1, 1) * 0.4, rw); }
+      else if (ty === 'beg') { uaL = lerp(uaL, -0.75, rw); uaR = lerp(uaR, -0.75, rw); faL = lerp(faL, -1.95, rw); faR = lerp(faR, -1.95, rw); zL = lerp(zL, -0.1, rw); zR = lerp(zR, 0.1, rw); hx = lerp(hx, 0.25, rw); spine = lerp(spine, 0.18, rw); hdL = hdR = -0.7; }
+      else if (ty === 'photo') { uaR = lerp(uaR, -2.6, rw); faR = lerp(faR, -0.6, rw); zR = lerp(zR, 0.5, rw); uaL = lerp(uaL, -0.3, rw); zL = lerp(zL, -0.5, rw); hz += 0.2 * rw; hdR = 0.5; }
+      else if (ty === 'drink') { uaR = lerp(uaR, -0.65, rw); faR = lerp(faR, -2.25, rw); hx = lerp(hx, -0.28 * (0.6 + 0.4 * Math.sin(rf * 3)), rw); cig = 0; }
+      else if (ty === 'talk') { uaR = lerp(uaR, -0.7 + Math.sin(rf * 5) * 0.45, rw); faR = lerp(faR, -1.0 + Math.sin(rf * 4.3) * 0.5, rw); uaL = lerp(uaL, -0.4 + Math.sin(rf * 3.1) * 0.3, rw); faL = lerp(faL, -1.0, rw); hx = lerp(hx, Math.sin(rf * 5) * 0.08, rw); }
+      else if (ty === 'scared') { uaL = lerp(uaL, -2.2, rw); uaR = lerp(uaR, -2.2, rw); faL = lerp(faL, -2.0, rw); faR = lerp(faR, -2.0, rw); spine = lerp(spine, -0.2, rw); hx = lerp(hx, -0.2, rw); rootY -= 0.04 * rw; }
+      else if (ty === 'give') { uaR = lerp(uaR, -1.3, rw); faR = lerp(faR, -0.3, rw); zR = lerp(zR, 0.1, rw); spine = lerp(spine, 0.12, rw); }
+      else if (ty === 'clap') { uaL = lerp(uaL, -1.2, rw); uaR = lerp(uaR, -1.2, rw); faL = lerp(faL, -1.6 + Math.sin(rf * 18) * 0.2, rw); faR = lerp(faR, -1.6 + Math.sin(rf * 18) * 0.2, rw); zL = lerp(zL, 0.35, rw); zR = lerp(zR, -0.35, rw); }
+      else if (ty === 'flinch') { uaL = lerp(uaL, -1.4, rw); uaR = lerp(uaR, -0.7, rw); spine = lerp(spine, 0.35, rw); hx = lerp(hx, 0.3, rw); hz += 0.2 * rw; }
+      if (o.reactT <= 0) o.react = null;
+    }
+    // ---- swimming
+    if (mode === 'swim' && o.swimming && o.alive !== false) {
+      o.ph = (o.ph || 0) + dt * 3.4; var sw = o.ph;
+      rootX = 1.38; rootY = 0;
+      uaL = -(sw % TAU); uaR = -((sw + Math.PI) % TAU); faL = -0.35; faR = -0.35; zL = -0.1; zR = 0.1;
+      tL = Math.sin(sw * 2.4) * 0.35; tR = -Math.sin(sw * 2.4) * 0.35; sL = Math.max(0, tL) * 0.6; sR = Math.max(0, tR) * 0.6;
+      hx = -0.9; hy = Math.sin(sw * 0.5) * 0.4; spine = 0; spineY = Math.sin(sw) * 0.14; hipZ = 0;
+    }
+    if (o.hitT > 0) { o.hitT -= dt; var hf = Math.min(1, o.hitT / 0.35); spine += 0.3 * hf; hx += 0.25 * hf; uaL = lerp(uaL, -1.3, hf); uaR = lerp(uaR, -0.8, hf); hz += 0.2 * hf; }
+    // ---- apply (smoothed)
+    var rp = k;
+    B.thL.rotation.x += (tL - B.thL.rotation.x) * rp; B.thR.rotation.x += (tR - B.thR.rotation.x) * rp;
+    B.shL.rotation.x += (sL - B.shL.rotation.x) * rp; B.shR.rotation.x += (sR - B.shR.rotation.x) * rp;
+    B.uaL.rotation.x += (uaL - B.uaL.rotation.x) * rp; B.uaR.rotation.x += (uaR - B.uaR.rotation.x) * rp;
+    B.uaL.rotation.z += (zL - B.uaL.rotation.z) * rp; B.uaR.rotation.z += (zR - B.uaR.rotation.z) * rp;
+    B.faL.rotation.x += (faL - B.faL.rotation.x) * rp; B.faR.rotation.x += (faR - B.faR.rotation.x) * rp;
+    B.spine.rotation.x += (spine - B.spine.rotation.x) * rp; B.spine.rotation.y += (spineY - B.spine.rotation.y) * rp; B.spine.rotation.z += (spineZ - B.spine.rotation.z) * rp;
+    B.hips.rotation.y += (hipY - B.hips.rotation.y) * rp; B.hips.rotation.z += (hipZ - B.hips.rotation.z) * rp;
+    B.head.rotation.x += (hx - B.head.rotation.x) * rp; B.head.rotation.y += (hy - B.head.rotation.y) * rp; B.head.rotation.z += (hz - B.head.rotation.z) * rp;
+    B.root.position.y += (rootY - B.root.position.y) * rp; B.root.rotation.x += (rootX - B.root.rotation.x) * rp;
+    B.handL.rotation.x += (hdL - B.handL.rotation.x) * rp; B.handR.rotation.x += (hdR - B.handR.rotation.x) * rp;
+    B.tail.rotation.x += (tail - B.tail.rotation.x) * rp;
     var ps = prop ? 1 : 0.001;
     if (B.prop.scale.x !== ps) B.prop.scale.set(ps, ps, ps);
+    var cs = cig ? 1 : 0.001;
+    if (B.cig.scale.x !== cs) B.cig.scale.set(cs, cs, cs);
   }
 
   // ---------- crimes / wanted / search ----------
@@ -1045,14 +1156,15 @@
     if (pickups.length >= 14) { var old = pickups.shift(); rmFromScene(old.mesh); old.mesh.visible = true; pickupPool.push(old.mesh); }
     var g = pickupPool.pop() || makePickupMesh();
     g.visible = true;
-    g.position.set(x, 0.6 + groundY(x, z), z);
+    g.position.set(x, 0.6 + (IN.id ? 0 : groundY(x, z)), z);
     addToScene(g);
-    pickups.push({ mesh: g, x: x, z: z, amount: amount || Math.floor(rand(10, 51)), t: Math.random() * 6, life: 60 });
+    pickups.push({ ii: !!IN.id, mesh: g, x: x, z: z, amount: amount || Math.floor(rand(10, 51)), t: Math.random() * 6, life: 60 });
   }
   function updatePickups(dt) {
     var pp = ppos(), p = plr(), r = p.vehicle ? 3.0 : 1.7, i;
     for (i = pickups.length - 1; i >= 0; i--) {
       var k = pickups[i];
+      if (!!IN.id !== !!k.ii) continue;
       k.t += dt; k.life -= dt;
       var dd = dist2(k.x, k.z, pp.x, pp.z), collected = false;
       if (dd < 80 * 80) {
@@ -1093,6 +1205,7 @@
     generic: ['只有索拉拉才有這種事。{zone}從不讓人失望', '這根本編不出來。{zone}現在的狀況', '拍下來要傳給群組 #索拉拉']
   };
   function chaos(kind, x, z) {
+    if (IN.id) return;
     var now = clock;
     if (chaosEv.kind === kind && now - chaosEv.t < 4 && dist2(x, z, chaosEv.x, chaosEv.z) < 40 * 40) { chaosEv.x = x; chaosEv.z = z; chaosEv.t = now; }
     else { chaosEv.id++; chaosEv.kind = kind; chaosEv.x = x; chaosEv.z = z; chaosEv.t = now; }
@@ -1141,6 +1254,7 @@
   var vendors = [], benchOcc = [], benchCache = null, benchSrcLen = -1;
 
   function pickWanderTarget(p) {
+    if (p.swimmer && Math.random() < 0.8 && swimTarget(p)) return;
     var i, t = null, local = p.mode === 'jog' || p.zone === 'beach' || p.zone === 'swamp' || p.zone === 'marina';
     if (!local) {
       for (i = 0; i < 8; i++) {
@@ -1169,7 +1283,8 @@
     o.fall = 0; o.deadT = 0; o.panic = false; o.mode = 'dead'; o.filmT = 0;
     var dx = o.pos.x - ppos().x, dz = o.pos.z - ppos().z, l = Math.sqrt(dx * dx + dz * dz) || 1;
     o.vx = dx / l * 2.5; o.vz = dz / l * 2.5;
-    o.rollZ = rand(-0.4, 0.4);
+    o.rollZ = rand(-0.4, 0.4); o.faceDown = Math.random() < 0.42; o.sprawl = rand(-0.3, 0.3); o.handsUp = false; o.react = null; o.reactT = 0; o.swimming = false;
+    if (o.comp) { o.comp = null; o.persist = false; }
     if (o.seat) freeSeat(o);
     if (o.isAnimal) {
       emit('animalKilled', { animal: o });
@@ -1178,6 +1293,7 @@
     }
     if (isCop) {
       emit('copKilled', { cop: o });
+      if (source === 'player') repChange(-8, 'killcop');
       if (source === 'player' || source === 'vehicle') {
         var bonus = o.swat ? 150 : 100;
         if (Game.addMoney) Game.addMoney(bonus);
@@ -1188,6 +1304,7 @@
     } else {
       emit('pedKilled', { ped: o });
       var byP = source === 'player' || (source === 'vehicle' && plr().vehicle && dist2(o.pos.x, o.pos.z, ppos().x, ppos().z) < 12 * 12);
+      if (byP) repChange(o.gang && !o.role ? 1 : (o.role === 'clerk' ? -10 : -6), 'kill');
       if (o.gang && !o.role) {
         if (byP && copNear(o.pos.x, o.pos.z, 60)) crime(1);
         if (byP) feed('幫派分子倒下了');
@@ -1208,24 +1325,23 @@
   function playerFists() { var P = Game.player; return !!(P && P.weapon && P.weapon.id === 'fists'); }
 
   function initPed(p, x, z, zone, kind) {
-    const L = p.look, yaw = Math.random() * 6.283;
-    const mode = kind === 'jogger' ? 'jog' : chance(.18) && kind !== 'gang' && kind !== 'vendor' ? 'phone' : 'normal';
-    p.pos.set(x, groundY(x, z), z);
-    Object.assign(p, {
-      yaw, zone, kind, beach: zone === 'beach', mode, baseMode: mode, alive: true, state: 'walk',
-      hp: (L.build === 'heavy' ? 50 : 40) + (p.brave ? 10 : 0),
-      speed: mode === 'jog' ? rand(3, 3.8) : L.elder ? rand(.9, 1.2) : mode === 'phone' ? rand(1, 1.4) : rand(1.3, 2),
-      tx: x, tz: z, idle: rand(0, 2), fleeT: 0, thx: 0, thz: 0, panic: false,
-      ph: Math.random() * 6, scan: Math.random() * .2, vx: 0, vz: 0, deadT: 0, fall: 0, curSpeed: 0,
-      talkT: Math.random() * 6, cx: 0, cz: 0, acc: 0, filmT: 0, filmPost: 0, filmEv: -1, filmEvSeen: -1,
-      partner: null, isFollower: false, seat: null, seatY: 0, sitT: 0, fightT: 0, punchT: 0, atkCool: 0,
-      hostileT: 0, cool: rand(.8, 1.6), waving: 0, waveT: rand(1, 4), lookX: x, lookZ: z, cart: null,
-      handsUp: false, persist: false, aiming: false, strafe: chance(.5) ? -1 : 1
-    });
-    p.mesh.rotation.set(0, p.yaw, 0);
-    placeHuman(p);
-    p.mesh.visible = true;
-    p.rig.root.position.y = 0;
+    var L = p.look;
+    p.pos.set(x, groundY(x, z), z); p.yaw = Math.random() * 6.283;
+    p.hp = (L.build === 'heavy' ? 50 : 40) + (p.brave ? 10 : 0); p.alive = true; p.state = 'walk';
+    p.zone = zone; p.beach = zone === 'beach'; p.kind = kind;
+    p.baseMode = kind === 'jogger' ? 'jog' : (Math.random() < 0.18 && kind !== 'gang' && kind !== 'vendor' ? 'phone' : 'normal');
+    p.mode = p.baseMode;
+    p.speed = p.mode === 'jog' ? rand(3.0, 3.8) : (L.elder ? rand(0.9, 1.2) : (p.mode === 'phone' ? rand(1.0, 1.4) : rand(1.3, 2.0)));
+    p.tx = x; p.tz = z; p.idle = rand(0, 2); p.fleeT = 0; p.thx = 0; p.thz = 0; p.panic = false;
+    p.ph = Math.random() * 6; p.scan = Math.random() * 0.2; p.vx = 0; p.vz = 0; p.deadT = 0; p.fall = 0; p.curSpeed = 0;
+    p.talkT = Math.random() * 6; p.cx = 0; p.cz = 0; p.acc = 0; p.filmT = 0; p.filmPost = 0; p.filmEv = -1; p.filmEvSeen = -1;
+    p.partner = null; p.isFollower = false; p.seat = null; p.seatY = 0; p.sitT = 0; p.fightT = 0; p.punchT = 0; p.atkCool = 0;
+    p.hostileT = 0; p.cool = rand(0.8, 1.6); p.waving = 0; p.waveT = rand(1, 4); p.lookX = x; p.lookZ = z; p.cart = null;
+    p.handsUp = false; p.persist = false; p.aiming = false; p.strafe = Math.random() < 0.5 ? -1 : 1;
+    var m = p.mesh; m.rotation.set(0, p.yaw, 0); placeHuman(p); m.visible = true;
+    var B = p.rig; B.root.position.y = 0; B.root.rotation.x = 0;
+    initSocial(p); p.homeX = x; p.homeZ = z; p.swimmer = false; p.amphib = false; p.swimming = false; p.comFight = false; p.pt = 0; p.fidT = undefined;
+    if (kind === 'swim' && zone === 'beach' && Math.random() < 0.4) { p.swimmer = true; p.amphib = true; p.speed = rand(0.9, 1.3); }
     pickWanderTarget(p);
   }
 
@@ -1238,7 +1354,7 @@
     if (!opts.kind && !opts.look && pl && pl.length) { ped = pl.pop(); pooled--; kind = ped.look.kind; }
     if (!ped) {
       var look = opts.look || genLook(zone, kind);
-      var hm = makeHuman(look);
+      var hm = makeHuman(look, wantedLod(dist2(x, z, ppos().x, ppos().z)));
       ped = {
         id: ++pedIdCounter, look: look, mesh: hm.mesh, rig: hm.rig, pos: new THREE.Vector3(), yaw: 0, hp: 40, radius: 0.4,
         alive: true, state: 'walk', mode: 'normal', isCop: false, isPed: true, _aiPed: true
@@ -1258,6 +1374,8 @@
     if (!p.alive) return;
     p.hp -= dmg;
     if (p.hp <= 0) { killEntity(p, source, false); return; }
+    p.hitT = 0.35;
+    if (p.inInterior) { intHit(p, source); return; }
     if (p.role) return; // story-driven peds react via story.js
     var pp = ppos();
     if (p.gang) { provokeGang(p, false); return; }
@@ -1277,7 +1395,7 @@
   }
 
   function scare(p, x, z, t, panic) {
-    if (!p.alive || p.role) return;
+    if (!p.alive || p.role || p.comp) return;
     if (p.state === 'hostile') return;
     if (p.gang && panic && dist2(p.pos.x, p.pos.z, ppos().x, ppos().z) < 30 * 30) { provokeGang(p, false); return; }
     if (p.state !== 'flee') p.ph = Math.random() * 6;
@@ -1293,62 +1411,56 @@
 
   function updateDead(o, dt) {
     o.deadT += dt;
-    if (o.fall < 1) o.fall = Math.min(1, o.fall + dt * 2.5);
+    if (o.fall < 1) o.fall = Math.min(1, o.fall + dt * (o.faceDown ? 2.2 : 2.5));
     o.pos.x += o.vx * dt; o.pos.z += o.vz * dt;
     o.vx *= Math.max(0, 1 - dt * 5); o.vz *= Math.max(0, 1 - dt * 5);
-    collide(o.pos, o.radius);
+    if (!o.amphib) collide(o.pos, o.radius);
     if (o.isAnimal) return;
-    o.mesh.rotation.x = -o.fall * Math.PI / 2;
-    o.mesh.rotation.z = o.rollZ * o.fall;
-    placeHuman(o); o.mesh.position.y += o.fall * 0.18;
+    var wet = !o.inInterior && isWater(o.pos.x, o.pos.z), fl = o.fall, sg = o.faceDown ? 1 : -1;
+    o.mesh.rotation.x = sg * fl * Math.PI / 2;
+    o.mesh.rotation.z = o.rollZ * fl;
+    var by = (o.pos.y || 0) + fl * 0.16;
+    if (wet) by = waterY() - 0.12 + Math.sin(o.deadT * 1.3) * 0.025;
+    o.mesh.position.set(o.pos.x, by, o.pos.z);
     var B = o.rig;
-    if (B && o.fall < 1.01 && o.deadT < 1.5) {
-      B.root.position.y = 0;
-      B.thL.rotation.x = 0.3 * o.fall; B.thR.rotation.x = -0.2 * o.fall; B.shL.rotation.x = 0.2; B.shR.rotation.x = 0.5 * o.fall;
-      B.uaL.rotation.x = -2.4 * o.fall; B.uaR.rotation.x = -1.2 * o.fall; B.uaL.rotation.z = 0; B.uaR.rotation.z = 0;
-      B.faL.rotation.x = 0; B.faR.rotation.x = -0.4; B.spine.rotation.x = 0; B.head.rotation.set(0, 0.4 * o.fall, 0);
-      B.prop.scale.set(0.001, 0.001, 0.001);
+    if (B && (fl < 1.01 && o.deadT < 1.5 || wet)) {
+      var sp = o.sprawl || 0, fd = o.faceDown;
+      B.root.position.y = 0; B.root.rotation.x = 0;
+      B.thL.rotation.x = (fd ? -0.25 + sp : 0.3 + sp) * fl; B.thR.rotation.x = (fd ? -0.1 - sp : -0.2 - sp) * fl; B.shL.rotation.x = (fd ? 0.9 : 0.2) * fl; B.shR.rotation.x = (fd ? 0.2 : 0.5) * fl;
+      B.uaL.rotation.x = (fd ? -2.5 : -2.4) * fl; B.uaR.rotation.x = (fd ? -1.9 : -1.2) * fl; B.uaL.rotation.z = (fd ? -0.8 : 0) * fl; B.uaR.rotation.z = (fd ? 0.7 : 0) * fl;
+      B.faL.rotation.x = fd ? -0.3 : 0; B.faR.rotation.x = fd ? -0.5 : -0.4; B.spine.rotation.x = fd ? -0.1 * fl : 0; B.head.rotation.set(fd ? -0.5 * fl : 0, 0.4 * fl * (sp > 0 ? 1 : -1), 0);
+      B.hips.rotation.set(0, 0, 0); B.spine.rotation.y = 0; B.spine.rotation.z = 0;
+      B.prop.scale.set(0.001, 0.001, 0.001); B.cig.scale.set(0.001, 0.001, 0.001);
     }
-  }
-
-  function turnTowards(o, dx, dz, dt, rate) {
-    o.yaw += wrap(Math.atan2(dx, dz) - o.yaw) * Math.min(1, dt * rate);
   }
 
   function moveHuman(o, dt, dx, dz, speed, turnRate) {
-    const length = Math.sqrt(dx * dx + dz * dz);
-    if (length <= 0.001) {
-      o.curSpeed = 0;
-      return false;
+    var l = Math.sqrt(dx * dx + dz * dz);
+    if (l > 0.001) {
+      dx /= l; dz /= l;
+      o.yaw += wrap(Math.atan2(dx, dz) - o.yaw) * Math.min(1, dt * (turnRate || 10));
+      var ox = o.pos.x, oz = o.pos.z;
+      o.pos.x += dx * speed * dt; o.pos.z += dz * speed * dt;
+      var hit = collide(o.pos, o.radius);
+      if (!o.amphib && !o.inInterior && isWater(o.pos.x, o.pos.z)) { o.pos.x = ox; o.pos.z = oz; hit = true; }
+      o.curSpeed = speed;
+      return hit;
     }
-    dx /= length;
-    dz /= length;
-    // Armed NPCs keep looking at their target when reversing or moving to cover.
-    if (!(o.aiming && (o.isCop || o.state === 'hostile'))) turnTowards(o, dx, dz, dt, turnRate || 10);
-    const { x, z } = o.pos;
-    o.pos.x += dx * speed * dt;
-    o.pos.z += dz * speed * dt;
-    o.curSpeed = speed;
-    const hit = collide(o.pos, o.radius);
-    if (o.amphib || !isWater(o.pos.x, o.pos.z)) return hit;
-    o.pos.x = x;
-    o.pos.z = z;
-    return true;
+    o.curSpeed = 0;
+    return false;
   }
 
   function vehicleScare(p) {
-    const vendor = p.mode === 'vendor';
-    for (let i = 0; i < S.vehicles.length; i++) {
-      const v = S.vehicles[i];
-      if (!v?.pos || v.dead) continue;
-      const speed = Math.abs(v.speed || 0);
-      if (vendor ? speed <= 6 : speed < 4) continue;
-      const { x, z } = v.pos;
-      if (dist2(p.pos.x, p.pos.z, x, z) >= (vendor ? 8 * 8 : 14 * 14)) continue;
-      if (vendor) return scare(p, x, z, 4, true);
-      if (p.state === 'fight' && v.driver !== 'player') continue;
-      if (p.state !== 'flee' || p.fleeT < 2) scare(p, x, z, rand(3, 5), false);
-      return;
+    var vs = S.vehicles;
+    for (var i = 0; i < vs.length; i++) {
+      var v = vs[i];
+      if (!v || v.dead || !v.pos || Math.abs(v.speed || 0) < 4) continue;
+      var d2 = dist2(p.pos.x, p.pos.z, v.pos.x, v.pos.z);
+      if (d2 < 14 * 14) {
+        if (p.state === 'fight' && v.driver !== 'player') continue;
+        if (p.state !== 'flee' || p.fleeT < 2) scare(p, v.pos.x, v.pos.z, rand(3, 5), false);
+        return;
+      }
     }
   }
 
@@ -1362,7 +1474,7 @@
     var ax = p.pos.x - p.thx, az = p.pos.z - p.thz;
     var jit = Math.sin(p.ph * 0.3) * 0.5, cs = Math.cos(jit), sn = Math.sin(jit);
     var rx = ax * cs - az * sn, rz = ax * sn + az * cs;
-    if (moveHuman(p, dt, rx, rz, p.panic ? 6.0 : 5.4, 14)) { p.thx = p.pos.x - rz; p.thz = p.pos.z + rx; }
+    if (moveHuman(p, dt, rx, rz, p.swimming ? 2.4 : (p.panic ? 6.0 : 5.4), 14)) { p.thx = p.pos.x - rz; p.thz = p.pos.z + rx; }
     if (p.fleeT <= 0) {
       p.state = 'walk'; p.panic = false; p.mode = restMode(p); pickWanderTarget(p); p.idle = rand(0.3, 1.5);
       filmCheck(p, 0.4);
@@ -1375,9 +1487,6 @@
     if (Math.random() < 0.5) feed(pick(['「想怎樣啊？！」', '「來真的啊！」', '「你死定了，老兄！」', '「過來！」']));
     chaos('fight', p.pos.x, p.pos.z);
   }
-  function aiShot(pos, source, weapon = 'pistol', dir = null) {
-    emit('shoot', { pos, dir, weapon, source, fromAI: true });
-  }
   function updateFight(p, dt) {
     var pl = plr(), pp = ppos();
     var dx = pp.x - p.pos.x, dz = pp.z - p.pos.z, d = Math.sqrt(dx * dx + dz * dz) || 0.01;
@@ -1388,14 +1497,11 @@
       return;
     }
     if (d > 1.25) moveHuman(p, dt, dx, dz, 4.3, 12);
-    else {
-      p.curSpeed = 0;
-      turnTowards(p, dx, dz, dt, 10);
-    }
+    else { p.curSpeed = 0; p.yaw += wrap(Math.atan2(dx, dz) - p.yaw) * Math.min(1, dt * 10); }
     p.atkCool -= dt;
     if (p.atkCool <= 0 && d < 1.6) {
       p.atkCool = rand(0.8, 1.25); p.punchT = 0.25;
-      aiShot(p.pos, 'ped', 'fists');
+      emit('shoot', { pos: p.pos, dir: null, weapon: 'fists', source: 'ped', fromAI: true });
       if (Math.random() < 0.6 && Game.damagePlayer) Game.damagePlayer(Math.round(rand(4, 8)), 'ped');
     }
   }
@@ -1425,12 +1531,6 @@
       if (((p.pos.x - pp.x) * fx + (p.pos.z - pp.z) * fz) / d > 0.85) provokeGang(p, true);
     }
   }
-  function strafe(o, dx, dz, d, side, dt) {
-    o.curSpeed = 0.6;
-    o.pos.x += (dz / d) * side * 1.8 * dt;
-    o.pos.z -= (dx / d) * side * 1.8 * dt;
-    return collide(o.pos, o.radius);
-  }
   function updateHostile(p, dt) {
     var pl = plr(), pp = ppos();
     var dx = pp.x - p.pos.x, dz = pp.z - p.pos.z, d = Math.sqrt(dx * dx + dz * dz) || 0.01;
@@ -1440,14 +1540,18 @@
     p.aiming = true;
     if (d > 14) moveHuman(p, dt, dx, dz, 4.5, 12);
     else if (d < 6) moveHuman(p, dt, -dx, -dz, 3, 12);
-    else if (strafe(p, dx, dz, d, p.strafe, dt)) p.strafe = -p.strafe;
-    turnTowards(p, dx, dz, dt, 10);
+    else {
+      p.curSpeed = 0.6;
+      p.pos.x += (dz / d) * p.strafe * 1.8 * dt; p.pos.z -= (dx / d) * p.strafe * 1.8 * dt;
+      if (collide(p.pos, p.radius)) p.strafe = -p.strafe;
+    }
+    p.yaw += wrap(Math.atan2(dx, dz) - p.yaw) * Math.min(1, dt * 10);
     p.cool -= dt;
     if (p.cool <= 0 && d < 35) {
       p.cool = rand(0.7, 1.4);
       if (Math.random() < 0.1) p.strafe = -p.strafe;
       if (lineClear(p.pos.x, p.pos.z, pp.x, pp.z)) {
-        aiShot(p.pos, 'gang');
+        emit('shoot', { pos: p.pos, dir: null, weapon: 'pistol', source: 'gang', fromAI: true });
         gunfireScare(p.pos.x, p.pos.z);
         var ch = clamp(0.5 - d * 0.012, 0.12, 0.55);
         if (pl.vehicle && Math.abs(pl.vehicle.speed || 0) > 12) ch *= 0.5;
@@ -1477,11 +1581,13 @@
   }
 
   function updateCalm(p, dt) {
+    if (p.comp && updateCompanion(p, dt)) return;
+    if (p.chatT > 0) { p.chatT -= dt; p.curSpeed = 0; if (p.mode !== 'sit') facePlayerSoft(p, dt); return; }
     if (p.filmT > 0) {
       p.filmT -= dt; p.curSpeed = 0;
       var pp = ppos(), fx = chaosEv.x, fz = chaosEv.z;
       if (dist2(pp.x, pp.z, p.pos.x, p.pos.z) < 80 * 80) { fx = pp.x; fz = pp.z; }
-      if (p.mode !== 'sit') turnTowards(p, fx - p.pos.x, fz - p.pos.z, dt, 4);
+      if (p.mode !== 'sit') p.yaw += wrap(Math.atan2(fx - p.pos.x, fz - p.pos.z) - p.yaw) * Math.min(1, dt * 4);
       p.lookX = fx; p.lookZ = fz;
       if (p.filmPost > 0) { p.filmPost -= dt; if (p.filmPost <= 0) tryPost(p); }
       return;
@@ -1496,7 +1602,7 @@
       p.curSpeed = 0; p.waveT -= dt;
       var q = ppos(), d2 = dist2(q.x, q.z, p.pos.x, p.pos.z);
       if (d2 < 12 * 12) {
-        turnTowards(p, q.x - p.pos.x, q.z - p.pos.z, dt, 3);
+        p.yaw += wrap(Math.atan2(q.x - p.pos.x, q.z - p.pos.z) - p.yaw) * Math.min(1, dt * 3);
         if (p.waveT <= 0) { p.waveT = rand(4, 7); p.waving = 1.4; if (Math.random() < 0.3) feed(pick(['小販：「熱狗！快來買熱狗！」', '小販：「冰涼飲料，索拉拉最好喝！」', '小販：「新鮮貨，便宜賣啦！」'])); }
       } else p.yaw += wrap(p.homeYaw - p.yaw) * Math.min(1, dt * 2);
       p.lookX = q.x; p.lookZ = q.z;
@@ -1506,22 +1612,13 @@
     if (m === 'couple' && p.isFollower) { if (followPartner(p, dt)) return; }
     if (m === 'chat') {
       p.curSpeed = 0;
-      turnTowards(p, p.cx - p.pos.x, p.cz - p.pos.z, dt, 3);
+      p.yaw += wrap(Math.atan2(p.cx - p.pos.x, p.cz - p.pos.z) - p.yaw) * Math.min(1, dt * 3);
       return;
     }
     if (p.idle > 0) { p.idle -= dt; p.curSpeed = 0; return; }
     var tdx = p.tx - p.pos.x, tdz = p.tz - p.pos.z;
     if (tdx * tdx + tdz * tdz < 1.6 * 1.6) { p.idle = p.mode === 'jog' ? rand(0, 0.4) : rand(0.3, 3); pickWanderTarget(p); }
     else if (moveHuman(p, dt, tdx, tdz, p.speed, 8)) pickWanderTarget(p);
-  }
-
-  function updateHumanMesh(o, dt, animate, grounded = animate) {
-    const { x, z } = o.pos;
-    const ground = groundY(x, z);
-    if (grounded) o.pos.y = ground;
-    placeHuman(o, ground);
-    o.mesh.rotation.y = o.yaw;
-    if (animate) poseHuman(o, dt, o.curSpeed);
   }
 
   // peds owned by story.js (p.role) only get cosmetic updates
@@ -1540,9 +1637,12 @@
     p._lx = p.pos.x; p._lz = p.pos.z;
     p.curSpeed = mv > 0.3 ? Math.min(mv, 5) : 0;
     if (typeof p.cx === 'number' && typeof p.cz === 'number' && (p.cx || p.cz)) {
-      turnTowards(p, p.cx - p.pos.x, p.cz - p.pos.z, dt, 6);
+      p.yaw += wrap(Math.atan2(p.cx - p.pos.x, p.cz - p.pos.z) - p.yaw) * Math.min(1, dt * 6);
     }
-    updateHumanMesh(p, dt, near && !p.handsUpExternal, false);
+    if (p.swimming) p.mesh.position.copy(p.pos);
+    else placeHuman(p);
+    p.mesh.rotation.y = p.yaw;
+    if (near && !p.handsUpExternal) poseHuman(p, dt, p.curSpeed);
   }
 
   function updatePed(p, dt, near) {
@@ -1552,19 +1652,29 @@
     p.scan -= dt;
     if (p.scan <= 0) {
       p.scan = near ? 0.15 : 0.5;
-      if (p.state !== 'hostile' || p.mode === 'vendor') vehicleScare(p);
+      if (p.state !== 'hostile' && p.mode !== 'vendor') vehicleScare(p);
+      else if (p.mode === 'vendor') { var vs = S.vehicles; for (var i = 0; i < vs.length; i++) { var v = vs[i]; if (v && v.pos && !v.dead && Math.abs(v.speed || 0) > 6 && dist2(v.pos.x, v.pos.z, p.pos.x, p.pos.z) < 8 * 8) { scare(p, v.pos.x, v.pos.z, 4, true); break; } } }
       if (p.gang && p.state !== 'hostile') gangWatch(p);
+      if (!p.gang && p.state !== 'hostile' && p.state !== 'fight' && p.mode !== 'vendor') aimWatch(p);
+      if (S.player && S.player.rep < -60 && p.state === 'walk' && !p.gang && dist2(p.pos.x, p.pos.z, ppos().x, ppos().z) < 6 * 6 && Math.random() < 0.08) scare(p, ppos().x, ppos().z, rand(3, 5), false);
       if (p.state === 'walk' && p.filmT <= 0 && p.mode !== 'vendor') filmCheck(p, 0.25);
     }
     var st = p.state;
     if (st === 'flee') updateFlee(p, dt);
     else if (st === 'fight') updateFight(p, dt);
     else if (st === 'hostile') updateHostile(p, dt);
+    else if (st === 'cower') updateCower(p, dt);
     else updateCalm(p, dt);
-    updateHumanMesh(p, dt, near);
+    if (p.swimmer) { var sw = isWater(p.pos.x, p.pos.z); if (sw !== p.swimming) { p.swimming = sw; p.mode = sw ? 'swim' : 'normal'; } }
+    if (near || p.swimming) p.pos.y = p.swimming ? waterY() - 0.2 : groundY(p.pos.x, p.pos.z);
+    if (p.swimming) p.mesh.position.copy(p.pos);
+    else placeHuman(p);
+    p.mesh.rotation.y = p.yaw;
+    if (near) poseHuman(p, dt, p.curSpeed);
   }
 
   function removePed(p) {
+    if (p.comp) { p.comp = null; p.persist = false; }
     rmFromScene(p.mesh);
     var i = S.peds.indexOf(p); if (i >= 0) S.peds.splice(i, 1);
     if (p.seat) freeSeat(p);
@@ -1574,7 +1684,7 @@
     p.partner = null;
     if (p.alive && p._aiPed && !p.role && !p.gang && p.zone && pooled < 20 && p.mode !== 'vendor' && p.look.kind !== 'vendor') {
       (pedPool[p.zone] || (pedPool[p.zone] = [])).push(p); pooled++;
-    } else disposeObj(p.mesh, true);
+    } else disposeObj(p.mesh,true);
   }
 
   // groups / special spawns
@@ -1669,6 +1779,7 @@
     var pp = ppos(), i, alive = 0, target = pedTarget(), cull = null, cullD = 0, films = 0, gangs = 0;
     shadowT -= dt; var doShadow = shadowT <= 0; if (doShadow) shadowT = 0.5;
     var sh = shadowsOn();
+    buildBudget = 1;
     for (i = S.peds.length - 1; i >= 0; i--) {
       var p = S.peds[i];
       if (!p || !p.pos || p.isAnimal || !p._aiPed) continue;
@@ -1678,6 +1789,7 @@
         if (((frame + p.id) & 3) === 0) { updatePed(p, p.acc, false); p.acc = 0; }
       } else { updatePed(p, dt + p.acc, near); p.acc = 0; }
       if (doShadow) { var cs = sh && d2 < 28 * 28; if (p.mesh.castShadow !== cs) p.mesh.castShadow = cs; }
+      if (((frame + p.id) & 3) === 0) { var wl = wantedLod(d2); if (wl !== p.mesh.userData.lod) setLod(p, wl); var vis = d2 < 140 * 140; if (p.mesh.visible !== vis && !p.cartHide) p.mesh.visible = vis; }
       if (p.role) { if (!p.alive && p.deadT > 30) removePed(p); continue; }
       if (p.alive) {
         alive++;
@@ -1808,7 +1920,7 @@
         if (d < 1.9 + g.radius * 0.5 && g.bite <= 0) {
           g.bite = 1.6; g.jaw = 1.2;
           if (Game.damagePlayer) Game.damagePlayer(Math.round(rand(12, 18)), 'gator');
-          aiShot(g.pos, 'gator', 'fists');
+          emit('shoot', { pos: g.pos, dir: null, weapon: 'fists', source: 'gator', fromAI: true });
           chaos('gator', g.pos.x, g.pos.z);
         }
         if (d < 1.6) spd = 0;
@@ -1820,7 +1932,7 @@
     if (spd > 0) {
       var mx = tx - g.pos.x, mz = tz - g.pos.z, ml = Math.sqrt(mx * mx + mz * mz);
       if (ml > 0.2) {
-        turnTowards(g, mx, mz, dt, 3);
+        g.yaw += wrap(Math.atan2(mx, mz) - g.yaw) * Math.min(1, dt * 3);
         g.pos.x += Math.sin(g.yaw) * spd * dt; g.pos.z += Math.cos(g.yaw) * spd * dt;
         collide(g.pos, g.radius * 0.7);
       } else spd = 0;
@@ -1994,7 +2106,7 @@
 
   function makeCop(x, z, swat) {
     var look = genLook('city', swat ? 'swat' : 'cop');
-    var hm = makeHuman(look);
+    var hm = makeHuman(look, 1);
     var bs = swat ? 1.06 : 1;
     hm.mesh.scale.set(bs * (look.height || 1), bs * (look.height || 1), bs * (look.height || 1));
     var cop = {
@@ -2005,10 +2117,11 @@
     };
     cop.takeHit = function (dmg, source) {
       if (!cop.alive) return;
-      cop.hp -= dmg;
+      cop.hp -= dmg; cop.hitT = 0.3;
       if (source === 'player' && copHitCool <= 0) { copHitCool = 3; crime(2); }
       if (cop.hp <= 0) killEntity(cop, source, true);
     };
+    initSocial(cop);
     placeHuman(cop);
     hm.mesh.castShadow = shadowsOn();
     addToScene(hm.mesh);
@@ -2090,10 +2203,13 @@
           else { c.curSpeed = 0; c.crouch = true; }
         } else {
           c.crouch = false;
-          strafe(c, dx, dz, d, c.sdir, dt);
+          c.curSpeed = 0.6;
+          c.pos.x += (dz / d) * c.sdir * 1.8 * dt;
+          c.pos.z -= (dx / d) * c.sdir * 1.8 * dt;
+          collide(c.pos, c.radius);
         }
       }
-      if (d < 26) turnTowards(c, dx, dz, dt, 10);
+      if (d < 26) c.yaw += wrap(Math.atan2(dx, dz) - c.yaw) * Math.min(1, dt * 10);
       c.cool -= dt;
       if (c.cool <= 0 && d < 26) {
         c.cool = rand(0.8, 1.5) * (c.swat ? 0.75 : 1);
@@ -2101,19 +2217,23 @@
           var chance = clamp(0.55 - d * 0.012 + w * 0.04 + (c.swat ? 0.1 : 0), 0.12, 0.75);
           if (p.vehicle && Math.abs(p.vehicle.speed || 0) > 12) chance *= 0.5;
           if (arrest) chance *= d < 4 ? 0 : 0.5;
-          if (chance > 0) aiShot(c.pos, 'cop', c.swat ? 'smg' : 'pistol');
+          if (chance > 0) emit('shoot', { pos: c.pos, dir: null, weapon: c.swat ? 'smg' : 'pistol', source: 'cop', fromAI: true });
           if (Math.random() < chance && Game.damagePlayer)
             Game.damagePlayer(Math.round((rand(3, 6) + w * 1.2) * (c.swat ? 1.4 : 1)), 'cop');
         }
       }
     }
-    updateHumanMesh(c, dt, near);
+    if (near) c.pos.y = groundY(c.pos.x, c.pos.z);
+    placeHuman(c);
+    c.mesh.rotation.y = c.yaw;
+    if (near) poseHuman(c, dt, c.curSpeed);
+    if (((frame + c.id) & 7) === 0) { var cl = dist2(c.pos.x, c.pos.z, pp.x, pp.z) < 30 * 30 ? 0 : 1; if (cl !== c.mesh.userData.lod) setLod(c, cl); }
   }
 
   function removeCop(c) {
-    disposeObj(c.mesh, true);
-    const i = S.cops.indexOf(c);
-    if (i >= 0) S.cops.splice(i, 1);
+    rmFromScene(c.mesh);
+    var i = S.cops.indexOf(c); if (i >= 0) S.cops.splice(i, 1);
+    disposeObj(c.mesh,true);
   }
 
   // ---------- vehicle driving ----------
@@ -2158,19 +2278,21 @@
         if (aL < 1.8 && al < look && al < sObs) sObs = al;
       }
     }
-    for (let group = 0; group < 2; group++) {
-      const people = group === 0 ? S.peds : S.cops;
-      for (const person of people) {
-        if (!person.alive || !person.pos) continue;
-        const x = person.pos.x - px, z = person.pos.z - pz;
-        if (Math.abs(x) > 30 || Math.abs(z) > 30) continue;
-        const ahead = x * fx + z * fz;
-        if (ahead < 1 || ahead > look || ahead >= sObs) continue;
-        const side = x * fz - z * fx;
-        if (Math.abs(side) >= 1.5) continue;
-        sObs = ahead;
-        if (group === 0 && !sSwerve) sSwerve = awayFrom(side, 1.4);
-      }
+    for (i = 0; i < S.peds.length; i++) {
+      o = S.peds[i]; if (!o.alive || !o.pos) continue;
+      rx = o.pos.x - px; rz = o.pos.z - pz;
+      if (rx > 30 || rx < -30 || rz > 30 || rz < -30) continue;
+      al = rx * fx + rz * fz; if (al < 1 || al > look) continue;
+      L = rx * fz - rz * fx; aL = L < 0 ? -L : L;
+      if (aL < 1.5 && al < sObs) { sObs = al; if (sSwerve === 0) sSwerve = awayFrom(L, 1.4); }
+    }
+    for (i = 0; i < S.cops.length; i++) {
+      o = S.cops[i]; if (!o.alive) continue;
+      rx = o.pos.x - px; rz = o.pos.z - pz;
+      if (rx > 30 || rx < -30 || rz > 30 || rz < -30) continue;
+      al = rx * fx + rz * fz; if (al < 1 || al > look) continue;
+      L = rx * fz - rz * fx; aL = L < 0 ? -L : L;
+      if (aL < 1.5 && al < sObs) sObs = al;
     }
     for (i = 0; i < S.vehicles.length; i++) {
       o = S.vehicles[i];
@@ -2210,7 +2332,7 @@
 
   // ---------- AI traffic ----------
   var traffic = [];
-  var CAR_TYPES = ['sedan', 'sedan', 'sports', 'suv', 'truck'];
+  var CAR_TYPES = ['sedan', 'sedan', 'sports', 'suv', 'truck', 'pickup', 'pickup'];
   function pickCarType() {
     var r = Math.random(), t;
     if (r < 0.1 && hasType('motorbike')) t = 'motorbike';
@@ -2218,6 +2340,12 @@
     else if (r < 0.3 && hasType('muscle')) t = 'muscle';
     else if (r < 0.38 && hasType('van')) t = 'van';
     else if (r < 0.43 && hasType('taxi')) t = 'taxi';
+    else if (r < 0.46 && hasType('bus')) t = 'bus';
+    else if (r < 0.48 && hasType('limo')) t = 'limo';
+    else if (r < 0.495 && hasType('ambulance')) t = 'ambulance';
+    else if (r < 0.51 && hasType('supercar')) t = 'supercar';
+    else if (r < 0.52 && hasType('icecream')) t = 'icecream';
+    else if (r < 0.525 && hasType('monster')) t = 'monster';
     else t = pick(CAR_TYPES);
     if (isBoatType(t) || t === 'police') t = 'sedan';
     return t;
@@ -2235,43 +2363,40 @@
       yieldT: 0, noYield: 0, honkT: 0, honkCool: rand(0, 3) };
   }
   var trafficSpawnT = 0;
-  // Reservoir sampling gives every eligible waypoint the same chance.
-  function spawnOnLoop(loops, min, max, boat) {
-    const pp = ppos();
-    let loop, start, count = 0;
-    for (const route of loops) {
-      const points = boat ? route.pts : route;
-      if (!points || points.length < 3) continue;
-      for (let i = 0; i < points.length; i++) {
-        const { x, z } = points[i], d2 = dist2(x, z, pp.x, pp.z);
-        if (d2 < min * min || d2 > max * max) continue;
-        count++;
-        if (chance(1 / count)) {
-          loop = points;
-          start = i;
-        }
+  function spawnTrafficCar() {
+    if (!vehOK() || !worldOK()) return null;
+    var roads = Game.world.roads;
+    if (!roads || !roads.length) return null;
+    var pp = ppos(), mn = TRAFFIC_SPAWN_MIN * TRAFFIC_SPAWN_MIN, mx = TRAFFIC_SPAWN_MAX * TRAFFIC_SPAWN_MAX;
+    // reservoir-sample a waypoint from ALL loops within the spawn ring
+    var bl = null, bi = 0, cnt = 0, i, j;
+    for (i = 0; i < roads.length; i++) {
+      var lp = roads[i];
+      if (!lp || lp.length < 3) continue;
+      for (j = 0; j < lp.length; j++) {
+        var d2 = dist2(lp[j].x, lp[j].z, pp.x, pp.z);
+        if (d2 < mn || d2 > mx) continue;
+        cnt++;
+        if (Math.random() < 1 / cnt) { bl = lp; bi = j; }
       }
     }
-    if (!loop) return null;
-    const { x, z } = loop[start], idx = (start + 1) % loop.length, next = loop[idx];
-    if (!boat && isWater(x, z) && groundY(x, z) <= 0) return null;
-    for (const o of S.vehicles) {
-      if (o.pos && dist2(o.pos.x, o.pos.z, x, z) < (boat ? 100 : 49)) return null;
+    if (!bl) return null;
+    var wp = bl[bi];
+    if (isWater(wp.x, wp.z) && groundY(wp.x, wp.z) <= 0) return null;
+    for (i = 0; i < S.vehicles.length; i++) {
+      var o = S.vehicles[i];
+      if (o.pos && dist2(o.pos.x, o.pos.z, wp.x, wp.z) < 49) return null;
     }
-    const yaw = yawForHeading(Math.atan2(next.x - x, next.z - z));
-    const v = Game.vehicle.spawn(boat ? 'boat' : pickCarType(), x, z, yaw, { ai: true });
+    var nx = bl[(bi + 1) % bl.length];
+    var yaw = yawForHeading(Math.atan2(nx.x - wp.x, nx.z - wp.z));
+    var v = Game.vehicle.spawn(pickCarType(), wp.x, wp.z, yaw, { ai: true });
     if (!v) return null;
     v.driver = 'ai';
-    if (!boat) v.speed = 0;
-    v.control ||= { throttle: 0, steer: 0, brake: 0 };
-    const entry = boat ? { v, loop, idx, cruise: rand(7, 12), stuckT: 0 }
-      : makeTrafficEntry(v, loop, idx, v.type === 'motorbike' ? rand(10, 15) : rand(8, 13));
-    (boat ? boats : traffic).push(entry);
-    return entry;
-  }
-  function spawnTrafficCar() {
-    if (!vehOK() || !Game.world?.roads?.length) return null;
-    return spawnOnLoop(Game.world.roads, TRAFFIC_SPAWN_MIN, TRAFFIC_SPAWN_MAX, false);
+    v.speed = 0;
+    v.control = v.control || { throttle: 0, steer: 0, brake: 0 };
+    var t = makeTrafficEntry(v, bl, (bi + 1) % bl.length, (v.type === 'motorbike' ? rand(10, 15) : rand(8, 13)));
+    traffic.push(t);
+    return t;
   }
 
   function updateTrafficCar(t, dt) {
@@ -2398,14 +2523,29 @@
     return boatLoops;
   }
   function spawnBoat() {
-    return boatsEnabled() ? spawnOnLoop(buildBoatLoops(), 40, 180, true) : null;
+    if (!boatsEnabled()) return null;
+    var loops = buildBoatLoops(), pp = ppos(), bl = null, bi = 0, cnt = 0, i, j;
+    for (i = 0; i < loops.length; i++) for (j = 0; j < loops[i].pts.length; j++) {
+      var q = loops[i].pts[j], d2 = dist2(q.x, q.z, pp.x, pp.z);
+      if (d2 < 40 * 40 || d2 > 180 * 180) continue;
+      cnt++; if (Math.random() < 1 / cnt) { bl = loops[i]; bi = j; }
+    }
+    if (!bl) return null;
+    var wp = bl.pts[bi], nx = bl.pts[(bi + 1) % bl.pts.length];
+    for (i = 0; i < S.vehicles.length; i++) { var o = S.vehicles[i]; if (o.pos && dist2(o.pos.x, o.pos.z, wp.x, wp.z) < 100) return null; }
+    var v = Game.vehicle.spawn('boat', wp.x, wp.z, yawForHeading(Math.atan2(nx.x - wp.x, nx.z - wp.z)), { ai: true });
+    if (!v) return null;
+    v.driver = 'ai'; v.control = v.control || { throttle: 0, steer: 0, brake: 0 };
+    var b = { v: v, loop: bl.pts, idx: (bi + 1) % bl.pts.length, cruise: rand(7, 12), stuckT: 0 };
+    boats.push(b);
+    return b;
   }
   function manageBoats(dt) {
     if (!boatsEnabled()) return;
     var pp = ppos(), i, n = 0;
     for (i = boats.length - 1; i >= 0; i--) {
+      var b = boats[i], v = b.v;
       if (!activeVehicle(boats, i, dt, pp, 230)) continue;
-      const b = boats[i], v = b.v;
       calibrate(v);
       var L = b.loop, wp = L[b.idx];
       if (dist2(wp.x, wp.z, v.pos.x, v.pos.z) < 9 * 9) { b.idx = (b.idx + 1) % L.length; wp = L[b.idx]; }
@@ -2431,18 +2571,17 @@
     if (!vehOK()) return null;
     var pp = ppos(), x, z, yaw = 0, found = false, i;
     var w = Game.world, s = S.search, cx = s ? s.x : (seen ? pp.x : lastKX), cz = s ? s.z : (seen ? pp.z : lastKZ);
-    var minD = seen ? 60 : 85;
     for (i = 0; i < 16 && w && w.randomRoadPoint; i++) {
       var r = w.randomRoadPoint();
       if (!r) continue;
       var d2 = dist2(r.x, r.z, pp.x, pp.z), dc = dist2(r.x, r.z, cx, cz);
-      if (d2 > minD * minD && dc < 140 * 140 && !isWater(r.x, r.z)) { x = r.x; z = r.z; yaw = r.yaw || 0; found = true; break; }
+      if (d2 > 110 * 110 && dc < 220 * 220 && !isWater(r.x, r.z) && (i > 10 || !lineClear(r.x, r.z, pp.x, pp.z))) { x = r.x; z = r.z; yaw = r.yaw || 0; found = true; break; }
     }
     if (!found && !seen) return null;
     if (!found) {
       for (i = 0; i < 8 && !found; i++) {
         var a = Math.random() * 6.283;
-        x = pp.x + Math.sin(a) * 80; z = pp.z + Math.cos(a) * 80;
+        x = pp.x + Math.sin(a) * 130; z = pp.z + Math.cos(a) * 130;
         if (!isWater(x, z) && !blocked(x, z, 2)) found = true;
       }
       yaw = yawForHeading(Math.atan2(pp.x - x, pp.z - z));
@@ -2451,6 +2590,8 @@
     if (!v) return null;
     v.driver = 'cop'; v.isCop = true;
     v.control = v.control || { throttle: 0, steer: 0, brake: 0 };
+    // v7: this car only (clone of the shared spec): ~85% top speed and lighter, so rams hurt the player less
+    if (v.spec) { v.spec = Object.assign({}, v.spec); v.spec.maxSpeed = Math.round(v.spec.maxSpeed * COP_SPEED_FRAC); v.spec.mass = (v.spec.mass || 1) * 0.7; }
     var ent = copEnt(v);
     copCars.push(ent);
     return ent;
@@ -2461,7 +2602,7 @@
     for (var i = 0; i < 14; i++) {
       var a = Math.random() * 6.283, d = rand(60, 120), x = pp.x + Math.sin(a) * d, z = pp.z + Math.cos(a) * d;
       if (!isWater(x, z) || !isWater(x + 4, z) || !isWater(x, z + 4)) continue;
-      var v = Game.vehicle.spawn('boat', x, z, yawForHeading(Math.atan2(pp.x - x, pp.z - z)), { ai: true, police: true });
+      var v = Game.vehicle.spawn('boat', x, z, yawForHeading(Math.atan2(pp.x - x, pp.z - z)), { ai: true, police: true, driver: 'cop' });
       if (!v) return null;
       v.driver = 'cop'; v.isCop = true; v.control = v.control || { throttle: 0, steer: 0, brake: 0 };
       var ent = copEnt(v); ent.boat = true;
@@ -2475,6 +2616,7 @@
     var v = ent.v, p = plr(), pp = ppos(), w = p.wanted || 0, c = v.control;
     calibrate(v);
     if (w <= 0 || p.alive === false) {
+      if (ent.boat && w <= 0 && dist2(v.pos.x, v.pos.z, pp.x, pp.z) > 35 * 35) { removeVehicle(v); ent.mode = 'done'; return; }
       v.driver = 'ai';
       if (ent.boat) {
         var lps = boatsEnabled() ? buildBoatLoops() : [], best = null, bd = 1e12;
@@ -2507,13 +2649,33 @@
       ent.rev -= dt;
       c.throttle = -1; c.brake = 0; c.steer = -(c.steer || 0);
     } else {
+      if (ent.coolOff > 0 && pv && !ent.boat) {   // v7: after contact trail behind the player instead of ramming again
+        ent.coolOff -= dt;
+        var hb = headingOf(pv);
+        tx = pp.x - Math.sin(hb) * 16; tz = pp.z - Math.cos(hb) * 16;
+      }
       var e = steerTo(v, tx, tz);
       var maxSp = seen ? 16 + w * 3 : 10 + w * 2;
+      if (pv && pv.spec && pv.spec.maxSpeed) maxSp = Math.min(maxSp, pv.spec.maxSpeed * COP_SPEED_FRAC);
+      if (ent.boat) maxSp = Math.min(maxSp + 4, 22);
+      if (pv && !ent.boat && d < 12) maxSp = Math.min(maxSp, Math.max(7, Math.abs(pv.speed || 0) * 0.9));
+      if (pv && !ent.boat && d < 4.5 && !(ent.coolOff > 0)) { ent.coolOff = 3; ent.rev = 0.8; }
       if (seen && !pv && d < 14) maxSp = 5;
+      // v7: never drive into water (land cars stop at the edge / pier end); boats turn away from shore
+      var fh = headingOf(v), look = 9 + Math.abs(v.speed || 0) * 0.7, ax = v.pos.x + Math.sin(fh) * look, az = v.pos.z + Math.cos(fh) * look, wetAhead = isWater(ax, az);
+      if (!ent.boat && wetAhead) { c.throttle = 0; c.brake = 1; c.steer = 0; ent.stuckT = 0; ent.rev = 0; return; }
+      if (ent.boat && !wetAhead === false) { /* open water ahead */ }
+      if (ent.boat && !wetAhead) {
+        var lx = v.pos.x + Math.sin(fh + 0.8) * look, lz = v.pos.z + Math.cos(fh + 0.8) * look, rx = v.pos.x + Math.sin(fh - 0.8) * look, rz = v.pos.z + Math.cos(fh - 0.8) * look;
+        var lw = isWater(lx, lz), rw = isWater(rx, rz);
+        c.steer = (lw ? 1 : rw ? -1 : 1) * steerSign; c.throttle = 0.3; c.brake = 0.2; ent.stuckT = 0;
+        return;
+      }
       if (seen && !pv && d < 7) { c.throttle = 0; c.brake = 1; }
       else if (v.speed < maxSp) { c.throttle = Math.abs(e) > 1.8 ? 0.4 : 1; c.brake = 0; }
       else { c.throttle = 0; c.brake = 0.3; }
       if (Math.abs(e) > 0.7 && v.speed > 14) { c.throttle = 0.2; c.brake = 0.3; }
+      if (ent.boat && !isWater(pp.x, pp.z) && d < 28) { c.throttle = 0; c.brake = 0.6; }
       if (Math.abs(v.speed) < 1 && d > 9) ent.stuckT += dt; else ent.stuckT = 0;
       if (ent.stuckT > 1.5) { ent.rev = 1.4; ent.stuckT = 0; if (!seen) ent.sT = 0; }
     }
@@ -2521,7 +2683,7 @@
     if (ent.cool <= 0 && d < 24 && seen) {
       ent.cool = rand(1.2, 2.2);
       if (lineClear(v.pos.x, v.pos.z, pp.x, pp.z) && w >= 2) {
-        aiShot(v.pos, 'cop');
+        emit('shoot', { pos: v.pos, dir: null, weapon: 'pistol', source: 'cop', fromAI: true });
         if (Math.random() < 0.35 && Game.damagePlayer) Game.damagePlayer(Math.round(rand(3, 5)), 'cop');
       }
     }
@@ -2531,17 +2693,18 @@
   function manageCopCars(dt) {
     var p = plr(), pp = ppos(), w = p.wanted || 0, i, active = 0, boatsN = 0;
     for (i = copCars.length - 1; i >= 0; i--) {
+      var ent = copCars[i], v = ent.v;
       if (!activeVehicle(copCars, i, dt, pp, 220)) continue;
-      const ent = copCars[i];
       updateCopCar(ent, dt);
       if (ent.boat) boatsN++; else active++;
     }
     if (w > 0 && p.alive !== false && vehOK()) {
       copCarSpawnT -= dt;
-      if (active < COP_CARS[w] && copCarSpawnT <= 0) { copCarSpawnT = seen ? 2.5 : 5.0; spawnCopCar(); }
-      if (p.vehicle && isBoatVeh(p.vehicle)) {
+      if (active < Math.min(COP_CARS[w], COP_CAR_MAX) && copCarSpawnT <= 0) { copCarSpawnT = COP_SPAWN_GAP; spawnCopCar(); }
+      var inWater = (p.vehicle && isBoatVeh(p.vehicle)) || (!p.vehicle && isWater(pp.x, pp.z));
+      if (inWater && w >= 2) {
         polBoatT -= dt;
-        if (boatsN < Math.min(2, w) && polBoatT <= 0) { polBoatT = 6; spawnPoliceBoat(); }
+        if (boatsN < (w >= 4 ? 2 : 1) && polBoatT <= 0) { polBoatT = 8; spawnPoliceBoat(); }
       }
     }
   }
@@ -2567,7 +2730,7 @@
           var scx = s ? s.x : lastKX, scz = s ? s.z : lastKZ, sr = s ? s.r : 30;
           for (var k = 0; k < 8; k++) {
             var a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * sr, x = scx + Math.sin(a) * r, z = scz + Math.cos(a) * r;
-            if (dist2(x, z, pp.x, pp.z) > 65 * 65 && !isWater(x, z) && !blocked(x, z, 0.6)) { q = { x: x, z: z }; break; }
+            if (dist2(x, z, pp.x, pp.z) > 50 * 50 && !isWater(x, z) && !blocked(x, z, 0.6)) { q = { x: x, z: z }; break; }
           }
           if (!q) { copSpawnT = 2; return; }
         }
@@ -2660,11 +2823,8 @@
     g.box(-1.0, -1.05, -1.3, 0.1, 0.5, 0.1, K); g.box(1.0, -1.05, -1.3, 0.1, 0.5, 0.1, K);
     g.box(0.5, 0.95, 0.4, 0.3, 0.25, 0.4, 0xff2020); g.box(-0.5, 0.95, 0.4, 0.3, 0.25, 0.4, 0x2040ff);
     g.box(0, 1.2, 0, 0.25, 0.7, 0.25, 0x333333);
-    const r = new PropBuilder(false);
-    r.box(0, 0, 0, 10, 0.06, 0.45, 0x151515);
-    r.box(0, 0, 0, 0.45, 0.06, 10, 0x151515);
-    const t = new PropBuilder(false);
-    t.box(0, 0, 0, 0.05, 2.0, 0.22, 0x151515);
+    var r = new PropBuilder(false); r.box(0, 0, 0, 10, 0.06, 0.45, 0x151515); r.box(0, 0, 0, 0.45, 0.06, 10, 0x151515);
+    var t = new PropBuilder(false); t.box(0, 0, 0, 0.05, 2.0, 0.22, 0x151515);
     heliGeos = [g.build(), r.build(), t.build()];
   }
   function makeHeliMesh() {
@@ -2688,7 +2848,7 @@
   }
   function aliveHelis() {
     var n = 0;
-    for (var i = 0; i < S.helis.length; i++) if (S.helis[i].alive && !S.helis[i].leave) n++;
+    for (var i = 0; i < S.helis.length; i++) if (S.helis[i].alive && !S.helis[i].leave && !S.helis[i].isJet) n++;
     return n;
   }
   function spawnHeli() {
@@ -2721,9 +2881,11 @@
   }
   function removeHeli(h) {
     rmFromScene(h.mesh);
+    if (h.vis && h.vis.dispose) { try { h.vis.dispose(); } catch (e) {} }
     var i = S.helis.indexOf(h); if (i >= 0) S.helis.splice(i, 1);
   }
   function updateHeli(h, dt) {
+    if (h.isJet) { updateJet(h, dt); return; }
     var p = plr(), pp = ppos(), w = p.wanted || 0, u = h.mesh.userData;
     u.rotor.rotation.y += dt * h.rotSpd;
     u.tail.rotation.x += dt * h.rotSpd * 1.3;
@@ -2755,15 +2917,8 @@
     } else {
       var R, cx, cz, pv = p.vehicle;
       if (seen) {
-        R = w >= 5 ? 24 : 32;
-        if (heliCanSee(h, pp)) {
-          cx = pp.x; cz = pp.z;
-          if (pv) { var sgn = fwdSign === 1 ? 1 : -1; cx += Math.sin(pv.yaw) * (pv.speed || 0) * 1.2 * sgn; cz += Math.cos(pv.yaw) * (pv.speed || 0) * 1.2 * sgn; }
-        } else {
-          cx = lastKX; cz = lastKZ;
-          h.sweep += dt;
-          atx = lastKX + Math.sin(h.sweep * 0.65) * 10; atz = lastKZ + Math.cos(h.sweep * 0.45) * 10;
-        }
+        R = w >= 5 ? 24 : 32; cx = pp.x; cz = pp.z;
+        if (pv) { var sgn = fwdSign === 1 ? 1 : -1; cx += Math.sin(pv.yaw) * (pv.speed || 0) * 1.2 * sgn; cz += Math.cos(pv.yaw) * (pv.speed || 0) * 1.2 * sgn; }
       } else {
         var s = S.search, sr = s ? s.r : 18;
         cx = s ? s.x : lastKX; cz = s ? s.z : lastKZ; R = Math.max(14, sr * 0.5);
@@ -2787,7 +2942,7 @@
     h.mesh.rotation.x = Math.min(0.22, sp * 0.01);
     h.mesh.rotation.z = Math.sin(h.ang * 3) * 0.04;
     if (h.leave) return;
-    var ak = Math.min(1, dt * 1.4);
+    var ak = Math.min(1, dt * 2.5);
     h.aimX += (atx - h.aimX) * ak; h.aimZ += (atz - h.aimZ) * ak;
     u.pivot.lookAt(h.aimX, 0.2, h.aimZ);
     var ldx = h.aimX - h.pos.x, ldy = -(h.pos.y - 1.1), ldz = h.aimZ - h.pos.z;
@@ -2805,7 +2960,104 @@
       h.cool -= dt;
       if (h.cool <= 0 && hd2 < 75 * 75 && seen && !heliOccluded(h, pp)) {
         h.cool = rand(1.6, 2.8); h.burst = 4; h.burstT = 0;
-        aiShot(h.pos, 'cop', 'heli', u.pivot.position);
+        emit('shoot', { pos: h.pos, dir: u.pivot.position, source: 'cop', fromAI: true, weapon: 'heli' });
+      }
+    }
+  }
+  // ---------- v8.6 police jet: occasional strafing runs at 5 stars (or 4 stars while the player flies); lives in S.helis (isJet) so shootHelis / explosions / minimap / clearCops already apply ----------
+  var jetT = 30;
+  function aliveJets() {
+    var n = 0;
+    for (var i = 0; i < S.helis.length; i++) if (S.helis[i].isJet && S.helis[i].alive && !S.helis[i].leave) n++;
+    return n;
+  }
+  function spawnJet() {
+    if (!(Game.vehicle && Game.vehicle.createVisual) || !Game.vehicle.specs || !Game.vehicle.specs.jet) return null;
+    var vis; try { vis = Game.vehicle.createVisual('jet', 0x1d2a44); } catch (e) { return null; }
+    var pp = ppos(), a = Math.random() * 6.283, mesh = vis.mesh;
+    mesh.rotation.order = 'YXZ';
+    var h = {
+      mesh: mesh, vis: vis, isJet: true, pos: new THREE.Vector3(pp.x + Math.sin(a) * 380, 90, pp.z + Math.cos(a) * 380), yaw: a + Math.PI,
+      hp: 420, maxHp: 420, radius: 4.2, alive: true, dead: false, leave: false, leaveT: 0, spd: 78, pitch: 0, roll: 0, vyJ: 0,
+      aimX: pp.x, aimZ: pp.z, burst: 0, burstT: 0, cool: 1.5, pullT: 0, deadT: 0, crashed: false, fallV: 0, spin: Math.random() < 0.5 ? 1 : -1
+    };
+    h.takeHit = function (dmg, source) {
+      if (!h.alive) return;
+      h.hp -= dmg;
+      if (h.hp <= 0) {
+        h.alive = false; h.dead = true;
+        emit('explosion', { pos: h.pos });
+        feed('警用噴射機被擊落了！');
+        jetT = 70;
+        if (source === 'player') { if (Game.addMoney) Game.addMoney(600); crime(4); }
+      }
+    };
+    mesh.position.copy(h.pos); mesh.rotation.y = h.yaw;
+    addToScene(mesh);
+    S.helis.push(h);
+    emit('jetSpawned', { jet: h });
+    feed('無線電：請求空中支援——噴射機接近中');
+    chaos('heli', pp.x, pp.z);
+    return h;
+  }
+  function updateJet(h, dt) {
+    var p = plr(), pp = ppos(), w = p.wanted || 0, pv = p.vehicle, fx, fz;
+    if (!h.alive) { // shot down: spirals into the ground, explodes on impact, wreck removed after a few seconds
+      h.fallV += 22 * dt; h.pos.y -= h.fallV * dt;
+      fx = Math.sin(h.yaw); fz = Math.cos(h.yaw);
+      h.pos.x += fx * h.spd * 0.45 * dt; h.pos.z += fz * h.spd * 0.45 * dt;
+      h.yaw += dt * 1.4 * h.spin; h.roll += dt * 3.2 * h.spin; h.pitch = Math.min(0.9, h.pitch + dt * 0.7);
+      if (h.pos.y <= 1.6) {
+        h.pos.y = 1.6; h.spd = 0;
+        if (!h.crashed) { h.crashed = true; emit('explosion', { pos: h.pos }); }
+        h.deadT += dt;
+        if (h.deadT > 6) { removeHeli(h); return; }
+      }
+      h.mesh.position.copy(h.pos); h.mesh.rotation.set(h.pitch, h.yaw, -h.roll);
+      return;
+    }
+    if (w < 4 || p.alive === false) h.leave = true;
+    var dx = pp.x - h.pos.x, dz = pp.z - h.pos.z, dist = Math.sqrt(dx * dx + dz * dz) || 1, face = Math.atan2(dx, dz), ty = 90;
+    if (pv && pv.vel) { dx += pv.vel.x * Math.min(1.2, dist / h.spd); dz += pv.vel.z * Math.min(1.2, dist / h.spd); face = Math.atan2(dx, dz); }
+    if (h.leave) {
+      h.leaveT += dt; face = Math.atan2(-dx, -dz); ty = 130;
+      if (h.leaveT > 14 || dist > 650) { removeHeli(h); return; }
+    } else if (h.pullT > 0) { h.pullT -= dt; face = h.yaw; ty = 95; }          // after a pass: straight and climbing so the next run starts from far away
+    else { ty = clamp(18 + dist * 0.35, 20, 95); if (dist < 30) h.pullT = 4.5; }
+    var err = wrap(face - h.yaw), tr = 1.15 * dt;
+    h.yaw += clamp(err, -tr, tr);
+    h.roll += (clamp(err * 1.4, -0.9, 0.9) - h.roll) * Math.min(1, dt * 3);
+    var vyT = clamp((ty - h.pos.y) * 0.9, -40, 30);
+    h.vyJ += (vyT - h.vyJ) * Math.min(1, dt * 2.5);
+    h.pos.y = Math.max(16, h.pos.y + h.vyJ * dt);
+    fx = Math.sin(h.yaw); fz = Math.cos(h.yaw);
+    h.pos.x += fx * h.spd * dt; h.pos.z += fz * h.spd * dt;
+    h.pitch += (-Math.atan2(h.vyJ, h.spd) - h.pitch) * Math.min(1, dt * 4);
+    h.mesh.position.copy(h.pos); h.mesh.rotation.set(h.pitch, h.yaw, -h.roll);
+    h.aimX = pp.x; h.aimZ = pp.z;
+    if (h.leave) return;
+    // mid-air collision with a player-flown aircraft
+    if (pv && pv.spec && pv.spec.air && pv.pos) {
+      var cdx = pv.pos.x - h.pos.x, cdy = pv.pos.y - h.pos.y, cdz = pv.pos.z - h.pos.z;
+      if (cdx * cdx + cdy * cdy + cdz * cdz < 7 * 7) { h.takeHit(9999, 'player'); if (Game.vehicle && Game.vehicle.explode) Game.vehicle.explode(pv); return; }
+    }
+    // strafing burst: only on a clean approach, never on the pull-out
+    if (h.burst > 0) {
+      if (!seen || h.pullT > 0 || dist >= 170 || heliOccluded(h, pp)) { h.burst = 0; return; }
+      h.burstT -= dt;
+      if (h.burstT <= 0) {
+        h.burstT = 0.07; h.burst--;
+        var air = pv && pv.spec && pv.spec.air, ch = air ? 0.35 : ((pv && Math.abs(pv.speed || 0) > 12) ? 0.15 : 0.3);
+        if (Math.random() < ch) {
+          if (pv && Game.vehicle && Game.vehicle.damage) { Game.vehicle.damage(pv, 30, fx, fz, 'bullet'); if (Game.damagePlayer && Math.random() < 0.3) Game.damagePlayer(Math.round(rand(1, 3)), 'cop'); }
+          else if (Game.damagePlayer) Game.damagePlayer(Math.round(rand(3, 6) + w * 0.5), 'cop');
+        }
+      }
+    } else {
+      h.cool -= dt;
+      if (h.cool <= 0 && h.pullT <= 0 && dist < 170 && dist > 30 && Math.abs(err) < 0.1 && seen && !heliOccluded(h, pp)) {
+        h.cool = rand(2.5, 4); h.burst = 10; h.burstT = 0;
+        emit('shoot', { pos: h.pos, dir: { x: fx, y: -0.3, z: fz }, source: 'cop', fromAI: true, weapon: 'heli' });
       }
     }
   }
@@ -2816,8 +3068,15 @@
       heliT -= dt;
       if (heliT <= 0 && aliveHelis() < (w >= 5 ? 2 : 1)) { heliT = w >= 5 ? 12 : 20; spawnHeli(); }
     } else if (w < 4) heliT = Math.max(heliT, 5);
+    var pv = p.vehicle, flying = !!(pv && pv.spec && (pv.spec.air || pv.spec.heli) && pv.pos && pv.pos.y - (pv.gY || 0) > 3);
+    if (p.alive !== false && (w >= 5 || (w >= 4 && flying))) {
+      jetT -= dt;
+      if (jetT <= 0 && aliveJets() < 1 && S.helis.length < 4) { jetT = rand(60, 100); spawnJet(); }
+    } else jetT = Math.max(jetT, flying ? 12 : 25);
   }
-  var HELI_DMG = { pistol: 25, smg: 16, shotgun: 45, rifle: 30, fists: 0 };
+  var HELI_DMG = { pistol: 25, smg: 16, uzi: 11, shotgun: 45, rifle: 30, sniper: 90, glauncher: 60, rocket: 160, flamer: 4, fists: 0, fist: 0, bat: 0, machete: 0, crowbar: 0, grenade: 0, molotov: 0, smoke: 0, flash: 0, flashbang: 0, syringe: 0, medic: 0 };
+  var SILENT_W = { fists: 1, fist: 1, bat: 1, machete: 1, crowbar: 1, smoke: 1, flash: 1, flashbang: 1, syringe: 1, medic: 1, medkit: 1 };
+  var LOUD_W = { sniper: 1.5, rocket: 1.6, glauncher: 1.4, rifle: 1.3, shotgun: 1.2 };
   function shootHelis(d) {
     if (!d || !d.pos || !d.dir || !S.helis.length) return;
     var o = d.pos, dir = d.dir, dmg = HELI_DMG[d.weapon];
@@ -2835,45 +3094,52 @@
   }
 
   // ---------- events ----------
-  // Gunshots can provoke gangs and alert witnesses. Explosions scare a wider crowd.
-  function scareCrowd({ x, z }, shooter) {
-    birdScare.x = x;
-    birdScare.z = z;
-    birdScare.t = clock;
-    let witness = false;
-    for (const o of S.peds) {
-      if (!o.alive || o.isAnimal || o.role) continue;
-      const d2 = dist2(o.pos.x, o.pos.z, x, z);
-      if (shooter && o.gang && d2 < 30 * 30) provokeGang(o, true);
-      else if (d2 < (shooter ? 35 * 35 : 45 * 45)) {
-        scare(o, x, z, shooter ? rand(5, 9) : rand(6, 10), true);
-        if (shooter && dist2(o.pos.x, o.pos.z, shooter.x, shooter.z) < 30 * 30) witness = true;
-      }
-    }
-    return witness;
-  }
   function onShoot(d) {
+    if (IN.id) { intShoot(d); return; }
     if (d && (d.source === 'cop' || d.fromAI)) return;
-    if (d && d.weapon === 'fists') return;
+    if (d && d.weapon && SILENT_W[d.weapon]) return;
     shootHelis(d);
     var pp = ppos();
     var sp = (d && d.pos) || pp;
-    const witness = scareCrowd(sp, pp) || copNear(pp.x, pp.z, 60);
+    var witness = false, i, o, lw = (d && LOUD_W[d.weapon]) || 1;
+    var quiet = !!(d && d.silenced);   // v8.5 消音器：只有很近的人才會察覺
+    if (quiet) lw *= 0.3;
+    birdScare.x = sp.x; birdScare.z = sp.z; birdScare.t = clock;
+    for (i = 0; i < S.peds.length; i++) {
+      o = S.peds[i];
+      if (!o.alive || o.isAnimal || o.role) continue;
+      var d2 = dist2(o.pos.x, o.pos.z, sp.x, sp.z);
+      if (o.gang && d2 < 30 * 30) { provokeGang(o, true); continue; }
+      if (d2 < 35 * 35 * lw * lw) {
+        scare(o, sp.x, sp.z, rand(5, 9), true);
+        if (dist2(o.pos.x, o.pos.z, pp.x, pp.z) < (quiet ? 144 : 900)) witness = true;
+      }
+    }
+    for (i = 0; i < S.cops.length; i++) {
+      o = S.cops[i];
+      if (o.alive && dist2(o.pos.x, o.pos.z, pp.x, pp.z) < (quiet ? 400 : 3600)) witness = true;
+    }
     if (witness && crimeCool <= 0) { crimeCool = 2.5; crime(1); }
     chaos('shooting', sp.x, sp.z);
   }
   function onExplosion(d) {
     var pos = d && d.pos;
-    if (!pos) return;
-    scareCrowd(pos);
-    for (const heli of S.helis) {
-      if (heli.alive && dist2(heli.pos.x, heli.pos.z, pos.x, pos.z) < 26 * 26) heli.takeHit(90, 'explosion');
+    if (!pos || IN.id) return;
+    var i, o;
+    birdScare.x = pos.x; birdScare.z = pos.z; birdScare.t = clock;
+    for (i = 0; i < S.peds.length; i++) {
+      o = S.peds[i];
+      if (o.alive && !o.isAnimal && !o.role && dist2(o.pos.x, o.pos.z, pos.x, pos.z) < 45 * 45) scare(o, pos.x, pos.z, rand(6, 10), true);
+    }
+    for (i = 0; i < S.helis.length; i++) {
+      o = S.helis[i];
+      if (o.alive && dist2(o.pos.x, o.pos.z, pos.x, pos.z) < 26 * 26) o.takeHit(90, 'explosion');
     }
     chaos('explosion', pos.x, pos.z);
   }
   function onHonk(d) {
     var pos = d && d.pos;
-    if (!pos) return;
+    if (!pos || IN.id) return;
     for (var i = 0; i < S.peds.length; i++) {
       var o = S.peds[i];
       if (o.alive && !o.isAnimal && !o.role && o.state === 'walk' && o.mode !== 'sit' && dist2(o.pos.x, o.pos.z, pos.x, pos.z) < 8 * 8 && Math.random() < 0.35)
@@ -2883,7 +3149,7 @@
   var lastCrashChaos = -99;
   function onCrash(d) {
     var v = d && d.vehicle;
-    if (!v || !v.pos || v.driver !== 'player' || (d.speed || 0) < 12) return;
+    if (IN.id || !v || !v.pos || v.driver !== 'player' || (d.speed || 0) < 12) return;
     if (clock - lastCrashChaos < 6) return;
     lastCrashChaos = clock;
     chaos(isBoatVeh(v) ? 'boatcrash' : 'crash', v.pos.x, v.pos.z);
@@ -2935,12 +3201,683 @@
 
   // ---------- module ----------
   var inited = false;
+  // ===================== v8 NPC social layer: names, moods, interaction menu, companions, reactions =====================
+  var SURN = ['陳', '林', '黃', '張', '李', '王', '吳', '劉', '蔡', '楊', '許', '鄭', '謝', '郭', '洪', '邱', '曾', '廖', '賴', '徐'];
+  var GIVEN_F = ['雅婷', '怡君', '欣怡', '佩珊', '淑芬', '詩涵', '宜庭', '筱涵', '雅雯', '惠如', '心怡', '佳穎', '宛庭', '語彤', '靜怡', '家瑜', '思妤', '乃文', '美玲', '小薰'];
+  var GIVEN_M = ['建宏', '志豪', '俊傑', '家豪', '冠宇', '承恩', '柏翰', '宗翰', '彥廷', '哲宇', '明哲', '大偉', '文彬', '國強', '信宏', '子軒', '浩然', '宗憲', '育霖', '仲豪'];
+  var NICK_GANG = ['阿虎', '黑狗', '大目', '刀疤', '小蛇', '阿鬼', '鐵牛', '瘋狗', '老蔡', '阿狼'];
+  var JOBS = { casual: '路人', tourist: '遊客', jogger: '慢跑者', business: '上班族', swim: '泳客', beachwear: '遊客', sailor: '水手', yacht: '遊艇客', hunter: '獵人', overalls: '農夫', worker: '工人', elder: '長者', gang: '幫派分子', vendor: '小販', cop: '警察', swat: '特警' };
+  var PERS = [['親切', 22], ['害羞', 14], ['暴躁', 12], ['愛聊天', 16], ['冷漠', 14], ['開朗', 14], ['愛搞笑', 8]];
+  var PERS_MOOD = { '親切': 68, '害羞': 52, '暴躁': 28, '愛聊天': 62, '冷漠': 42, '開朗': 74, '愛搞笑': 66 };
+  var CHAT_ANY = [
+    '今天天氣真好，適合出來走走。', '最近物價漲得好兇，連滷肉飯都變貴了。', '聽說市區昨晚有人在飆車，吵到睡不著。', '這附近有間早餐店的蛋餅很好吃，你可以去試試。',
+    '我剛下班，整個人累癱了。', '你是外地來的嗎？歡迎來到霓虹灣！', '我家的狗昨天跑出去，找了一整晚才找到。', '聽說海灘晚上有人辦派對，你要去嗎？',
+    '最近好像常常聽到槍聲，你出門要小心喔。', '現在的年輕人都在滑手機，我們那時候都在打彈珠。', '我在想週末要不要去海邊走走。', '你有沒有覺得這城市晚上特別漂亮？',
+    '昨天我在便利商店買到限量的零食，超開心。', '這條街的夜景是整個城最美的。', '唉，月底又要繳房租了。', '聽說警察最近在抓一個很囂張的傢伙，該不會是你吧？哈哈開玩笑的。',
+    '我跟你說，這附近的咖啡真的不錯。', '塞車塞到快瘋掉，還是走路比較快。'
+  ];
+  var CHAT_BY = {
+    '親切': ['需要幫忙的話儘管開口，我在這邊住很久了。', '你看起來人很好欸，交個朋友吧！', '天氣冷了要多穿一點喔。'],
+    '害羞': ['呃……你、你好，我不太會跟陌生人說話……', '我只是出來散散步而已……', '抱歉，我有點內向，你不要介意。'],
+    '暴躁': ['幹嘛？我很忙欸。', '這個城市真的是越來越亂了，煩死了！', '別擋路，我趕時間。'],
+    '愛聊天': ['你知道嗎？我跟你說喔，上次我在這邊遇到一件超扯的事，講都講不完！', '欸欸你聽過那個傳聞嗎？據說港口那邊半夜會有奇怪的聲音。', '我跟你聊一下好不好，我一個人好無聊。'],
+    '冷漠': ['嗯。', '喔，是喔。', '沒什麼好說的。'],
+    '開朗': ['哈哈，你好啊！今天心情超好的！', '人生就是要開開心心的嘛！', '哇，你這身打扮不錯欸！'],
+    '愛搞笑': ['你知道為什麼海鷗不會飛進酒吧嗎？因為牠怕被「灌」！哈哈哈！', '我昨天減肥成功，減掉了一整天的時間。', '我不是胖，只是比較「立體」而已。']
+  };
+  var CHAT_ZONE = {
+    beach: ['海風吹起來真舒服，我每天都來這邊曬太陽。', '小心別被曬傷了，防曬乳要記得擦。'],
+    city: ['市中心的人潮每天都這麼多，我都習慣了。', '下班時間千萬別開車進市區，會塞到天荒地老。'],
+    marina: ['遊艇碼頭的人都很有錢，我只是來看船的。', '今天海面很平靜，很適合出海。'],
+    swamp: ['這邊的鱷魚可不是開玩笑的，別靠水太近。', '濕地晚上蚊子超多，我都帶著防蚊液。'],
+    industrial: ['港口這邊貨櫃堆得跟山一樣高。', '這一帶晚上不太安全，最好別久留。'],
+    suburb: ['社區的鄰居都很好相處，就是狗有點吵。', '週末大家都會在後院烤肉。']
+  };
+  var GREET_LINES = { '親切': ['嗨！今天過得好嗎？', '你好你好！'], '害羞': ['啊……你好……', '嗨……'], '暴躁': ['哼，有事嗎？', '幹嘛？'], '愛聊天': ['嗨嗨！你也在這邊啊！', '哎呀你好！好久不見——才怪，我們第一次見面！'], '冷漠': ['……嗯。', '哦。'], '開朗': ['嗨！好天氣呢！', '哈囉～！'], '愛搞笑': ['嗨！我是今天的限定路人！', '喔喔，是名人嗎？我要簽名！'] };
+  var PRAISE_LINES = ['哇，謝謝你！你人真好！', '真的嗎？我會害羞耶……', '哈哈，你眼光不錯嘛！', '被你這樣說，我整天心情都變好了。', '嘿嘿，謝啦！'];
+  var DRINK_LINES = ['哇，謝謝請客！這杯我記住了！', '你人真好，下次換我請你。', '乾杯！這天氣就是要喝點冰的。'];
+  var REFUSE_LINES = ['不要，別煩我。', '我沒興趣。', '你誰啊？走開啦。', '現在不方便，抱歉。'];
+  var DIRS = ['東', '東南', '南', '西南', '西', '西北', '北', '東北'];
+
+  function repChange(d, reason) {
+    var pl = plr(); if (typeof pl.rep !== 'number') pl.rep = 0;
+    var old = pl.rep; pl.rep = clamp(Math.round((pl.rep + d) * 10) / 10, -100, 100);
+    if (pl.rep !== old) emit('repChanged', { rep: pl.rep, delta: pl.rep - old, reason: reason || '' });
+  }
+  function initSocial(p) {
+    var L = p.look || {}, kind = L.kind || 'casual', fem = L.sex === 'f';
+    if (kind === 'gang') p.name = pick(NICK_GANG);
+    else p.name = pick(SURN) + pick(fem ? GIVEN_F : GIVEN_M);
+    if (kind === 'cop') p.name = '警員' + pick(SURN); else if (kind === 'swat') p.name = '特警' + pick(SURN);
+    p.job = JOBS[kind] || '路人';
+    p.pers = kind === 'gang' ? pick(['暴躁', '冷漠', '愛搞笑']) : (kind === 'tourist' ? pick(['開朗', '愛聊天', '親切']) : (kind === 'vendor' ? pick(['親切', '愛聊天', '開朗']) : wpick(PERS)));
+    if (L.elder && Math.random() < 0.5) p.pers = pick(['親切', '愛聊天', '暴躁']);
+    p.mood = clamp(PERS_MOOD[p.pers] + rand(-16, 16), 5, 95);
+    p.like = 0; p.chatT = 0; p.intCool = 0; p.comp = null; p.reactT = 0; p.react = null; p.cowerT = 0; p.hitT = 0; p.pickd = 0; p.fid = null;
+  }
+  function moodText(p) { return p.mood >= 75 ? '心情很好' : (p.mood >= 55 ? '心情不錯' : (p.mood >= 35 ? '普通' : (p.mood >= 18 ? '不太爽' : '很火大'))); }
+  function lineFrom(p, text) { return p.name + '：「' + text + '」'; }
+  function facePlayer(p) { var pp = ppos(); p.yaw = Math.atan2(pp.x - p.pos.x, pp.z - p.pos.z); }
+  function playerArmed() { var P = Game.player; var w = P && P.weapon; return !!(w && w.id && w.id !== 'fists' && w.id !== 'fist'); }
+  function playerMoney() { return plr().money || 0; }
+  function spend(n) { if (playerMoney() < n) return false; if (Game.addMoney) Game.addMoney(-n); else plr().money -= n; return true; }
+  function gain(n) { if (Game.addMoney) Game.addMoney(n); else plr().money = (plr().money || 0) + n; }
+  function findPedById(id) {
+    var i, o;
+    for (i = 0; i < S.peds.length; i++) { o = S.peds[i]; if (o && o.id === id && !o.isAnimal) return o; }
+    for (i = 0; i < S.cops.length; i++) { o = S.cops[i]; if (o && o.id === id) return o; }
+    return null;
+  }
+  function shopTypeFor(p) { return p.role === 'clerk' ? (p.shop || 'convenience') : 'convenience'; }
+
+  function actionsFor(p) {
+    var A = [];
+    if (p.inInterior && p.role === 'clerk') {
+      var AC = [{ id: 'greet', label: '打招呼' }, { id: 'chat', label: '聊天' }, { id: 'shop', label: '購物' }, { id: 'tip', label: '給小費', cost: 10 }];
+      if (IN.kind === 'bank') AC.splice(2, 1);   // 銀行沒有商店面板
+      if (!p.robbed) AC.push({ id: 'rob', label: '搶劫' });
+      return AC;
+    }
+    if (p.isCop) return [{ id: 'greet', label: '打招呼' }, { id: 'chat', label: '聊天' }, { id: 'askway', label: '問路' }, { id: 'photo', label: '拍照合影' }, { id: 'taunt', label: '挑釁' }];
+    if (p.mode === 'vendor' || p.role === 'clerk') {
+      return [{ id: 'greet', label: '打招呼' }, { id: 'shop', label: '買東西' }, { id: 'chat', label: '聊天' }, { id: 'askway', label: '問路' }, { id: 'tip', label: '給小費', cost: 10 }, { id: 'rob', label: '搶劫' }];
+    }
+    if (p.gang) return [{ id: 'greet', label: '打招呼' }, { id: 'chat', label: '聊天' }, { id: 'drink', label: '請喝飲料', cost: 20 }, { id: 'taunt', label: '挑釁' }, { id: 'threaten', label: '恐嚇' }, { id: 'steal', label: '偷竊' }];
+    A.push({ id: 'greet', label: '打招呼' }, { id: 'chat', label: '聊天' }, { id: 'praise', label: '稱讚' }, { id: 'highfive', label: '擊掌' }, { id: 'drink', label: '請喝飲料', cost: 20 }, { id: 'askway', label: '問路' }, { id: 'photo', label: '拍照合影' });
+    A.push({ id: 'tip', label: '給小費', cost: 10 }, { id: 'beg', label: '乞討' });
+    if (p.inInterior) { /* 室內顧客不能同行 */ } else if (p.comp) A.push({ id: 'dismiss', label: '結束同行' }); else A.push({ id: 'follow', label: '邀請同行' });
+    A.push({ id: 'taunt', label: '挑釁' }, { id: 'steal', label: '偷竊' }, { id: 'threaten', label: '恐嚇' });
+    return A;
+  }
+  function interactable(p, maxD) {
+    if (!p || p.isAnimal || !p.alive || !p.pos) return false;
+    if (p.role && p.role !== 'clerk') return false;
+    if (p.inInterior && p.interiorId !== IN.id) return false;
+    if (p.state === 'flee' || p.state === 'fight' || p.state === 'hostile' || p.state === 'dead' || p.state === 'cower') return false;
+    if (p.swimming) return false;
+    return true;
+  }
+  function nearestInteractable(maxDist) {
+    var md = maxDist || 3.4, pp = ppos(), pl = plr(), best = null, bs = 1e9, i, o, d2;
+    if (IN.id && md < 4.4) md = 4.4;
+    if (pl.alive === false) return null;
+    var fx = Math.sin(pl.yaw || 0), fz = Math.cos(pl.yaw || 0);
+    var lists = [S.peds, (pl.wanted || 0) <= 0 ? S.cops : []];
+    for (var li = 0; li < lists.length; li++) for (i = 0; i < lists[li].length; i++) {
+      o = lists[li][i];
+      if (!!o.inInterior !== !!IN.id) continue;
+      if (!interactable(o)) continue;
+      if (o.isCop && o.state !== 'walk') continue;
+      d2 = dist2(o.pos.x, o.pos.z, pp.x, pp.z);
+      if (d2 > md * md) continue;
+      var d = Math.sqrt(d2) || 0.01, face = ((o.pos.x - pp.x) * fx + (o.pos.z - pp.z) * fz) / d;
+      var sc = d - face * 0.9;
+      if (sc < bs) { bs = sc; best = o; }
+    }
+    if (!best) return null;
+    return {
+      id: best.id, kind: best.isCop ? 'cop' : ((best.mode === 'vendor' || best.role === 'clerk') ? 'shopkeeper' : 'ped'),
+      name: best.name || '路人', job: best.job || '路人', mood: Math.round(best.mood || 50), moodText: moodText(best), personality: best.pers || '', like: best.like || 0,
+      companion: !!best.comp, actions: actionsFor(best), pos: best.pos, interior: best.interiorId || null
+    };
+  }
+
+  function endCompanion(p, thanks) {
+    if (!p.comp) return;
+    p.comp = null; p.persist = false; p.comFight = false; p.mode = 'normal'; p.baseMode = 'normal'; p.state = 'walk'; pickWanderTarget(p);
+    if (thanks && p.alive) { startReact(p, 'wave', 2); feed(p.name + '：「今天謝謝你，下次再見！」'); }
+  }
+  function updateCompanion(p, dt) {
+    var c = p.comp, pp = ppos(), pl = plr(), i, q;
+    c.t -= dt;
+    if (c.t <= 0 || pl.alive === false) { endCompanion(p, pl.alive !== false); return false; }
+    var dxp = pp.x - p.pos.x, dzp = pp.z - p.pos.z, dp = Math.sqrt(dxp * dxp + dzp * dzp);
+    if (dp > 60) { endCompanion(p, false); return false; }
+    var en = null, bd = 16 * 16;
+    for (i = 0; i < S.peds.length; i++) {
+      q = S.peds[i];
+      if (!q || q === p || !q.alive || q.comp || q.role || q.isAnimal) continue;
+      if (q.state !== 'hostile' && q.state !== 'fight') continue;
+      var d2 = dist2(q.pos.x, q.pos.z, p.pos.x, p.pos.z);
+      if (d2 < bd) { bd = d2; en = q; }
+    }
+    p.comFight = false;
+    if (en && dist2(en.pos.x, en.pos.z, pp.x, pp.z) < 22 * 22) {
+      var ex = en.pos.x - p.pos.x, ez = en.pos.z - p.pos.z, ed = Math.sqrt(ex * ex + ez * ez) || 0.01;
+      p.comFight = true;
+      if (ed > 1.3) moveHuman(p, dt, ex, ez, 4.6, 12);
+      else {
+        p.curSpeed = 0; p.yaw += wrap(Math.atan2(ex, ez) - p.yaw) * Math.min(1, dt * 10);
+        p.atkCool -= dt;
+        if (p.atkCool <= 0) { p.atkCool = rand(0.7, 1.1); p.punchT = 0.25; pedHit(en, rand(5, 9), 'ally'); emit('shoot', { pos: p.pos, dir: null, weapon: 'fists', source: 'ped', fromAI: true }); }
+      }
+      return true;
+    }
+    var fx = Math.sin(pl.yaw || 0), fz = Math.cos(pl.yaw || 0), tx = pp.x - fx * 1.7 + fz * 1.0, tz = pp.z - fz * 1.7 - fx * 1.0;
+    var dx = tx - p.pos.x, dz = tz - p.pos.z, dd = Math.sqrt(dx * dx + dz * dz);
+    if (dd > 0.5) moveHuman(p, dt, dx, dz, clamp(dd * 2.2, 1.0, pl.vehicle ? 6 : 5.6), 9);
+    else { p.curSpeed = 0; p.yaw += wrap((pl.yaw || 0) - p.yaw) * Math.min(1, dt * 3); }
+    return true;
+  }
+  function facePlayerSoft(p, dt) { var pp = ppos(); p.yaw += wrap(Math.atan2(pp.x - p.pos.x, pp.z - p.pos.z) - p.yaw) * Math.min(1, dt * 6); }
+  function updateCower(p, dt) {
+    p.curSpeed = 0; p.cowerT -= dt;
+    var pp = ppos(), aimed = Game.player && Game.player.aiming && playerArmed() && dist2(p.pos.x, p.pos.z, pp.x, pp.z) < 24 * 24;
+    p.yaw += wrap(Math.atan2(pp.x - p.pos.x, pp.z - p.pos.z) - p.yaw) * Math.min(1, dt * 5);
+    if (aimed) p.cowerT = Math.max(p.cowerT, 1.2);
+    if (p.cowerT <= 0) { p.state = 'walk'; p.mode = restMode(p); pickWanderTarget(p); p.idle = rand(0.5, 1.5); if (Math.random() < 0.6) scare(p, pp.x, pp.z, rand(3, 5), false); }
+  }
+  function aimWatch(p) {
+    var pl = plr(); if (pl.vehicle || pl.alive === false || !Game.player || !Game.player.aiming || !playerArmed()) return;
+    var pp = ppos(), d2 = dist2(p.pos.x, p.pos.z, pp.x, pp.z);
+    if (d2 > 20 * 20) return;
+    var fx = Math.sin(pl.yaw || 0), fz = Math.cos(pl.yaw || 0), d = Math.sqrt(d2) || 1;
+    if (((p.pos.x - pp.x) * fx + (p.pos.z - pp.z) * fz) / d < 0.86) return;
+    if (p.state === 'flee' || p.state === 'cower' || p.comp) return;
+    if (p.brave && Math.random() < 0.4) { scare(p, pp.x, pp.z, rand(4, 6), true); return; }
+    if (p.seat) standUp(p);
+    p.state = 'cower'; p.cowerT = rand(3, 5); p.mode = 'normal'; p.filmT = 0; p.panic = false;
+    if (Math.random() < 0.5) feed(pick(['路人：「別開槍！」', '路人：「求求你，不要傷害我！」', '路人：「我什麼都沒做！」']));
+  }
+
+  // swimmers
+  function swimTarget(p) {
+    for (var i = 0; i < 14; i++) {
+      var a = Math.random() * 6.283, d = rand(6, 22), x = p.homeX + Math.sin(a) * d, z = p.homeZ + Math.cos(a) * d;
+      if (isWater(x, z) && inWorld(x, z)) { p.tx = x; p.tz = z; return true; }
+    }
+    return false;
+  }
+
+  function interact(targetId, actionId) {
+    var p = findPedById(targetId), pl = plr(), pp = ppos();
+    var res = { ok: false, message: '對方不在附近了' };
+    if (!p || !p.alive || pl.alive === false) { emit('npcInteract', { id: targetId, action: actionId, ok: false }); return res; }
+    var d2 = dist2(p.pos.x, p.pos.z, pp.x, pp.z);
+    if (d2 > 7 * 7) { res.message = '距離太遠了'; emit('npcInteract', { id: targetId, action: actionId, ok: false }); return res; }
+    if (!p.pers) initSocial(p);
+    var pers = p.pers, cold = pers === '冷漠', rude = pers === '暴躁', shy = pers === '害羞';
+    var ok = true, msg = '', money = 0, friendly = p.mood >= 40 && !(rude && p.mood < 45);
+    if (actionId !== 'steal' && p.state !== 'cower') facePlayer(p);
+    p.chatT = Math.max(p.chatT, 0.1);
+    function mood(d) { p.mood = clamp(p.mood + d, 0, 100); }
+    switch (actionId) {
+      case 'greet': {
+        mood(2); p.like += 0.5; startReact(p, rude && p.mood < 40 ? 'shrug' : 'wave', 2.2); p.chatT = 2.2;
+        msg = lineFrom(p, p.greetPool ? pick(p.greetPool) : pick(GREET_LINES[pers] || GREET_LINES['親切'])); if (Math.random() < 0.35) repChange(0.5, 'greet'); break;
+      }
+      case 'chat': {
+        if (p.mood < 18 || (rude && p.mood < 30 && Math.random() < 0.6)) { ok = false; startReact(p, 'angry', 2); msg = lineFrom(p, pick(REFUSE_LINES)); mood(-2); break; }
+        var pool = p.chatPool ? p.chatPool.concat(p.chatPool, CHAT_BY[pers] || []) : CHAT_ANY.concat(CHAT_BY[pers] || [], CHAT_BY[pers] || [], CHAT_ZONE[p.zone] || []);
+        if (p.pers === '愛聊天') p.chatT = 7; else p.chatT = 4.5;
+        startReact(p, 'talk', p.chatT); mood(3); p.like += 0.5;
+        msg = lineFrom(p, pick(pool)); if (Math.random() < 0.3) repChange(0.5, 'chat'); break;
+      }
+      case 'praise': {
+        if (rude && p.mood < 35) { ok = false; startReact(p, 'shrug', 2); msg = lineFrom(p, '少來這套。'); mood(-1); break; }
+        mood(shy ? 12 : 8); p.like += 1; startReact(p, shy ? 'thanks' : 'laugh', 2.4); p.chatT = 2.4; msg = lineFrom(p, pick(PRAISE_LINES)); repChange(1, 'praise'); break;
+      }
+      case 'highfive': {
+        if (cold || p.mood < 28 || (shy && Math.random() < 0.4)) { ok = false; startReact(p, 'shrug', 1.8); msg = lineFrom(p, cold ? '……幼稚。' : '呃，不用了吧。'); break; }
+        mood(6); p.like += 1; startReact(p, 'highfive', 1.6); p.chatT = 1.8; msg = lineFrom(p, pick(['啪！太棒了！', '來！擊個掌！', 'Yeah！'])); repChange(1, 'highfive'); emit('playerEmote', { type: 'highfive' }); break;
+      }
+      case 'drink': {
+        if (!spend(20)) { ok = false; msg = '你的錢不夠（需要 $20）'; break; }
+        if (rude && p.mood < 25 && Math.random() < 0.5) { startReact(p, 'shrug', 1.8); msg = lineFrom(p, '不用你請，錢拿回去。'); gain(20); ok = false; break; }
+        mood(14); p.like += 2; startReact(p, 'drink', 3); p.chatT = 3; msg = lineFrom(p, pick(DRINK_LINES)) + '（-$20）'; money = -20; repChange(2, 'drink'); break;
+      }
+      case 'askway': {
+        var targets = [], bl = S.blips || [], i;
+        for (i = 0; i < bl.length; i++) if (bl[i] && (bl[i].type === 'shop' || bl[i].type === 'safehouse') && typeof bl[i].x === 'number') targets.push(bl[i]);
+        var tg = null, bestD = 1e9;
+        for (i = 0; i < targets.length; i++) { var dd = dist2(targets[i].x, targets[i].z, pp.x, pp.z); if (dd > 25 * 25 && dd < bestD && Math.random() < 0.75) { bestD = dd; tg = targets[i]; } }
+        if (!tg && targets.length) tg = pick(targets);
+        if (!tg) { var q = pointNearPlayer(60, 140); tg = { x: q.x, z: q.z, name: '附近的商店', type: 'shop' }; }
+        if (rude && p.mood < 30) { ok = false; startReact(p, 'shrug', 2); msg = lineFrom(p, '我不知道啦，自己看地圖。'); break; }
+        var ddx = tg.x - pp.x, ddz = tg.z - pp.z, dist = Math.sqrt(ddx * ddx + ddz * ddz), ang = Math.atan2(ddx, ddz), di = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
+        var nm = tg.name || '那邊的店';
+        msg = lineFrom(p, '往' + DIRS[di] + '邊走大約 ' + Math.round(dist / 10) * 10 + ' 公尺，就是「' + nm + '」了。');
+        p.pointRel = clamp(wrap(ang - p.yaw), -1.2, 1.2); startReact(p, 'point', 3); p.chatT = 3; mood(2);
+        S.npcWaypoint = { x: tg.x, z: tg.z, name: nm, by: p.name };
+        emit('waypointRequest', { x: tg.x, z: tg.z, name: nm, id: p.id, source: 'npc' });
+        repChange(0.5, 'askway'); break;
+      }
+      case 'photo': {
+        if (cold || p.mood < 25) { ok = false; startReact(p, 'shrug', 1.8); msg = lineFrom(p, '不要，我不喜歡拍照。'); break; }
+        mood(5); p.like += 1; startReact(p, 'photo', 3.5); p.chatT = 3.5; msg = lineFrom(p, pick(['好啊，比個 YA！', '來，笑一個！', '把我拍帥一點喔！'])); repChange(1, 'photo');
+        emit('photoRequest', { id: p.id, name: p.name, pos: { x: p.pos.x, y: p.pos.y || 0, z: p.pos.z } }); break;
+      }
+      case 'tip': {
+        if (!spend(10)) { ok = false; msg = '你的錢不夠（需要 $10）'; break; }
+        mood(10); p.like += 1.5; startReact(p, 'thanks', 2.2); p.chatT = 2.2; msg = lineFrom(p, pick(['哇，謝謝你！', '太客氣了，謝謝！', '你真大方！'])) + '（-$10）'; money = -10; repChange(1.5, 'tip'); break;
+      }
+      case 'beg': {
+        var gv = p.mood >= 52 && !cold && Math.random() < 0.6;
+        if (gv) { var amt = Math.floor(rand(5, 26)); gain(amt); money = amt; mood(-3); startReact(p, 'give', 1.8); msg = lineFrom(p, pick(['唉，這點給你吧。', '拿去買點吃的。', '好啦好啦，別說我沒幫你。'])) + '（+$' + amt + '）'; repChange(-0.5, 'beg'); }
+        else { ok = false; mood(-4); startReact(p, 'shrug', 1.8); msg = lineFrom(p, pick(['我也沒什麼錢啦。', '不好意思，沒有。', '自己去找份工作啦。'])); repChange(-1, 'beg'); }
+        break;
+      }
+      case 'follow': {
+        var willing = !rude && !cold && (p.mood >= 55 || p.like >= 2) && !p.gang && !p.role;
+        if (!willing) { ok = false; startReact(p, 'shrug', 1.8); msg = lineFrom(p, pick(['我還有事要忙，下次吧。', '不了，謝謝。'])); mood(-1); break; }
+        for (var ci = 0; ci < S.peds.length; ci++) if (S.peds[ci] && S.peds[ci].comp) endCompanion(S.peds[ci], false);
+        if (p.seat) standUp(p);
+        p.comp = { t: 90 }; p.persist = true; p.mode = 'normal'; p.state = 'walk'; p.filmT = 0; p.partner = null; p.isFollower = false; p.atkCool = 0.4;
+        mood(6); p.like += 2; startReact(p, 'cheer', 1.8); msg = lineFrom(p, pick(['好啊，我陪你走一段！', '有伴也不錯，走吧！'])) + '（同行 90 秒）'; repChange(2, 'follow'); break;
+      }
+      case 'dismiss': { endCompanion(p, true); msg = lineFrom(p, '好，那我先走囉。'); break; }
+      case 'taunt': {
+        mood(-22); p.like -= 2; repChange(p.isCop ? -3 : -2, 'taunt');
+        if (p.isCop) { startReact(p, 'angry', 2); msg = lineFrom(p, '別惹事，小心我開罰單。'); break; }
+        if (p.gang) { startReact(p, 'angry', 1.2); msg = lineFrom(p, '你說什麼？！'); provokeGang(p, true); break; }
+        if (p.brave || rude) { startReact(p, 'angry', 1.2); msg = lineFrom(p, pick(['你找死啊？！', '來啊！誰怕誰！'])); startFight(p); }
+        else { startReact(p, 'scared', 1.5); msg = lineFrom(p, pick(['你、你想幹嘛……', '神經病！'])); scare(p, pp.x, pp.z, rand(3, 5), false); }
+        break;
+      }
+      case 'steal': {
+        var fwx = Math.sin(p.yaw), fwz = Math.cos(p.yaw), tdx = pp.x - p.pos.x, tdz = pp.z - p.pos.z, tdl = Math.sqrt(tdx * tdx + tdz * tdz) || 1;
+        var see = (fwx * tdx + fwz * tdz) / tdl, ch = see < -0.3 ? 0.6 : (see < 0.35 ? 0.38 : 0.14);
+        if (p.brave) ch -= 0.06; if (p.mode === 'phone' || p.mode === 'chat') ch += 0.12; if (p.gang) ch -= 0.08; if ((pl.wanted || 0) > 0) ch -= 0.1;
+        if (Math.random() < ch) {
+          var loot = Math.floor(rand(15, 90)); gain(loot); money = loot; msg = '你神不知鬼不覺地摸走了 $' + loot + '！'; repChange(-3, 'steal');
+          if (Math.random() < 0.18) crime(1);
+        } else {
+          ok = false; msg = lineFrom(p, '你剛剛是不是摸我的口袋？！抓小偷啊！'); repChange(-6, 'steal');
+          startReact(p, 'angry', 1.5); mood(-30); facePlayer(p);
+          if (p.gang) provokeGang(p, true);
+          else if (p.brave) startFight(p);
+          else scare(p, pp.x, pp.z, rand(5, 8), true);
+          crime(1); feed('路人大喊：「有人偷東西！」');
+          gunfireScareLite(p);
+        }
+        break;
+      }
+      case 'threaten': {
+        mood(-30); p.like -= 3; repChange(-4, 'threaten');
+        var armed = playerArmed();
+        if (p.gang) { startReact(p, 'angry', 1.2); msg = lineFrom(p, armed ? '你有種就開槍！' : '你嚇唬誰啊？！'); provokeGang(p, true); break; }
+        if (!armed && p.brave && Math.random() < 0.6) { startReact(p, 'angry', 1.2); msg = lineFrom(p, '你想怎樣？來啊！'); startFight(p); break; }
+        var drop = Math.floor(rand(10, 60)); dropCash(p.pos.x, p.pos.z, drop);
+        msg = lineFrom(p, pick(['別、別傷害我！錢給你！', '拜託不要！我把錢都給你！'])); startReact(p, 'scared', 1.4);
+        scare(p, pp.x, pp.z, rand(6, 9), true);
+        if (copNear(p.pos.x, p.pos.z, 60) || Math.random() < 0.3) crime(1);
+        break;
+      }
+      case 'shop': {
+        var st = p.role === 'clerk' ? shopTypeFor(p) : 'snack';
+        startReact(p, 'wave', 1.6); msg = lineFrom(p, pick(['歡迎光臨！想買點什麼？', '來看看吧，今天有特價！']));
+        var pay = { type: st, id: p.id, shopId: p.shop || null, name: p.name, cart: p.cart ? 'cart' : null };
+        if (p.inInterior) { pay.interior = p.interiorId; pay.kind = IN.kind; pay.shopId = p.interiorId; pay.shop = interiorShopObj(st); }
+        emit('shopOpen', pay);
+        break;
+      }
+      case 'rob': {
+        if (p.role === 'clerk') {
+          if (p.inInterior) { var rr = robClerk(p); ok = rr.ok; msg = rr.msg; if (rr.money) money = rr.money; break; }
+          ok = false; msg = '舉槍瞄準店員就能搶劫（按住瞄準）。'; break;
+        }
+        if (!playerArmed()) { ok = false; msg = lineFrom(p, '你……你不是來搶劫的吧？（需要拿武器）'); startReact(p, 'scared', 1.5); break; }
+        var cash = Math.floor(rand(40, 130)); gain(cash); money = cash; repChange(-8, 'rob'); crime(2);
+        p.handsUp = true; startReact(p, 'scared', 2.5); setTimeout(function () { p.handsUp = false; if (p.alive) scare(p, pp.x, pp.z, 6, true); }, 1800);
+        msg = lineFrom(p, '別開槍！錢都給你！') + '（+$' + cash + '）'; break;
+      }
+      default: ok = false; msg = '不明的動作';
+    }
+    p.intCool = 1.5;
+    res = { ok: ok, message: msg };
+    if (money) res.money = money;
+    emit('npcInteract', { id: p.id, action: actionId, ok: ok });
+    if (msg) feed(msg);
+    return res;
+  }
+  function gunfireScareLite(src) {
+    for (var i = 0; i < S.peds.length; i++) {
+      var o = S.peds[i];
+      if (!o._aiPed || !o.alive || o === src || o.gang || o.role || o.comp || o.state === 'flee') continue;
+      if (dist2(o.pos.x, o.pos.z, src.pos.x, src.pos.z) < 14 * 14 && Math.random() < 0.6) scare(o, src.pos.x, src.pos.z, rand(3, 5), false);
+    }
+  }
+
+  // ===================== v8.1 室內場景：暫停室外、店員與顧客 =====================
+  var IN = { id: null, kind: null, rec: null, npcs: [], hidden: [], holdT: 0, robbed: false, sawState: false };
+  var SHOP_TYPE = { convenience: 'convenience', gun: 'gun', clothes: 'clothes', cafe: 'snack', gas: 'gas', safehouse: 'convenience', bank: 'convenience' };
+  var CLERK_JOB = { convenience: '超商店員', gun: '槍械行老闆', clothes: '服飾店店員', cafe: '咖啡師', gas: '加油站店員', safehouse: '管理員', bank: '銀行行員' };
+  var CLERK_GREET = {
+    convenience: ['歡迎光臨！', '需要什麼請說一聲，今天關東煮特價。', '歡迎光臨，要不要來杯熱咖啡？'],
+    gun: ['歡迎，先說好，這裡只准看不准亂摸。', '想找什麼家伙？儘管問。', '證件帶了嗎？開玩笑的，歡迎光臨。'],
+    clothes: ['歡迎光臨！新款剛到貨喔。', '想找什麼風格？我可以幫你搭。', '試穿請到試衣間，鏡子在那邊。'],
+    cafe: ['歡迎光臨，要喝點什麼？', '今天的特調很不錯喔。', '早安，還是要來杯拿鐵嗎？'],
+    gas: ['歡迎光臨，加油請先付款。', '需要什麼嗎？零食飲料都在架上。', '路上小心，油價又漲了。'],
+    safehouse: ['你好。'],
+    bank: ['歡迎光臨索拉拉銀行，請問要辦理什麼業務？', '存款、提款或貸款，請到櫃檯。', '您好，請先抽號碼牌。']
+  };
+  var CLERK_CHAT = {
+    convenience: ['半夜最怕遇到醉鬼，還好你看起來正常。', '我們這間的御飯糰賣得最好。', '聽說隔壁街的店前陣子被搶了，我都不敢睡。'],
+    gun: ['這行最重要的是安全，別在店裡玩槍。', '最近霰彈槍賣得特別好，不知道大家在怕什麼。', '想打靶的話，後面有靶紙。'],
+    clothes: ['今年流行的是寬鬆剪裁，配上這件外套超搭。', '你的身形穿什麼都好看啦。', '試穿不用錢，滿意再買就好。'],
+    cafe: ['手沖咖啡要慢慢等，好東西值得等。', '我們的豆子是自己烘的。', '下午客人最多，現在剛好比較閒。'],
+    gas: ['這站半夜常有人飆車經過。', '加油站的熱狗放太久了，我不建議你買。', '最近油價漲得誇張，客人都在抱怨。'],
+    safehouse: ['有什麼需要儘管說。'],
+    bank: ['金庫的門有七噸重，沒有密碼誰也打不開。', '保全老王每天都在睡覺……我是說，每天都很警覺。', '最近利率又調了，客人都在抱怨。']
+  };
+
+  function findInterior(id) {
+    var w = Game.world, L = w && w.interiors, i;
+    if (!L || !L.length) return null;
+    for (i = 0; i < L.length; i++) if (L[i] && L[i].id === id) return L[i];
+    return null;
+  }
+  function okPt(o) { return !!o && typeof o.x === 'number' && typeof o.z === 'number' && o.x === o.x && o.z === o.z; }
+  function interiorShopObj(st) {
+    var w = Game.world, L = w && w.shops, i, rec = IN.rec;
+    if (L) for (i = 0; i < L.length; i++) if (L[i] && L[i].id === IN.id) return L[i];
+    return { id: IN.id, type: st, name: (rec && (rec.nameZh || rec.name)) || '商店', nameZh: (rec && (rec.nameZh || rec.name)) || '商店' };
+  }
+
+  // --- pause / resume the outdoors ---
+  function hideObj(o) { if (o && o.visible === true) { IN.hidden.push(o); o.visible = false; } }
+  function holdVehicles() {
+    var i, v, lists = [traffic, copCars, boats];
+    for (var li = 0; li < lists.length; li++) for (i = 0; i < lists[li].length; i++) {
+      v = lists[li][i] && lists[li][i].v;
+      if (v && v.driver !== 'player' && v.control) { v.control.throttle = 0; v.control.brake = 1; if (typeof v.control.steer === 'number') v.control.steer = 0; }
+    }
+  }
+  function pauseOutside() {
+    var i, o, k;
+    IN.hidden.length = 0;
+    for (i = 0; i < S.peds.length; i++) { o = S.peds[i]; if (o && !o.inInterior) { hideObj(o.mesh); hideObj(o.cart); } }
+    for (i = 0; i < S.cops.length; i++) { o = S.cops[i]; if (o) hideObj(o.mesh); }
+    for (i = 0; i < S.helis.length; i++) { o = S.helis[i]; if (o) hideObj(o.mesh); }
+    for (i = 0; i < pickups.length; i++) if (!pickups[i].ii) hideObj(pickups[i].mesh);
+    for (i = 0; i < S.vehicles.length; i++) { o = S.vehicles[i]; if (o) hideObj(o.mesh); }
+    if (birdIM) { for (k in birdIM) hideObj(birdIM[k]); }
+    holdVehicles();
+  }
+  function restoreOutside() {
+    var i, o, pp = ppos(), pl = plr();
+    for (i = 0; i < IN.hidden.length; i++) IN.hidden[i].visible = true;
+    IN.hidden.length = 0;
+    for (i = S.peds.length - 1; i >= 0; i--) {
+      o = S.peds[i];
+      if (!o || o.inInterior || !o.pos) continue;
+      if (!isFinite(o.pos.x) || !isFinite(o.pos.z)) { if (o._aiPed) removePed(o); continue; }
+      if (o.isAnimal || !o._aiPed) continue;
+      var dd = dist2(o.pos.x, o.pos.z, pp.x, pp.z);
+      if (dd < 1.4 * 1.4) { var a = Math.atan2(o.pos.x - pp.x, o.pos.z - pp.z) || Math.random() * 6.28; o.pos.x = pp.x + Math.sin(a) * 2.2; o.pos.z = pp.z + Math.cos(a) * 2.2; }
+      collide(o.pos, o.radius || 0.4);
+      if (o.mesh) o.mesh.position.set(o.pos.x, o.mesh.position.y, o.pos.z);
+    }
+    for (i = S.cops.length - 1; i >= 0; i--) {
+      o = S.cops[i];
+      if (!o || !o.pos || !isFinite(o.pos.x) || !isFinite(o.pos.z)) { if (o) removeCop(o); continue; }
+      if (dist2(o.pos.x, o.pos.z, pp.x, pp.z) < 1.4 * 1.4) { o.pos.x = pp.x + 2.2; o.pos.z = pp.z; }
+      collide(o.pos, o.radius || 0.4);
+    }
+    for (i = pickups.length - 1; i >= 0; i--) {
+      if (pickups[i].ii) { var pk = pickups[i]; rmFromScene(pk.mesh); pk.mesh.visible = true; if (pickupPool.length < 20) pickupPool.push(pk.mesh); pickups.splice(i, 1); }
+    }
+    if ((pl.wanted || 0) > 0) { spotted(); lostT = 0; hideT = 0; seenT = 0; }
+    bustT = 0;
+  }
+
+  // --- interior NPCs ---
+  function blockedI(x, z, r) { return blocked(x, z, r); }
+  function mkLookFor(kind, id) {
+    var wantF = (kind === 'clothes' || kind === 'cafe') ? 0.62 : (kind === 'gun' ? 0.12 : 0.42), L, tries = 0, fem;
+    fem = Math.random() < wantF;
+    do { L = genLook('city', 'casual'); tries++; } while ((L.sex === 'f') !== fem && tries < 10);
+    fem = L.sex === 'f';
+    L.kid = false; L.elder = kind === 'gun' ? Math.random() < 0.3 : false;
+    if (L.elder) L.hairCol = pick([0xbbbbbb, 0xdddddd, 0x999999]);
+    L.hairStyle = fem ? pick(['long', 'wavy', 'pony', 'bun', 'bob', 'short', 'curly']) : pick(['short', 'sidepart', 'buzz', 'curly', 'spiky', 'short']);
+    L.prop = null; L.sleeves = 'short'; L.bottom = 'pants'; L.botTex = null; L.watch = Math.random() < 0.3 ? 0xc0c0c0 : null; L.hat = null; L.glasses = null; L.camera = false; L.backpack = null; L.sidebag = null;
+    switch (kind) {
+      case 'gun':
+        L.build = pick(['muscle', 'heavy', 'avg']); L.bw = L.build === 'heavy' ? 1.12 : (L.build === 'muscle' ? 1.08 : 1);
+        L.top = 'shirt'; L.topCol = pick([0x2b2f2a, 0x4a5240, 0x3a3a3a, 0x5a4a32]); L.topCol2 = L.topCol; L.sleeves = Math.random() < 0.5 ? 'long' : 'short';
+        L.botCol = pick([0x2a2a2a, 0x3b3f35]); L.shoeCol = 0x3a2a18; L.boots = true; L.belt = 0x111111;
+        if (Math.random() < 0.6) { L.hat = 'trucker'; L.hatCol = pick([0x2e7d32, 0x222222, 0xb01818]); }
+        if (!fem && Math.random() < 0.6) L.beard = pick(['full', 'goatee', 'stubble']);
+        if (Math.random() < 0.3) L.glasses = 'sun';
+        break;
+      case 'clothes':
+        L.top = pick(['stripe', 'shirt', 'tee']); L.topCol = pick([0xf4f4f4, 0x1d3557, 0xe07a9a, 0x2a9d8f, 0xffb703]); L.topCol2 = 0x1d3557;
+        L.botCol = pick([0x111111, 0x23395d, 0xf0f0f0, 0x8a5a2b]); L.shoeCol = pick([0xf0f0f0, 0x111111, 0xc0392b]);
+        if (fem && Math.random() < 0.4) { L.bottom = 'skirt'; L.shoeType = 'heel'; }
+        if (Math.random() < 0.35) L.glasses = 'reg'; if (fem) L.earring = pick([0xd9b84a, 0xe0e0e0, 0xff6f91]);
+        if (Math.random() < 0.15) L.hairCol = pick([0xff6fa5, 0x6fa8ff, 0xb06fff]);
+        break;
+      case 'cafe':
+        L.top = pick(['shirt', 'tee', 'polo']); L.topCol = pick([0xf4f1de, 0x8a5a2b, 0x2a2a2a, 0xd9c7a0]); L.topCol2 = 0x4a2f1a;
+        L.botCol = pick([0x2a2a2a, 0x3b2f24]); L.belt = 0x4a2f1a;
+        if (Math.random() < 0.3) { L.hat = pick(['beanie', 'band']); L.hatCol = pick([0x4a2f1a, 0x2a2a2a, 0xd9c7a0]); }
+        if (fem) L.hairStyle = pick(['bun', 'pony', 'bob']);
+        break;
+      case 'gas':
+        L.top = 'hivis'; L.topCol = pick([0x2c3e50, 0x5a6b7a, 0x3b5b8a]); L.vestCol = pick([0xff7b00, 0xffd000, 0xd4ff00]);
+        L.botCol = 0x2c3e50; L.boots = true; L.hat = Math.random() < 0.6 ? 'cap' : null; L.hatCol = pick([0xb01818, 0x1d3557, 0xffd000]);
+        break;
+      case 'bank':
+        L.top = 'shirt'; L.topCol = 0xf4f4f4; L.topCol2 = 0xf4f4f4; L.botCol = pick([0x1f2430, 0x2a2e3a]); L.shoeCol = 0x111111; L.sleeves = 'long';
+        if (Math.random() < 0.4) L.glasses = 'reg';
+        break;
+      case 'guard':
+        L.build = pick(['muscle', 'avg']); L.bw = L.build === 'muscle' ? 1.08 : 1; L.top = 'shirt'; L.topCol = 0x1b2a49; L.topCol2 = 0x1b2a49; L.sleeves = 'short';
+        L.botCol = 0x1b2a49; L.shoeCol = 0x111111; L.boots = true; L.belt = 0x111111; L.hat = 'cap'; L.hatCol = 0x1b2a49; L.glasses = 'sun';
+        break;
+      default: // convenience
+        L.top = 'polo'; L.topCol = pick([0x2a9d8f, 0xd62828, 0x1d6fa5, 0x6a994e, 0xe07a1f]); L.topCol2 = 0xffffff;
+        L.botCol = pick([0x1f2430, 0x2c3e50]); L.shoeCol = pick([0x111111, 0xf0f0f0]);
+        if (Math.random() < 0.4) { L.hat = 'cap'; L.hatCol = L.topCol; }
+        if (Math.random() < 0.2) L.glasses = 'reg';
+    }
+    L.seed = (Math.random() * 4294967295) >>> 0;
+    return L;
+  }
+  function newIntNpc(look, x, z, yaw, id) {
+    var hm = makeHuman(look, 0), p;
+    p = {
+      id: ++pedIdCounter, look: look, mesh: hm.mesh, rig: hm.rig, pos: new THREE.Vector3(x, 0, z), yaw: yaw, hp: 40, radius: 0.38,
+      alive: true, state: 'walk', mode: 'normal', baseMode: 'normal', isCop: false, isPed: true, _aiPed: true,
+      inInterior: true, interiorId: id, persist: true, brave: false, gang: false, zone: 'city', beach: false, kind: 'customer'
+    };
+    p.takeHit = function (dmg, source) { pedHit(p, dmg, source); };
+    p.speed = 1.2; p.tx = x; p.tz = z; p.idle = 0; p.fleeT = 0; p.thx = 0; p.thz = 0; p.panic = false; p.ph = Math.random() * 6; p.scan = 0; p.vx = 0; p.vz = 0;
+    p.deadT = 0; p.fall = 0; p.curSpeed = 0; p.talkT = Math.random() * 6; p.cx = 0; p.cz = 0; p.acc = 0; p.filmT = 0; p.filmPost = 0; p.filmEv = -1; p.filmEvSeen = -1;
+    p.partner = null; p.isFollower = false; p.seat = null; p.seatY = 0; p.sitT = 0; p.fightT = 0; p.punchT = 0; p.atkCool = 0; p.hostileT = 0; p.cool = 1; p.waving = 0; p.waveT = 2;
+    p.lookX = x; p.lookZ = z; p.cart = null; p.handsUp = false; p.aiming = false; p.strafe = 1; p.homeX = x; p.homeZ = z; p.swimmer = false; p.amphib = false; p.swimming = false;
+    p.comFight = false; p.pt = 0; p.fidT = undefined; p.cs = null;
+    initSocial(p);
+    var m = p.mesh; m.rotation.y = yaw; m.position.set(x, 0, z); m.visible = true; m.castShadow = false;
+    p.rig.root.position.y = 0; p.rig.root.rotation.x = 0;
+    addToScene(m);
+    S.peds.push(p); IN.npcs.push(p);
+    return p;
+  }
+  function intPoint(rec, avoid) {
+    var base = okPt(rec.spawn) ? rec.spawn : (okPt(rec.exit) ? rec.exit : null), c = okPt(rec.counter) ? rec.counter : (okPt(rec.wardrobe) ? rec.wardrobe : null), i;
+    if (!base) return null;
+    if (!c) c = { x: base.x, z: base.z + 4 };
+    var ux = c.x - base.x, uz = c.z - base.z, ul = Math.sqrt(ux * ux + uz * uz) || 1; ux /= ul; uz /= ul;
+    for (i = 0; i < 30; i++) {
+      var t = Math.random() * 1.1, x = base.x + (c.x - base.x) * t + rand(-3.2, 3.2), z = base.z + (c.z - base.z) * t + rand(-3.2, 3.2);
+      if (blockedI(x, z, 0.5)) continue;
+      if (okPt(rec.counter) && ((x - rec.counter.x) * ux + (z - rec.counter.z) * uz) > 0.2) continue; // 不進櫃檯後方
+      if (!lineClear(base.x, base.z, x, z)) continue;
+      if (avoid && dist2(x, z, avoid.x, avoid.z) < 1.3 * 1.3) continue;
+      return { x: x, z: z };
+    }
+    return null;
+  }
+  function clearInteriorNpcs() {
+    for (var i = IN.npcs.length - 1; i >= 0; i--) {
+      var p = IN.npcs[i];
+      rmFromScene(p.mesh);
+      var si = S.peds.indexOf(p); if (si >= 0) S.peds.splice(si, 1);
+      disposeObj(p.mesh,true);
+      p.mesh = null; p.rig = null;
+    }
+    IN.npcs.length = 0;
+  }
+  function spawnInteriorNpcs(id, interior) {
+    try {
+      interior = interior || findInterior(id);
+      clearInteriorNpcs();
+      if (!interior || !id) return [];
+      var kind = interior.kind || IN.kind || 'convenience', c = interior.counter, i, p, sp, clerk = null;
+      sp = okPt(interior.spawn) ? interior.spawn : (okPt(interior.exit) ? interior.exit : null);
+      if (kind !== 'safehouse' && okPt(c) && sp) {
+        var ux = c.x - sp.x, uz = c.z - sp.z, ul = Math.sqrt(ux * ux + uz * uz) || 1, offs = [0.9, 1.2, 1.5, 1.9, 2.4], cx = c.x + ux / ul * 1.2, cz = c.z + uz / ul * 1.2;
+        ux /= ul; uz /= ul;
+        for (i = 0; i < offs.length; i++) { var qx = c.x + ux * offs[i], qz = c.z + uz * offs[i]; if (!blockedI(qx, qz, 0.32)) { cx = qx; cz = qz; break; } }
+        clerk = newIntNpc(mkLookFor(kind, id), cx, cz, Math.atan2(-ux, -uz), id);
+        clerk.role = 'clerk'; clerk.kind = 'shopkeeper'; clerk.shop = SHOP_TYPE[kind] || 'convenience'; clerk.job = CLERK_JOB[kind] || '店員';
+        clerk.homeYaw = clerk.yaw; clerk.homeX = cx; clerk.homeZ = cz; clerk.robbed = false;
+        clerk.greetPool = CLERK_GREET[kind] || CLERK_GREET.convenience; clerk.chatPool = CLERK_CHAT[kind] || CLERK_CHAT.convenience;
+        clerk.pers = pick(['親切', '開朗', '愛聊天', '冷漠', '愛搞笑']); clerk.mood = rand(50, 80);
+      }
+      var nc = (kind === 'cafe' || kind === 'clothes') ? Math.floor(Math.random() * 3) : (kind === 'bank' ? 2 + Math.floor(Math.random() * 2) : 0);
+      for (i = 0; i < nc; i++) {
+        var q = intPoint(interior, null);
+        if (!q) break;
+        p = newIntNpc(genLook('city', pick(['casual', 'casual', 'tourist', 'business'])), q.x, q.z, Math.random() * 6.283, id);
+        p.cs = { mode: 'browse', t: rand(1, 4), face: p.yaw, stuck: 0, lx: q.x, lz: q.z };
+      }
+      if (kind === 'bank' && okPt(interior.guard)) {   // v8.6 銀行保全（由 story.js 的搶銀行流程控制開火）
+        var gd = newIntNpc(mkLookFor('guard', id), interior.guard.x, interior.guard.z, interior.guard.yaw || 0, id);
+        gd.role = 'guard'; gd.kind = 'guard'; gd.job = '銀行保全'; gd.name = '保全' + pick(SURN); gd.hp = 90; gd.maxHp = 90; gd.gAlert = 0; gd.cs = null;
+      }
+      return IN.npcs.slice();
+    } catch (e) {
+      clearInteriorNpcs();
+      Game.reportError?.('ai:spawnInteriorNpcs',e);
+      return [];
+    }
+  }
+
+  function intHit(p, source) {
+    if (!p.alive) return;
+    if (p.role === 'guard') { p.gAlert = 12; if (source === 'player') { repChange(-4, 'hit'); if (crimeCool <= 0) { crimeCool = 2.5; crime(1); } } return; }
+    p.state = 'cower'; p.cowerT = rand(4, 6); p.handsUp = p.role === 'clerk'; p.panic = false;
+    if (source === 'player') { repChange(-4, 'hit'); if (crimeCool <= 0) { crimeCool = 2.5; crime(1); } }
+  }
+  function intShoot(d) {
+    if (d && (d.source === 'cop' || d.fromAI)) return;
+    if (d && d.weapon && SILENT_W[d.weapon]) return;
+    for (var i = 0; i < IN.npcs.length; i++) {
+      var p = IN.npcs[i];
+      if (p.alive && p.state === 'walk' && p.role !== 'guard') { p.state = 'cower'; p.cowerT = rand(4, 7); p.handsUp = p.role === 'clerk'; }
+    }
+    if (crimeCool <= 0) { crimeCool = 2.5; crime(1); }
+  }
+  function ensureWanted(l) {
+    if ((plr().wanted || 0) >= l) return;
+    heat = Math.max(heat, heatFromLevel(l)); applyWanted(l);
+  }
+  var ROB_CASH = { convenience: [120, 320], gas: [100, 260], cafe: [80, 200], clothes: [150, 420], gun: [250, 600] };
+  function robClerk(p) {
+    var r = { ok: false, msg: '', money: 0 }, kind = IN.kind || 'convenience', i, q;
+    if (p.robbed) { r.msg = lineFrom(p, '收銀機已經空了，你還要怎樣……'); return r; }
+    if (!playerArmed()) { startReact(p, 'angry', 1.8); r.msg = lineFrom(p, '你空手來搶劫？別鬧了，我要報警了！'); repChange(-1, 'rob'); return r; }
+    if (kind === 'bank' && Game.story && Game.story.bankHeist) { var bh = Game.story.bankHeist.start(IN.id, 'rob'); r.ok = !!bh.ok; r.msg = lineFrom(p, bh.line || '……'); return r; }   // v8.6 銀行搶案由 story.js 處理
+    p.state = 'cower'; p.cowerT = 9; p.handsUp = true;
+    for (i = 0; i < IN.npcs.length; i++) { q = IN.npcs[i]; if (q !== p && q.alive) { q.state = 'cower'; q.cowerT = rand(6, 9); q.handsUp = false; } }
+    repChange(-8, 'rob'); crime(2); ensureWanted(2);
+    if (Math.random() < (kind === 'gun' ? 0.55 : 0.9)) {
+      var rg = ROB_CASH[kind] || ROB_CASH.convenience, cash = Math.floor(rand(rg[0], rg[1]));
+      gain(cash); p.robbed = true; IN.robbed = true; r.ok = true; r.money = cash;
+      r.msg = lineFrom(p, '別開槍！錢都給你！') + '（+$' + cash + '，兩星通緝，離開店面後警察會出現）';
+      emit('shopRobbed', { interior: IN.id, kind: kind, amount: cash, ok: true });
+    } else {
+      r.msg = lineFrom(p, '你完蛋了！我已經按下警鈴了！') + '（搶劫失敗，兩星通緝）';
+      emit('shopRobbed', { interior: IN.id, kind: kind, amount: 0, ok: false });
+    }
+    feed('商店搶案！警方會在你離開後趕到');
+    return r;
+  }
+
+  function updateIntNpc(p, dt) {
+    if (!p.mesh) return;
+    if (!p.alive) { updateDead(p, dt); return; }
+    var pp = ppos(), clerk = p.role === 'clerk';
+    if (p.state !== 'walk' && p.state !== 'cower' && p.role !== 'guard') { p.state = 'cower'; p.cowerT = Math.max(p.fleeT || 0, 3.5); p.handsUp = clerk; p.panic = false; }
+    if (p.punchT > 0) p.punchT -= dt;
+    if (p.role !== 'guard' && Game.player && Game.player.aiming && playerArmed() && !plr().vehicle && dist2(p.pos.x, p.pos.z, pp.x, pp.z) < 8 * 8) {
+      var fx = Math.sin(plr().yaw || 0), fz = Math.cos(plr().yaw || 0), dd = Math.sqrt(dist2(p.pos.x, p.pos.z, pp.x, pp.z)) || 1;
+      if (((p.pos.x - pp.x) * fx + (p.pos.z - pp.z) * fz) / dd > 0.82) { if (p.state !== 'cower') { p.state = 'cower'; p.handsUp = clerk; } p.cowerT = Math.max(p.cowerT || 0, 1.2); }
+    }
+    if (p.state === 'cower') {
+      p.curSpeed = 0; p.cowerT -= dt; facePlayerSoft(p, dt);
+      if (p.cowerT <= 0) { p.state = 'walk'; p.handsUp = false; p.fleeT = 0; p.panic = false; }
+    } else if (clerk) {
+      p.curSpeed = 0;
+      var dp = dist2(p.pos.x, p.pos.z, pp.x, pp.z);
+      if (dp < 7 * 7) facePlayerSoft(p, dt); else p.yaw += wrap(p.homeYaw - p.yaw) * Math.min(1, dt * 3);
+      p.pos.x += (p.homeX - p.pos.x) * Math.min(1, dt * 2); p.pos.z += (p.homeZ - p.pos.z) * Math.min(1, dt * 2);
+    } else if (p.cs) {
+      var cs = p.cs;
+      if (p.chatT > 0) { p.curSpeed = 0; p.chatT -= dt; facePlayerSoft(p, dt); }
+      else if (cs.mode === 'browse') {
+        p.curSpeed = 0; cs.t -= dt; p.yaw += wrap(cs.face - p.yaw) * Math.min(1, dt * 4);
+        if (cs.t <= 0) {
+          var q = intPoint(IN.rec || {}, { x: pp.x, z: pp.z });
+          if (q) { cs.mode = 'walk'; p.tx = q.x; p.tz = q.z; cs.stuck = 0; cs.lx = p.pos.x; cs.lz = p.pos.z; cs.chk = 0; } else cs.t = rand(2, 4);
+        }
+      } else {
+        var dx = p.tx - p.pos.x, dz = p.tz - p.pos.z, d = Math.sqrt(dx * dx + dz * dz);
+        cs.chk = (cs.chk || 0) + dt;
+        if (cs.chk > 1.5) { cs.chk = 0; if (dist2(p.pos.x, p.pos.z, cs.lx, cs.lz) < 0.2 * 0.2) cs.stuck++; else cs.stuck = 0; cs.lx = p.pos.x; cs.lz = p.pos.z; }
+        if (d < 0.4 || cs.stuck >= 2) {
+          p.curSpeed = 0; cs.mode = 'browse'; cs.t = rand(3, 8); cs.face = p.yaw;
+          var a0 = Math.random() * 6.283;
+          for (var k = 0; k < 8; k++) { var aa = a0 + k * 0.785; if (blockedI(p.pos.x + Math.sin(aa) * 0.9, p.pos.z + Math.cos(aa) * 0.9, 0.3)) { cs.face = aa; break; } }
+        } else moveHuman(p, dt, dx, dz, p.speed, 8);
+      }
+    }
+    p.pos.y = 0;
+    p.mesh.position.set(p.pos.x, 0, p.pos.z);
+    p.mesh.rotation.y = p.yaw;
+    poseHuman(p, dt, p.curSpeed);
+  }
+  function updateInterior(dt) {
+    IN.holdT -= dt; if (IN.holdT <= 0) { IN.holdT = 0.5; holdVehicles(); }
+    if (crimeCool > 0) crimeCool -= dt;
+    for (var i = IN.npcs.length - 1; i >= 0; i--) updateIntNpc(IN.npcs[i], dt);
+    updatePickups(dt);
+  }
+
+  function onIntEnter(d) {
+    try {
+      var id = d && d.id; if (!id) return;
+      if (IN.id) onIntExit();
+      var rec = findInterior(id);
+      IN.id = id; IN.rec = rec; IN.kind = (d && d.kind) || (rec && rec.kind) || 'convenience'; IN.robbed = false; IN.holdT = 0; IN.sawState = S.interior === id;
+      pauseOutside();
+      spawnInteriorNpcs(id, rec);
+    } catch (e) { if (typeof console !== 'undefined' && console.warn) console.warn('[ai] interiorEnter', e); }
+  }
+  function onIntExit() {
+    if (!IN.id) return;
+    try { clearInteriorNpcs(); } catch (e) {}
+    try { restoreOutside(); } catch (e) { if (typeof console !== 'undefined' && console.warn) console.warn('[ai] interiorExit', e); }
+    IN.id = null; IN.kind = null; IN.rec = null; IN.robbed = false; IN.sawState = false;
+  }
+  function pollInterior() {
+    var cur = S.interior || null;
+    if (cur && IN.id !== cur) onIntEnter({ id: cur });
+    else if (IN.id && cur === IN.id) IN.sawState = true;
+    else if (IN.id && !cur && IN.sawState) onIntExit();
+  }
+
   function init(game) {
     if (inited) return;
     inited = true;
+    if (typeof plr().rep !== 'number' && S.player) S.player.rep = 0;
     bindEvents([], [
       ['crime', onCrime], ['shoot', onShoot], ['explosion', onExplosion], ['honk', onHonk],
       ['vehicleCrash', onCrash], ['settingsChanged', onSettings], ['wantedChanged', onWantedChanged],
+      ['interiorEnter',onIntEnter], ['interiorExit',onIntExit],
       ['playerRespawn', onRespawn], ['playerDied', () => {
         heat = lostT = hideT = bustT = 0;
         resetWantedUi();
@@ -2953,6 +3890,8 @@
     if (S.running === false) return;
     if (!plr().pos) return;
     frame++; clock += dt;
+    pollInterior();
+    if (IN.id) { updateInterior(dt); return; }
     if (postCool > 0) postCool -= dt;
     managePeds(dt);
     manageGators(dt);
@@ -2976,14 +3915,44 @@
     get search() { return S.search; },
     get heat() { return heat; },
     get seen() { return seen; },
-    traffic: traffic, copCars: copCars, roadblocks: roadblocks, pickups: pickups,
-    boats: boats, gators: gators, birds: birds, vendors: vendors,
-    reportCrime: crime, dropCash: dropCash, spawnPed: makePed, spawnCop: makeCop,
-    spawnHeli: spawnHeli, spawnRoadblock: spawnRoadblock, spawnTrafficCar: spawnTrafficCar,
-    spawnCopCar: spawnCopCar, spawnBoat: spawnBoat, spawnGator: spawnGator, spawnBirds: spawnBirds,
+    traffic: traffic,
+    copCars: copCars,
+    roadblocks: roadblocks,
+    pickups: pickups,
+    boats: boats,
+    gators: gators,
+    birds: birds,
+    vendors: vendors,
+    reportCrime: crime,
+    dropCash: dropCash,
+    spawnPed: makePed,                 // (x, z, beach|zoneType, {kind, look, persist})
+    spawnCop: makeCop,
+    spawnHeli: spawnHeli,
+    spawnJet: spawnJet,
+    spawnRoadblock: spawnRoadblock,
+    spawnTrafficCar: spawnTrafficCar,
+    spawnCopCar: spawnCopCar,
+    spawnBoat: spawnBoat,
+    spawnGator: spawnGator,
+    spawnBirds: spawnBirds,
     spawnGroup: function (x, z, zone, gang) { spawnGroup({ x: x, z: z }, zone || zoneType(x, z), !!gang); },
-    clearCops: clearCops, levelFromHeat: levelFromHeat, chaos: chaos,
-    makeHuman: makeHuman, genLook: genLook, recolor: recolor, poseHuman: poseHuman
+    clearCops: clearCops,
+    levelFromHeat: levelFromHeat,
+    chaos: chaos,                      // (kind, x, z) -> nearby NPCs film it + maybe a Swarmgram post
+    makeHuman: makeHuman,              // (look) -> {mesh: SkinnedMesh, rig}
+    genLook: genLook,
+    recolor: recolor,
+    poseHuman: poseHuman,
+    nearestInteractable: nearestInteractable,
+    interact: interact,
+    spawnInteriorNpcs: function (id, interior) { return spawnInteriorNpcs(id, interior); },
+    clearInteriorNpcs: clearInteriorNpcs,
+    get interiorId() { return IN.id; },
+    get interiorNpcs() { return IN.npcs; },
+    react: function (id, type, dur) { var p = findPedById(id); if (p) startReact(p, type, dur || 2); return !!p; },
+    changeRep: repChange,
+    setLod: setLod
   };
+
   Game.modules.ai = { init: init, update: update };
 })();

@@ -61,6 +61,21 @@
     c.needsUpdate=true;
     return g;
   }
+  // Bake painted facial shading into the skin colour only. The sculpted eyes,
+  // lips and skin normal maps keep their independent UVs and material groups.
+  function paintFace(g,origin,pixels) {
+    const {position:p,color:c}=g.attributes;
+    const tint=new T.Color();
+    for (const i of g.userData.colorRegions.skin) {
+      const x=p.getX(i), y=p.getY(i)-origin, z=p.getZ(i);
+      if (z<.025 || y<.012 || y>.252 || Math.abs(x)>=.1) continue;
+      const offset=4*(Math.min(255,Math.floor((.252-y)*256/.24))*256+Math.floor((x+.1)*1280));
+      tint.setRGB(pixels[offset]/255,pixels[offset+1]/255,pixels[offset+2]/255).convertSRGBToLinear();
+      const mix=Math.min(1,(z-.025)/.05);
+      c.setXYZ(i,c.getX(i)*(1-mix)+mix*tint.r,c.getY(i)*(1-mix)+mix*tint.g,c.getZ(i)*(1-mix)+mix*tint.b);
+    }
+    c.needsUpdate=true;
+  }
   function recolorRegion(g,from,to) {
     var a=linear(from), b=linear(to), c=g.attributes.color;
     for (var i=0;i<c.count;i++) {
@@ -610,7 +625,7 @@
     setGroupedIndex,
     createBuilder:function (max) { return new RigBuilder(max); },
     loftTube:loftTube,smoothBlendWeight:smoothBlendWeight,normalizeInfluences:normalizeInfluences,
-    normalizeWeights:normalizeWeights,paintSlots:paintSlots,recolorRegion:recolorRegion,
+    normalizeWeights:normalizeWeights,paintSlots:paintSlots,paintFace:paintFace,recolorRegion:recolorRegion,
     ensureUniqueColors:ensureUniqueColors,addSculptedHead:addSculptedHead,addLayeredHair:addLayeredHair,
     addPonytail:addPonytail,addArticulatedHand:addArticulatedHand,addSculptedFoot:addSculptedFoot,
     installSkin128:installSkin128,getMaterials:getMaterials,
