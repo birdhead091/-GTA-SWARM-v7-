@@ -199,7 +199,7 @@ canvas,#ui-hud.on,#ui-cross.on,#ui-prompt.on,#ui-fps.on,#ui-wipe.on,#ui-chat.on,
   .sig b:nth-child(1){height:3px} .sig b:nth-child(2){height:5px} .sig b:nth-child(3){height:7px} .sig b:nth-child(4){height:10px}
   .bat{display:inline-block;width:22px;height:11px;border:1.5px solid #ffffffd9;border-radius:3px;padding:1px} .bat b{display:block;height:100%;width:76%;background:#fff;border-radius:1px}
 }
-.ph-home{padding:52px 16px 30px} .ph-widget{text-align:center;margin:12px 0 26px;text-shadow:0 2px 10px #00000059}
+.ph-home{inset:44px 0 20px;padding:8px 16px 10px;scroll-padding-block:9px} .ph-widget{text-align:center;margin:12px 0 26px;text-shadow:0 2px 10px #00000059}
 .ph-wclock,.ph-lclock{font-family:"Segoe UI Light","Segoe UI","Helvetica Neue",var(--f-sans);font-weight:200;line-height:1}
 .ph-wclock{font-size:62px;letter-spacing:-1px} .ph-wdate{font:600 13px var(--f-sans);margin-top:4px;opacity:.95} .ph-wloc{font:500 11px var(--f-cjk);margin-top:3px;opacity:.8}
 .ph-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px 8px} .ph-app{text-align:center;cursor:pointer}
