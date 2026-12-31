@@ -18,6 +18,11 @@ TEXTURE_MAPS = ("diff.jpg", "nor_gl.jpg", "rough.jpg", "ao.jpg")
 UNIT_TESTS = (
     "core-bus.test.js",
     "union-engine.test.js",
+    "union-actors.test.js",
+    "union-story.test.js",
+    "union-world-flight.test.js",
+    "multiplayer.test.js",
+    "audio-effects.test.js",
     "wanted-decay.test.js",
     "vehicle-durability.test.js",
     "char-rig.test.js",
@@ -46,7 +51,7 @@ def strip_css_noise(css: str) -> str:
 
 
 def check_js_syntax() -> None:
-    targets = [ROOT / "lib" / "three.min.js", ROOT / "lib" / "RGBELoader.js"] + sorted((ROOT / "js").glob("*.js"))
+    targets = [ROOT / "server.js", ROOT / "lib" / "three.min.js", ROOT / "lib" / "RGBELoader.js"] + sorted((ROOT / "js").glob("*.js"))
     for path in targets:
         if not path.is_file():
             fail(f"missing JS file: {path.relative_to(ROOT)}")
@@ -100,6 +105,7 @@ def check_assets() -> None:
 
 
 def check_css() -> None:
+    before = len(failures)
     path = ROOT / "css" / "style.css"
     if not path.is_file():
         fail("css/style.css missing")
@@ -144,7 +150,8 @@ def check_css() -> None:
             body = cleaned[start + 1:end]
             if re.search(r"(?:^|[;{\s])left\s*:", body):
                 fail("@keyframes uiwipe still contains a left: declaration")
-    print("PASS: CSS invariants")
+    if len(failures) == before:
+        print("PASS: CSS invariants")
 
 
 def check_html() -> None:

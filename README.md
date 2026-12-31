@@ -43,7 +43,7 @@ GTA-SWARM-v7/
 
 在專案根目錄使用 Python 3.10 以上及 Pillow 9.1 以上執行 `python scripts/build-singlefile.py`，再直接雙擊 `dist/GTA-SWARM-v7.html`。沿用既有輸出檔名。建置會依入口順序內嵌樣式和腳本，並在 core 前注入 44 張 PBR 貼圖及一份 HDRI。請勿提交 dist。瀏覽器可能限制本機檔案的滑鼠鎖定或連線功能，遇到問題請使用 HTTP 版。
 
-執行 `python scripts/smoke-check.py` 會用 Node.js 檢查語法及回歸測試，並驗證 CSS、入口、素材與本機 HTTP 回應。
+執行 `python scripts/smoke-check.py` 會用 Node.js 22 以上檢查語法及回歸測試，並驗證 CSS、入口、素材與本機 HTTP 回應。
 
 ## 本機執行方式
 
@@ -66,4 +66,5 @@ GTA-SWARM-v7/
 ## 單人與多人模式
 
 - **單人模式**：所有資源都在本機，透過 `http://127.0.0.1` 即可離線遊玩，不需要網際網路。
-- **多人模式**：依賴公開的 PeerJS 訊號伺服器（`wss://0.peerjs.com/peerjs`）與 Google STUN 伺服器（`stun:stun.l.google.com:19302`、`stun:stun1.l.google.com:19302`）進行配對與 NAT 穿透，需要網際網路連線；若訊號伺服器或網路受阻，多人連線可能失敗。
+- **本機中繼**：使用 Node.js 22 以上執行 `node server.js` 或雙擊 `START-SERVER.bat`，從終端機印出的 HTTP 網址開啟遊戲，選擇伺服器模式。單檔與 Python 靜態伺服器不提供同源中繼。詳見[多人連線說明](MULTIPLAYER.md)。
+- **房號模式**：依賴公開的 PeerJS 訊號伺服器（`wss://0.peerjs.com/peerjs`）與 Google STUN 伺服器（`stun:stun.l.google.com:19302`、`stun:stun1.l.google.com:19302`）進行配對與 NAT 穿透，需要網際網路連線；若訊號伺服器或網路受阻，多人連線可能失敗。
