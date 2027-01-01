@@ -163,6 +163,76 @@ ai.spawnPed=spawn;
 S.player.vehicle=null;
 clear();
 
+// Follow the actual VIP, including the pier, port quay and marina fingers.
+// Check the swept footprint independently of the planner's safeFoot query.
+let escortResult;
+Game.on('activityEnd',e=>{if (e.id==='bodyguard') escortResult=e;});
+function checkEscortPosition(x,z) {
+  assert.ok(!w.collide(x,z,.4), 'VIP intersects an obstacle at '+x+','+z);
+  assert.ok(!w.isWater(x,z) && !w.isWater(x-.4,z) && !w.isWater(x+.4,z) &&
+    !w.isWater(x,z-.4) && !w.isWater(x,z+.4), 'VIP leaves dry ground at '+x+','+z);
+  for (const q of roadRects)
+    assert.ok(x+.4<q.x0 || x-.4>q.x1 || z+.4<q.z0 || z-.4>q.z1, 'VIP overlaps a road');
+}
+for (const [x,z] of [...sites,[70,-417],[-120,-415],[340,-394],[318,-425]]) {
+  seed=63175;
+  pp.set(x,0,z);
+  escortResult=null;
+  assert.ok(t.startActivity('bodyguard'), 'no route at '+x+','+z);
+  const o=t.act, p=o.vip;
+  assert.equal(o.wps.length,3);
+  let last=p.pos, travelled=0, enemies=0;
+  for (const goal of o.wps) {
+    assert.ok(dist(last,goal)>=60 && dist(last,goal)<=110);
+    last=goal;
+  }
+  for (let i=0;t.act && i<2400;i++) {
+    const before=p.pos.clone();
+    pp.copy(before);
+    const attackers=S.peds.filter(q=>q.alive && q.role==='gang');
+    if (attackers.length) {
+      assert.equal(o.wi,2);
+      t.updateActivity(.2);
+      assert.equal(dist(before,p.pos),0);
+      for (const q of attackers) { enemies++; q.takeHit(500,'player'); }
+    }
+    const dt=i%13===0?.05:.2;
+    t.updateActivity(dt);
+    const d=dist(p.pos,before);
+    assert.ok(d<=1.9*dt+1e-6);
+    travelled+=d;
+    for (let j=1;j<=4;j++) checkEscortPosition(before.x+(p.pos.x-before.x)*j/4,
+      before.z+(p.pos.z-before.z)*j/4);
+  }
+  assert.ok(escortResult?.success, 'VIP did not arrive at '+x+','+z);
+  assert.equal(enemies,3);
+  assert.ok(travelled>=180);
+  clear();
+}
+// A missing route must not leave an actor. Distance and timeout still fail.
+const safeFoot=ai.safeFoot;
+ai.safeFoot=()=>false;
+pp.set(420,0,-60);
+assert.equal(t.startActivity('bodyguard'),false);
+assert.equal(S.peds.length,0);
+ai.safeFoot=safeFoot;
+for (const reason of ['distance','timeout','death']) {
+  escortResult=null;
+  pp.set(420,0,-60);
+  assert.ok(t.startActivity('bodyguard'));
+  const o=t.act, initial=o.vip.pos.clone();
+  pp.set(initial.x-25,0,initial.z);
+  t.updateActivity(.2);
+  assert.equal(dist(o.vip.pos,initial),0);
+  if (reason==='distance') pp.set(0,0,0);
+  if (reason==='timeout') o.left=.1;
+  if (reason==='death') o.vip.takeHit(500,'player');
+  for (let i=0;i<80 && t.act;i++) t.updateActivity(.2);
+  assert.equal(t.act,null);
+  assert.equal(escortResult.success,false);
+  clear();
+}
+
 // End a second invitation mid-crossing. Finish the validated route, then
 // enforce the same pavement limits as ordinary pedestrians.
 for (const dismiss of [false,true]) {
@@ -210,4 +280,4 @@ for (const direction of [-1,1,0]) {
   clear();
 }
 Math.random=original;
-console.log('PASS: 18 activity sites, mission anchors, missing actors and invited crossings');
+console.log('PASS: 18 activity sites, 22 escort routes, mission anchors, missing actors and invited crossings');

@@ -4300,7 +4300,7 @@
     reportCrime: crime,
     dropCash: dropCash,
     spawnPed,                 // (x, z, beach|zoneType, {kind, look, persist})
-    encounterCenter, encounterSpot, pickupPair, safeFoot,
+    encounterCenter, encounterSpot, pickupPair, safeFoot, walkable,
     spawnCop: makeCop,
     spawnHeli: spawnHeli,
     spawnJet: spawnJet,

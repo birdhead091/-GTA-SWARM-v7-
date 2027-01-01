@@ -2279,17 +2279,95 @@
   }
 
   // --- 保鑣護送
+  // Choose the three destinations from reachable ground at activity start.
+  // Each leg stays on one side of the road, so a crossing is never required.
+  function escortLeg(from, previous, spacing) {
+    const {safeFoot, walkable} = G.ai;
+    const goal = rand(66, 84);
+    const start = { x: from.x, z: from.z, i: 0, j: 0, length: 0, score: 0 };
+    // 130 m at the finer 1.5 m spacing fits within +/-87 grid units.
+    const open = [start], seen = new Set([0]);
+    let end = null;
+    for (let budget = 220; open.length && budget > 0; budget--) {
+      let best = 0;
+      for (let k = 1; k < open.length; k++) if (open[k].score > open[best].score) best = k;
+      const current = open[best];
+      open[best] = open[open.length - 1];
+      open.pop();
+      if (current.distance >= 60 && (!previous || d2(current.x, current.z, previous.x, previous.z) > 20 ** 2)) {
+        end = current;
+        if (current.distance >= goal) break;
+      }
+      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+        const i = current.i + di, j = current.j + dj, key = i * 256 + j;
+        if (seen.has(key)) continue;
+        const x = from.x + spacing * i, z = from.z + spacing * j;
+        const length = current.length + spacing * Math.hypot(di, dj);
+        const distance = Math.hypot(x - from.x, z - from.z);
+        if (distance > 110 || length > 130 || !safeFoot(x, z)) continue;
+        // 30 cm probes against the 46 cm clearance margin cover the
+        // 40 cm body between probes, including convex obstacle corners.
+        const probes = Math.ceil((length - current.length) / 0.3);
+        let clear = true;
+        for (let k = 1; k < probes; k++) {
+          if (!safeFoot(current.x + (x - current.x) * k / probes, current.z + (z - current.z) * k / probes)) {
+            clear = false;
+            break;
+          }
+        }
+        if (!clear) continue;
+        seen.add(key);
+        const onward = previous ? Math.hypot(x - previous.x, z - previous.z) : 0;
+        const score = distance + 0.35 * onward - 0.2 * length + (walkable(x, z) ? 14 : 0);
+        open.push({ x, z, i, j, length, distance, score, parent: current });
+      }
+    }
+    if (!end) return null;
+    const path = [];
+    for (let p = end, next; p.parent; next = p, p = p.parent) {
+      if (!next || next.i - p.i !== p.i - p.parent.i || next.j - p.j !== p.j - p.parent.j) path.push(p);
+    }
+    return path.reverse().map(({x,z}) => ({x,z}));
+  }
+
+  function escortRoute(start) {
+    const legs = [];
+    let from = start, previous;
+    for (let i = 0; i < 3; i++) {
+      const leg = escortLeg(from, previous, 3) || escortLeg(from, previous, 1.5);
+      if (!leg) return null;
+      legs.push(leg);
+      previous = from;
+      from = leg[leg.length - 1];
+    }
+    return legs;
+  }
+
   V8ACT.bodyguard = { start: function (def) {
-    var pp = pPos(), a1 = sidewalkNear(60, 110, pp), a2 = a1 && sidewalkNear(60, 110, a1), a3 = a2 && sidewalkNear(60, 110, a2);
-    if (!a3) return false;
-    const wps = [a1,a2,a3].map(encounterCenter);
-    if (wps.some(q => !q)) return false;
-    const start = encounterCenter(pp);
-    var vip = start && mkPed(start.x + 2, start.z + 2, 'vip', start, 5); if (!vip) { feed('找不到 VIP'); return false; }
+    const start = encounterCenter(pPos());
+    if (!start || !G.ai?.encounterSpot) { feed('找不到 VIP'); return false; }
+    let spot = G.ai.encounterSpot(start.x + 2, start.z + 2, start, 5);
+    let legs = spot && escortRoute(spot);
+    // A short, isolated frontage may have no 60 m destination. In that
+    // case offer a nearby meeting point before creating any actor.
+    for (let i = 0, tries = 0; !legs && i < 12 && tries < 2; i++) {
+      const angle = i * Math.PI / 6;
+      const q = G.ai.encounterSpot(start.x + Math.cos(angle) * 28, start.z + Math.sin(angle) * 28, start, 36);
+      if (!q || !G.ai.walkable(q.x, q.z) || d2(q.x, q.z, start.x, start.z) < 20 ** 2) continue;
+      tries++;
+      spot = q;
+      legs = escortRoute(q);
+    }
+    if (!legs) { feed('附近沒有安全護送路線，請到較開闊的步道再試。'); return false; }
+    const wps = legs.map(leg => leg[leg.length - 1]);
+    const vip = mkPed(spot.x, spot.z, 'vip', spot, 1);
+    if (!vip) { feed('找不到 VIP'); return false; }
     vip.role = 'vip'; vip.hp = 120;
-    v8Act(def, 'vip', { vip: vip, wps, wi: 0, ambush: false, farT: 0, upd: updVip, limit: 360, left: 360, vx: vip.pos.x, vz: vip.pos.z,
+    v8Act(def, 'vip', { vip: vip, wps, legs, wi: 0, turn: 0, ambush: false, farT: 0, upd: updVip, limit: 360, left: 360, vx: vip.pos.x, vz: vip.pos.z,
       cleanup: function () { if (vip && vip.alive) removePed(vip); clearGang(); } });
-    actBanner(def.title, 'VIP 會自己走，請貼身保護', '#ffd23c'); return true;
+    const meet = d2(pPos().x, pPos().z, spot.x, spot.z) > 18 ** 2;
+    setActObj(spot.x, spot.z, 'VIP');
+    actBanner(def.title, meet ? '先到標記與 VIP 會合' : 'VIP 會自己走，請貼身保護', '#ffd23c'); return true;
   } };
   function updVip(o, dt) {
     if (v8CommonFail(o, dt)) return;
@@ -2298,20 +2376,22 @@
     var w = o.wps[o.wi], dxp = pp.x - o.vx, dzp = pp.z - o.vz, dpl = Math.sqrt(dxp * dxp + dzp * dzp);
     var alive = gangAlive();
     if (dpl > 70) { o.farT += dt; if (o.farT > 15) { endAct(false, '你離 VIP 太遠'); return; } } else o.farT = 0;
-    const canWait = !G.ai?.safeFoot || G.ai.safeFoot(o.vx, o.vz);
-    var wait = canWait && (dpl > 18 || alive > 0);
-    if (!wait) {
-      var dx = w.x - o.vx, dz = w.z - o.vz, d = Math.sqrt(dx * dx + dz * dz);
-      if (d < 3 && canWait) {
+    if (dpl <= 18 && !alive) {
+      const leg = o.legs[o.wi], next = leg[o.turn];
+      const dx = next.x - o.vx, dz = next.z - o.vz, d = Math.hypot(dx, dz);
+      if (d < 1e-6) {
+        if (++o.turn < leg.length) return;
+        o.turn = 0;
         o.wi++;
         if (o.wi >= o.wps.length) { endAct(true, 'VIP 平安抵達', 1600 + Math.round(vip.hp) * 2); addRep(4, '護送'); return; }
         if (o.wi === 2 && !o.ambush) { o.ambush = true; spawnGang(3, o.vx, o.vz, 16); if (gangAlive() < 3) { endAct(false, '無法生成敵人'); return; } actBanner('埋伏！', '幫派分子出現了', '#ff5a5a'); }
         return;
       }
-      var sp = Math.min(d, 1.9 * dt); o.vx += dx / d * sp; o.vz += dz / d * sp; vip.yaw = Math.atan2(dx, dz);
+      const sp = Math.min(d, 1.9 * dt);
+      o.vx += dx / d * sp; o.vz += dz / d * sp; vip.yaw = Math.atan2(dx, dz);
     }
-    vip.pos.x = o.vx; vip.pos.z = o.vz; vip.state = 'walk'; vip.fleeT = 0; vip.panic = false; vip.mode = 'chat'; vip.idle = 1e9;
-    if (vip.mesh) { vip.mesh.position.set(o.vx, gh(o.vx, o.vz), o.vz); vip.mesh.rotation.y = vip.yaw || 0; }
+    vip.pos.x = o.vx; vip.pos.z = o.vz; vip.pos.y = gh(o.vx, o.vz); vip.state = 'walk'; vip.fleeT = 0; vip.panic = false; vip.mode = 'chat'; vip.idle = 1e9;
+    if (vip.mesh) { vip.mesh.position.copy(vip.pos); vip.mesh.rotation.y = vip.yaw || 0; }
     const target = dpl > 18 ? vip.pos : w;
     setBeam('act', target, 0xffd23c, 1); setActObj(target.x, target.z, dpl > 18 ? 'VIP' : 'VIP 目的地');
     a.text = alive > 0 ? '擊倒埋伏的歹徒' : (dpl > 18 ? '靠近 VIP 他才會走' : '跟著 VIP 前進'); a.progress = '路段 ' + (o.wi + 1) + '/' + o.wps.length + '  VIP 生命 ' + Math.round(vip.hp);
