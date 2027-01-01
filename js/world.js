@@ -834,6 +834,11 @@
     };
   }));
 
+  const gridSurfaces = [
+    ...XL.map(x => ({ x0: x - RH, x1: x + RH, z0: NS_Z0, z1: NS_Z1 })),
+    ...ZL.map(z => ({ x0: EW_X0, x1: EW_X1, z0: z - RH, z1: z + RH }))
+  ];
+
   // Walkable mesh tops exclude markings and the extra clearance for blob shadows.
   function heightAt(x, z, visual) {
     if (z > 2500) return 0;
@@ -929,6 +934,8 @@
     bounds: { minX: -HW, maxX: HW, minZ: -HW, maxZ: HW },
     colliders: colliders,
     roads: roads,
+    // Navigation loops omit dead ends and follow lane centers.
+    roadSurfaces: [...roadSegments, ...gridSurfaces],
     blocks: blocks,
     ramps: ramps,
     props: props,
@@ -2271,7 +2278,9 @@
       loadSurface(name, [mat]);
       return mat;
     }
-    const land = { side: THREE.DoubleSide, ...offsetBy(1) };
+    // A slope bias pushes distant ground behind the water plane at grazing angles.
+    // The water is already 0.3 m below land and roads have their own elevation.
+    const land = { side: THREE.DoubleSide };
     S.groundMat = surface('grass', [gnd], groundTex, land);
     surface('sand', [sand], groundTex, land);
 
@@ -2381,8 +2390,7 @@
         if (run !== null) b.flat(run, zz0, x1, zz1, y, col);
       }
     }
-    for (i = 0; i < XL.length; i++) flatW(base, XL[i] - RH, NS_Z0, XL[i] + RH, NS_Z1, 0.05, cRoad);   // north-south roads
-    for (i = 0; i < ZL.length; i++) flatW(base, EW_X0, ZL[i] - RH, EW_X1, ZL[i] + RH, 0.05, cRoad);   // east-west roads
+    for (const r of gridSurfaces) flatW(base, r.x0, r.z0, r.x1, r.z1, 0.05, cRoad);
     // local roads (swamp dirt road, Palm Grove street, port road)
     for (i = 0; i < localRoads.length; i++) {
       var LR = localRoads[i], hw2 = LR.hw, lcol = LR.kind === 'dirt' ? cDirt : cRoad;
@@ -2849,9 +2857,12 @@
       var SL = shopLots[zi], D = SL.def, sxs = SL.sx, fxs = sxs > 0 ? SL.x1 : SL.x0, scol = D.type === 'gun' ? hex(0x4a4f55) : (D.type === 'clothes' ? hex(0xe8d0e0) : hex(0xe6e2d6));
       bb.box(SL.x0, 0, SL.z0, SL.x1, SL.h, SL.z1, scol, 22);
       bb.box(SL.x0 - 0.25, SL.h - 0.6, SL.z0 - 0.25, SL.x1 + 0.25, SL.h, SL.z1 + 0.25, mulc(scol, 0.6), false);
-      bb.box(Math.min(fxs, fxs - sxs * 0.3), 0, SL.z0, Math.max(fxs, fxs - sxs * 0.3) + 0.02, 3.6, SL.z1, D.type === 'gun' ? hex(0x2a2a2e) : hex(0x30343a), false);
+      bb.box(Math.min(fxs, fxs - sxs * 0.3, fxs + sxs * 0.02), 0, SL.z0, Math.max(fxs, fxs - sxs * 0.3, fxs + sxs * 0.02), 3.6, SL.z1, D.type === 'gun' ? hex(0x2a2a2e) : hex(0x30343a), false);
       var gcs = D.type === 'gun' ? [1, 0.55, 0.45] : GLASS[zi % GLASS.length];
-      signQuad(shb, fxs + sxs * 0.16, 1.6, SL.zc, 16, 2.4, sxs, 0, null, gcs);
+      // Leave a 2 m opening around the 1.8 m door behind the illuminated glass.
+      for (const side of [-1, 1]) {
+        signQuad(shb, fxs + sxs * 0.16, 1.6, SL.zc + side * 4.5, 7, 2.4, sxs, 0, null, gcs);
+      }
       signQuad(sb, fxs + sxs * 0.24, 4.5, SL.zc, 11, 2.2, sxs, 0, cellUV(D.sign), [1, 1, 1]);
       glowAt(fxs + sxs * 1.2, 4.5, SL.zc, SIGNS[D.sign][3], 1.0);
       glowP.push(fxs + sxs * 1.2, 1.6, SL.zc); glowC.push(gcs[0] * 0.4, gcs[1] * 0.4, gcs[2] * 0.4);

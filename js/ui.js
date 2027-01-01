@@ -1044,12 +1044,29 @@
     c.setTransform(k, 0, 0, k, ext * k, ext * k);
     c.fillStyle = '#585e70';
     for (const b of w.colliders || empty) {
-      if (!b) continue;
+      if (!b || b.kind === 'wall') continue;
       const width = b.maxX - b.minX, height = b.maxZ - b.minZ;
       if (width <= 120 && height <= 120) c.fillRect(b.minX, b.minZ, width, height);
     }
+    function paintRect(r, color, inset = 0) {
+      c.fillStyle = color;
+      c.fillRect(r.x0 + inset, r.z0 + inset, r.x1 - r.x0 - 2 * inset, r.z1 - r.z0 - 2 * inset);
+    }
+    // Repaint narrow piers at atlas resolution (the water samples are ~4 m apart).
+    for (const deck of w.decks || empty) if (deck.k === 'pier') paintRect(deck, '#d9bb87');
+    if (w.airport) {
+      const { runway, apron } = w.airport;
+      paintRect(apron, '#85858b');
+      paintRect(runway, '#d9d2b8');
+      paintRect(runway, '#575762', 1);
+      c.fillStyle = '#eee';
+      for (let z = runway.z0 + 14; z < runway.z1 - 20; z += 14) c.fillRect(runway.cx - .5, z, 1, 7);
+    }
     c.lineJoin = c.lineCap = 'round';
-    for (const [color, width] of [['#d9d2b8', 11], ['#707078', 8]]) {
+    if (w.roadSurfaces) {
+      for (const r of w.roadSurfaces) paintRect(r, '#d9d2b8');
+      for (const r of w.roadSurfaces) paintRect(r, r.kind === 'dirt' ? '#917551' : '#707078', 1);
+    } else for (const [color, width] of [['#d9d2b8', 11], ['#707078', 8]]) {
       c.strokeStyle = color;
       c.lineWidth = width;
       for (const road of w.roads || empty) {
@@ -1068,8 +1085,11 @@
     var w = G.world;
     if (!w) return null;
     if (TER.cv && TER.world === w && TER.size === (w.size || 600)) return TER.cv;
-    if (!w.roads && TER.tries++ < 120) return null;
-    if (TER.failAt && nowMs() - TER.failAt < 5000) return TER.cv;
+    if (TER.world !== w || TER.size !== (w.size || 600)) {
+      Object.assign(TER, { cv: null, world: w, size: w.size || 600, tries: 0, failAt: 0 });
+    }
+    if (!w.roadSurfaces && !w.roads && TER.tries++ < 120) return null;
+    if (TER.failAt && nowMs() - TER.failAt < 5000) return null;
     try { buildTerrain(); } catch (e) {
       TER.failAt = nowMs();
       if (!TER.warned) {
@@ -1189,11 +1209,15 @@
     c.strokeStyle = 'rgba(0,0,0,.6)';
     c.font = '900 ' + (named ? 20 : 18) + 'px "Microsoft JhengHei","PingFang TC","Noto Sans TC",Arial';
     c.fillStyle = named ? 'rgba(255,255,255,.92)' : 'rgba(255,255,255,.85)';
+    const placed = [];
     for (const z of named ? zones : DIST) {
       if (!z || (named && z.minX == null)) continue;
       const x = ((named ? (z.minX + z.maxX) / 2 : z.x * scale) + ext) * k;
-      const y = ((named ? (z.minZ + z.maxZ) / 2 : z.z * scale) + ext) * k;
+      let y = ((named ? (z.minZ + z.maxZ) / 2 : z.z * scale) + ext) * k;
       const label = zoneZh(z);
+      const halfWidth = c.measureText(label).width / 2 + 3;
+      while (placed.some(p => Math.abs(x - p.x) < halfWidth + p.halfWidth && Math.abs(y - p.y) < 25)) y -= 25;
+      placed.push({ x, y, halfWidth });
       if (named) c.strokeText(label, x, y);
       c.fillText(label, x, y);
     }
