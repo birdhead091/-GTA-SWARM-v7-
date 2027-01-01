@@ -117,15 +117,56 @@ test('failed purchase write does not charge or refill', () => {
   assert.equal(a.G.story.v8.refillAmmo(200), false);
   assert.equal(a.G.state.player.money, 2000);
   assert.equal(a.P.ammo.reserve, reserve);
+  assert.equal(a.G.story.v8.buyOutfit('lucia', 'street', 260).ok, false);
+  assert.equal(a.P.currentOutfit('lucia'), 'casual');
+  assert(!a.G.story.v8.outfitOwned('lucia', 'street'));
+  assert.equal(a.G.state.player.money, 2000);
 });
 
 test('stale campaign cannot buy or reset after another tab saved', () => {
   const { boot } = fixture();
   const a = boot(), b = boot();
   assert(b.G.story.save(true));
-  assert.equal(a.G.story.v8.spend(500, 'weapon'), false);
+  assert.equal(a.G.story.v8.spend(500, 'weapon', () => a.P.giveWeapon('rifle')), false);
+  assert(!a.P.selectWeapon('rifle'));
   assert.equal(a.G.story.reset(), false);
   assert.equal(a.G.state.player.money, 2000);
+});
+
+test('paid rifle and extended magazine persist with cash, failed second write rolls back', () => {
+  const { boot, saves } = fixture();
+  const a = boot();
+  assert(a.G.story.v8.spend(1500, 'weapon', () => a.P.giveWeapon('rifle')));
+  const b = boot();
+  assert(b.P.selectWeapon('rifle'));
+  assert.equal(b.G.state.player.money, 500);
+  const before = new Map(saves), write = b.storage.setItem;
+  b.storage.setItem = (k, v) => { if (k === 'gtaswarm.save') throw Error('quota'); write(k, v); };
+  const buy = () => b.G.story.v8.spend(200, 'weapon', () => b.P.giveAttachment('rifle', 'mag'));
+  assert.equal(buy(), false);
+  assert.equal(b.G.state.player.money, 500);
+  assert(!b.P.hasAttachment('rifle', 'mag'));
+  b.leave();
+  assert.deepEqual(saves, before);
+  b.storage.setItem = write;
+  assert(buy());
+  const c = boot();
+  assert.equal(c.G.state.player.money, 300);
+  assert(c.P.hasAttachment('rifle', 'mag'));
+});
+
+test('legacy gear accepts empty and extended clips and defaults invalid ammo', () => {
+  const { boot, saves } = fixture();
+  saves.set('gtaswarm_arms_v8', JSON.stringify({
+    owned: { rifle: 1 }, att: { rifle: { mag: 1 } }, pool: { pistol: -1 },
+    clips: { pistol: 0, rifle: 44 }
+  }));
+  const { P } = boot();
+  assert.equal(P.ammo.clip, 0);
+  assert.equal(P.ammo.reserve, 120);
+  assert(P.selectWeapon('rifle'));
+  assert.equal(P.ammo.clip, 44);
+  assert.equal(P.ammo.max, 45);
 });
 
 test('new game resets both inventories and ammo but retains permanent attachments', () => {

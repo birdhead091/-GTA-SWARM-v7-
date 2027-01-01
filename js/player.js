@@ -101,7 +101,7 @@
   var useT = 0, useW = null;
   var flaming = false, flameAcc = 0, flameSnd = 0, boltT = 0, scopeAmt = 0, flashBlind = 0, sniperHide = false;
   var reloadPhase = 0, reloadEvt = 0;
-  var saveDirty = false, saveT = 0;
+  var saveDirty = false, saveT = 0, retryOnLeave = false;
 
   var CH = {}, CHL = [], act = null;
   var swimming = false, trav = null;
@@ -1399,16 +1399,66 @@
   // ---------- persistence (own key; story's save still stores outfit seeds via getOutfits) ----------
   var SAVE_KEY = 'gtaswarm_arms_v8';
   function ls() { try { return window.localStorage || null; } catch (e) { return null; } }
-  function saveArms() {
-    var s = ls(); if (!s) return;
-    try {
-      var o = { v: 1, owned: {}, pool: pool, outfits: {}, cur: {}, att: attOwned }, i;
-      for (i = 0; i < WDEFS.length; i++) if (WDEFS[i].owned) o.owned[WDEFS[i].id] = 1;
-      for (i = 0; i < CHL.length; i++) { o.outfits[CHL[i].id] = CHL[i].owned; o.cur[CHL[i].id] = CHL[i].outfits[CHL[i].outfit].id; }
-      s.setItem(SAVE_KEY, JSON.stringify(o));
-    } catch (e) {}
+  let lastArms, generation = 0;
+  function armsData(reset) {
+    const o = { v: 1, generation: generation + Number(reset), owned: {}, clips: {}, pool: {}, outfits: {}, cur: {}, att: attOwned };
+    WDEFS.forEach((w, i) => {
+      const state = reset ? startingWeapons[i] : w;
+      if (state.owned) {
+        o.owned[w.id] = 1;
+        o.clips[w.id] = state.clip;
+      }
+    });
+    for (const k in AMMO) o.pool[k] = reset ? AMMO[k].start : pool[k];
+    for (const ch of CHL) {
+      o.outfits[ch.id] = reset ? [ch.outfits[0].id] : ch.owned;
+      o.cur[ch.id] = ch.outfits[reset ? 0 : ch.outfit].id;
+    }
+    return JSON.stringify(o);
   }
-  P.hasArmsProgress = () => WDEFS.some((w, i) => w.owned !== startingWeapons[i].owned)
+  // Reject stale tabs. If the campaign write fails, restore only our own change.
+  P.commitArms = function (reset, writeCampaign) {
+    const s = ls();
+    if (!s) return false;
+    try {
+      if (s.getItem(SAVE_KEY) !== lastArms) return false;
+      const next = reset || saveDirty || retryOnLeave ? armsData(reset) : lastArms;
+      if (next !== lastArms) s.setItem(SAVE_KEY, next);
+      try { writeCampaign?.(); }
+      catch (e) {
+        if (next !== lastArms && s.getItem(SAVE_KEY) === next) {
+          if (lastArms == null) s.removeItem(SAVE_KEY);
+          else s.setItem(SAVE_KEY, lastArms);
+        }
+        return false;
+      }
+      lastArms = next;
+      if (reset) generation++;
+      saveDirty = retryOnLeave = false;
+      return true;
+    } catch (e) { return false; }
+  };
+  function saveArms() {
+    if (saveDirty || retryOnLeave) retryOnLeave = !P.commitArms(false);
+  }
+  P.tryEquipment = function (grant, save, outfitId) {
+    const ch = outfitId && CH[outfitId];
+    const wardrobe = ch && { owned: ch.owned.slice(), outfit: ch.outfit, outfitSeed: ch.outfitSeed, preview: ch.preview };
+    const weapons = WDEFS.map(({ owned, clip }) => ({ owned, clip }));
+    const reserves = { ...pool }, attachments = JSON.parse(JSON.stringify(attOwned));
+    const dirty = saveDirty, reloading = P.reloading;
+    try { if (grant() !== false && save()) return true; } catch (e) { /* roll back below */ }
+    Object.assign(pool, reserves);
+    if (ch) { Object.assign(ch, wardrobe); applyLook(ch); }
+    attOwned = attachments;
+    WDEFS.forEach((w, i) => { Object.assign(w, weapons[i]); applyAttach(w); });
+    P.reloading = reloading;
+    saveDirty = dirty;
+    syncUnlocked();
+    syncWeapon();
+    return false;
+  };
+  P.hasArmsProgress = () => WDEFS.some((w, i) => w.owned !== startingWeapons[i].owned || (w.owned && w.clip !== startingWeapons[i].clip))
     || Object.keys(AMMO).some(k => pool[k] !== AMMO[k].start)
     || CHL.some(ch => ch.owned.length > 1 || ch.outfit !== 0);
   function resetArms() {
@@ -1427,22 +1477,31 @@
     }
     setWeapon(1, true);
     refreshWheelSlots();
-    saveArms();
   }
   function loadArms() {
     var s = ls(); if (!s) return;
     try {
-      var raw = s.getItem(SAVE_KEY); if (!raw) return;
+      var raw = lastArms = s.getItem(SAVE_KEY); if (!raw) return;
       var o = JSON.parse(raw), i, k;
-      if (o.owned) for (i = 0; i < WDEFS.length; i++) if (o.owned[WDEFS[i].id]) WDEFS[i].owned = true;
-      if (o.pool) for (k in o.pool) if (pool.hasOwnProperty(k) && typeof o.pool[k] === 'number') pool[k] = clamp(o.pool[k] | 0, 0, AMMO[k].cap);
+      if (Number.isSafeInteger(o.generation) && o.generation >= 0) generation = o.generation;
+      const acquired = value => value === 1 || value === true;
+      if (o.owned) for (const w of WDEFS) if (acquired(o.owned[w.id])) w.owned = true;
+      if (o.pool) for (k in o.pool) if (Object.hasOwn(pool, k) && Number.isInteger(o.pool[k]) && o.pool[k] >= 0 && o.pool[k] <= AMMO[k].cap) pool[k] = o.pool[k];
       syncUnlocked();
-      if (o.att && typeof o.att === 'object') for (k in o.att) { var av = o.att[k]; if (ATT_WEAPONS.indexOf(k) < 0 || !av || typeof av !== 'object') continue; for (var ti = 0; ti < ATT_TYPES.length; ti++) if (av[ATT_TYPES[ti]]) (attOwned[k] = attOwned[k] || {})[ATT_TYPES[ti]] = 1; }
-      for (i = 0; i < WDEFS.length; i++) applyAttach(WDEFS[i]);
+      if (o.att && typeof o.att === 'object') for (k in o.att) { var av = o.att[k]; if (ATT_WEAPONS.indexOf(k) < 0 || !av || typeof av !== 'object') continue; for (var ti = 0; ti < ATT_TYPES.length; ti++) if (acquired(av[ATT_TYPES[ti]])) (attOwned[k] = attOwned[k] || {})[ATT_TYPES[ti]] = 1; }
+      for (const w of WDEFS) {
+        applyAttach(w);
+        const clip = o.clips?.[w.id];
+        if (w.owned && Number.isInteger(clip) && clip >= 0 && clip <= w.max) w.clip = clip;
+      }
       for (i = 0; i < CHL.length; i++) {
         var ch = CHL[i], list = o.outfits && o.outfits[ch.id];
-        if (list && list.length) for (var j = 0; j < list.length; j++) if (outfitIndex(ch, list[j]) >= 0 && typeof list[j] === 'string' && ch.owned.indexOf(list[j]) < 0) ch.owned.push(list[j]);
-        var cur = o.cur && o.cur[ch.id]; if (cur) { var ix = outfitIndex(ch, cur); if (ix >= 0) { ch.outfit = ix; ch.outfitSeed = ix; if (ch.owned.indexOf(cur) < 0) ch.owned.push(cur); } }
+        if (Array.isArray(list)) for (const id of list) if (ch.outfits.some(item => item.id === id) && !ch.owned.includes(id)) ch.owned.push(id);
+        const ix = ch.outfits.findIndex(item => item.id === o.cur?.[ch.id]);
+        if (ix >= 0) {
+          ch.outfit = ch.outfitSeed = ix;
+          if (!ch.owned.includes(ch.outfits[ix].id)) ch.owned.push(ch.outfits[ix].id);
+        }
         applyLook(ch);
       }
     } catch (e) {}
@@ -3497,7 +3556,7 @@
         if (!want && flaming) { flaming = false; emit('weaponSfx', { kind: 'flame', id: W.id, on: false }); }
         if (flaming) {
           flameAcc += dt;
-          while (flameAcc >= W.delay && W.clip > 0) { flameAcc -= W.delay; W.clip--; flameTick(W, dt); }
+          while (flameAcc >= W.delay && W.clip > 0) { flameAcc -= W.delay; W.clip--; saveDirty = true; flameTick(W, dt); }
           syncWeapon();
           if (W.clip <= 0) { flaming = false; emit('weaponSfx', { kind: 'flame', id: W.id, on: false }); startReload(); }
         }
@@ -3516,7 +3575,7 @@
             if (poolOf(W) > 0) startReload(); else emit('weaponSfx', { kind: 'dry', id: W.id });
             fireCd = 0.28;
           } else {
-            W.clip--; fireCd = W.delay;
+            W.clip--; saveDirty = true; fireCd = W.delay;
             if (W.kind === 'launcher') fireLauncher(W); else fireGun(W);
             if (W.cls === 'shotgun') pumpT = 0.6;
             syncWeapon();
@@ -3575,7 +3634,7 @@
     }
     act.pos.copy(st.pos); act.yaw = st.yaw;
     if (wheel.open) refreshWheelSlots();
-    if (saveDirty) { saveT -= dt; if (saveT <= 0) { saveT = 2.5; saveDirty = false; saveArms(); } }
+    if (saveDirty) { saveT -= dt; if (saveT <= 0) { saveT = 2.5; saveArms(); saveDirty = false; } }
 
     updateCamera(dt);
     // Swing the arm in chest space so the grip and muzzle stay rigid on handR.
@@ -3681,7 +3740,7 @@
       }
     }
     const controls = [
-      [window,'beforeunload',saveArms],
+      [window,'beforeunload',saveArms], [window,'pagehide',saveArms],
       [window, 'blur', () => { P.rmb = false; }],
       [document, 'mousedown', e => { if (e.button === 2) P.rmb = true; }],
       [document, 'mouseup', e => { if (e.button === 2) P.rmb = false; }],

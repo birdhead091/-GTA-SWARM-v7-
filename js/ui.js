@@ -581,13 +581,15 @@
     if (i === 1) { // 新遊戲
       if ((hasSave() || G.player?.hasArmsProgress?.()) &&
           !window.confirm('確定開始新遊戲？劇情、武器、彈藥與服裝將重設，永久武器附件會保留。')) return;
-      tryOr(() => G.story?.reset?.());
+      if (!tryOr(() => G.story.reset(), false)) {
+        window.alert('無法安全重設存檔，請重新載入或檢查儲存空間。');
+        return;
+      }
       var p = P();
       if (p && hasSaveLoaded) {
         p.money = 0;
         lastMoney = null;
       }
-      try { localStorage.removeItem('gtaswarm.save'); } catch {}
     }
     doStart();
   }
@@ -3042,7 +3044,8 @@
       var ok = false, msg = '';
       if (it.att) {
         if (pl && typeof pl.giveAttachment === 'function') {
-          if (sv.spend(cost, 'weapon')) { var fit = false; try { fit = pl.giveAttachment(it.att.wid, it.att.type); } catch (e) { fit = false; } if (fit) { ok = true; msg = '已裝上：' + it.att.wname + ' ' + it.att.name + '  -$' + cost; } else { addMoneyU(cost); msg = '無法安裝，已退款'; } }
+          ok = sv.spend(cost, 'weapon', () => pl.giveAttachment(it.att.wid, it.att.type));
+          msg = ok ? '已裝上：' + it.att.wname + ' ' + it.att.name + '  -$' + cost : '無法安裝，未扣款';
         } else msg = '附件系統尚未就緒';
       }
       else if (it.ammoAll) { ok = sv.refillAmmo(200); msg = ok ? '彈藥已補滿' : ''; }
@@ -3050,11 +3053,8 @@
       else {
         var w = it.w;
         if (pl && typeof pl.giveWeapon === 'function') {
-          if (sv.spend(cost, 'weapon')) {
-            ok = tryOr(() => pl.giveWeapon(w.id, (w.mag || 12) * (w.owned ? 2 : 3)) !== false, false);
-            if (ok) msg = (w.owned ? '補充彈藥：' : '購買：') + w.name + '  -$' + cost;
-            else { addMoneyU(cost); msg = '購買失敗，已退款'; }
-          }
+          ok = sv.spend(cost, 'weapon', () => pl.giveWeapon(w.id, (w.mag || 12) * (w.owned ? 2 : 3)));
+          msg = ok ? (w.owned ? '補充彈藥：' : '購買：') + w.name + '  -$' + cost : '購買失敗，未扣款';
         } else { msg = '武器系統尚未就緒'; }
       }
       msgEl.textContent = msg || '金額不足'; msgEl.className = 'v8-msg ' + (ok ? 'ok' : 'bad'); render(false);
@@ -3846,11 +3846,8 @@
       if (!wl.length) { phFlash('阿武：「你的錢不夠，或是你已經什麼都有了。」'); return; }
       var w = wl[(Game.u.rand(0, 1) * wl.length) | 0], cost = sv.adj(Math.round(w.price * 1.2));
       if (!G.player || !G.player.giveWeapon) { phFlash('阿武：「貨還沒到。」'); return; }
-      if (!sv.spend(cost, 'weapon')) return;
-      if (!tryOr(() => G.player.giveWeapon(w.id, (w.mag || 12) * 2) !== false, false)) {
-        addMoneyU(cost);
-        return phFlash('配送失敗，已退款');
-      }
+      if (!sv.spend(cost, 'weapon', () => G.player.giveWeapon(w.id, (w.mag || 12) * 2)))
+        return phFlash('配送失敗，未扣款');
       phFlash('阿武送來了 ' + w.name + '  -$' + cost); tagMoney('武器快遞');
     } else if (i === 1) {
       var ids = ['courier', 'jog', 'garbage', 'drone', 'bodyguard', 'fishing'].filter(function (id) { var inf = G.story.getActivities().activities.filter(function (a) { return a.id === id; })[0]; return inf && inf.available; });

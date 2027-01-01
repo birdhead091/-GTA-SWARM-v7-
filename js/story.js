@@ -28,7 +28,7 @@
 
   const story = {
     completed: [], activeMission: null, lockSwitch: false, failed: null, lastChar: 'lucia',
-    outfits: { lucia: 1, jason: 1 }, storyComplete: false
+    outfits: { lucia: 0, jason: 0 }, storyComplete: false
   };
   const stats = { missionsDone: 0, robberies: 0, kills: 0, distanceDriven: 0, timePlayed: 0, wantedMax: 0 };
 
@@ -962,8 +962,21 @@
     if (pl && typeof pl.getOutfits === 'function') { try { var po = pl.getOutfits(); for (var j in po) o[j] = po[j]; } catch (e) {} }
     return o;
   }
+  let lastCampaign;
+  function commitCampaign(raw) {
+    const ls = storage();
+    if (!ls) return false;
+    try {
+      if (ls.getItem(SAVE_KEY) !== lastCampaign) return false;
+      const write = () => raw === null ? ls.removeItem(SAVE_KEY) : ls.setItem(SAVE_KEY, raw);
+      if (G.player?.commitArms) {
+        if (!G.player.commitArms(raw === null, write)) return false;
+      } else write();
+      lastCampaign = raw === null ? ls.getItem(SAVE_KEY) : raw;
+      return true;
+    } catch (e) { return false; }
+  }
   function save(silent) {
-    var ls = storage(); if (!ls) return false;
     var data = {
       v: 1, savedAt: Date.now(), money: P().money || 0, completed: story.completed.slice(), storyComplete: story.storyComplete,
       seenCutscenes: (story.seenCutscenes || []).slice(),
@@ -971,14 +984,14 @@
       v7: { shards: Object.keys(V7.shards).filter(function (k) { return V7.shards[k]; }), bounty: V7.bounty, armor: P().armor || 0 }, v8: v8Save(),
       bank: { cd: BK.cd }
     };
-    try { ls.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) { return false; }
+    try { if (!commitCampaign(JSON.stringify(data))) return false; } catch (e) { return false; }
     emit('gameSaved', { data: data, silent: !!silent });
     return true;
   }
   var loaded = null;
   function load() {
     var ls = storage(); if (!ls) return false;
-    var raw; try { raw = ls.getItem(SAVE_KEY); } catch (e) { return false; }
+    var raw; try { raw = lastCampaign = ls.getItem(SAVE_KEY); } catch (e) { return false; }
     if (!raw) return false;
     var d; try { d = JSON.parse(raw); } catch (e) { return false; }
     if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
@@ -987,7 +1000,11 @@
     story.completed = (Array.isArray(d.completed) ? d.completed : []).filter(function (id) { return !!BY_ID[id]; });
     story.storyComplete = !!d.storyComplete;
     story.seenCutscenes = Array.isArray(d.seenCutscenes) ? d.seenCutscenes.filter(function (x) { return typeof x === 'string'; }) : [];
-    if (d.outfits) for (var k of ["lucia", "jason"]) if (Object.hasOwn(d.outfits, k)) story.outfits[k] = d.outfits[k];
+    for (const k of ['lucia', 'jason']) {
+      const value = d.outfits?.[k];
+      const catalog = G.player?.outfitCatalog?.(k);
+      story.outfits[k] = catalog?.some(o => o.id === value || o.index === value) ? value : G.player?.currentOutfit?.(k) ?? 0;
+    }
     if (d.stats) for (var s in stats) if (typeof d.stats[s] === 'number') stats[s] = d.stats[s];
     if (['lucia', 'jason'].includes(d.current)) story.lastChar = d.current;
     else delete d.current;
@@ -1004,13 +1021,13 @@
     return true;
   }
   function reset() {
-    safe(() => storage()?.removeItem(SAVE_KEY));
+    if (!commitCampaign(null)) return false;
     if (run) cleanupRun(false);
     if (tracer) {
       disposeObj(tracer);
       tracer = null;
     }
-    Object.assign(story, { completed: [], storyComplete: false, failed: null, outfits: { lucia: 1, jason: 1 } });
+    Object.assign(story, { completed: [], storyComplete: false, failed: null, outfits: { lucia: 0, jason: 0 } });
 
     ++cut.token;
     cut.busy = cut.openPending = false;
@@ -1856,11 +1873,17 @@
   // 聲望高 → 折扣；聲望低 → 漲價
   function priceMul() { var r = rep(); return r >= 60 ? 0.85 : r >= 25 ? 0.93 : r <= -60 ? 1.3 : r <= -25 ? 1.15 : 1; }
   function adj(n) { return Math.max(1, Math.round(n * priceMul())); }
-  function spend(n, label) {
+  function spend(n, label, grant) {
     n = Math.round(n);
     if (!Number.isSafeInteger(n) || n < 0) return false;
     if ((P().money || 0) < n) { feed('金額不足（需要 $' + n + '）'); return false; }
-    addMoney(-n); if (label) emit('shopPurchase', { item: label, cost: n }); return true;
+    addMoney(-n);
+    if (grant) {
+      const ok = G.player?.tryEquipment ? G.player.tryEquipment(grant, () => save(true)) : safe(grant) != null;
+      if (!ok) { addMoney(n); feed('購買失敗，請重新載入或檢查儲存空間'); return false; }
+    }
+    if (label) emit('shopPurchase', { item: label, cost: n });
+    return true;
   }
   function invCount(id) { return Object.hasOwn(V8.inv, id) ? V8.inv[id] : 0; }
   function addItem(id, n = 1) { if (!Object.hasOwn(ITEMS, id) || !Number.isSafeInteger(n) || !n) return false; V8.inv[id] = Math.max(0, invCount(id) + n); emit('inventoryChanged', { id: id, count: V8.inv[id] }); return true; }
@@ -1934,20 +1957,27 @@
     addMoney(-cost);
     if (!V8.owned[ch]) V8.owned[ch] = [];
     V8.owned[ch].push(id);
-    wearOutfit(ch, id);
+    const previous = story.outfits[ch];
+    const wear = () => wearOutfit(ch, id);
+    if (G.player?.tryEquipment) {
+      if (!G.player.tryEquipment(wear, () => save(true), ch)) {
+        V8.owned[ch].pop();
+        story.outfits[ch] = previous;
+        addMoney(cost);
+        return { ok: false, msg: '無法儲存，未扣款' };
+      }
+    } else { wear(); save(true); }
     emit('shopPurchase', { item: 'outfit', cost: cost, outfit: id });
     feed(charName(ch) + '買下並換上新衣服  -$' + cost);
-    save(true);
     return { ok: true, cost: cost, msg: '購買完成  -$' + cost };
   }
   function refillAmmo(price) {
     var cost = adj(price == null ? 200 : price);
-    if (!spend(cost, 'ammo')) return false;
     var pl = G.player;
-    if (pl) {
+    if (!spend(cost, 'ammo', () => pl?.refillAmmo?.() !== false)) return false;
+    if (pl && !pl.tryEquipment) {
       // Legacy player builds unlock these with the ammunition bundle.
       if (!pl.weaponList) for (const id of ['smg', 'shotgun']) safe(() => pl.unlockWeapon?.(id));
-      if (typeof pl.refillAmmo === 'function') { try { pl.refillAmmo(); } catch (e) {} }
       var ws = pl.weapons;
       if (ws && ws.length) for (var i = 0; i < ws.length; i++) if (ws[i] && ws[i].max != null) ws[i].clip = ws[i].max;
       if (pl.weapon && pl.weapon.max != null) pl.weapon.clip = pl.weapon.max;
