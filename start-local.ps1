@@ -1,67 +1,37 @@
 ﻿$ErrorActionPreference = 'Stop'
-$Root = $PSScriptRoot
+$root = $PSScriptRoot
+$env:SWARM_HOST = '127.0.0.1'
+$env:PORT = '18110'
+$url = "http://127.0.0.1:$env:PORT/"
+$node = (Get-Command node.exe).Source
+if ([int](& $node -p 'parseInt(process.versions.node)') -lt 22) { throw 'Node.js 22+ required' }
 
-foreach ($file in 'index.html', 'css/style.css', 'lib/three.min.js', 'lib/RGBELoader.js', 'js/core.js', 'js/cutscene.js', 'js/main.js') {
-  if (-not (Test-Path -LiteralPath (Join-Path $Root $file) -PathType Leaf)) {
-    throw "Missing game file: $file"
-  }
-}
-
-$python = Get-Command python -ErrorAction SilentlyContinue
-if (-not $python) {
-  Write-Host '錯誤：找不到 Python。請先安裝 Python 3 並將 python 加入 PATH，再重新執行。' -ForegroundColor Red
-  exit 1
-}
-
-$port = $null
-foreach ($p in 8080..8099) {
-  $listener = $null
+function Test-GameReady {
   try {
-    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $p)
-    $listener.Start()
-    $port = $p
-    break
-  } catch {
-  } finally {
-    if ($listener) { $listener.Stop() }
-  }
+    if ((Invoke-RestMethod ($url + 'health') -TimeoutSec 2).ok -ne $true) { return $false }
+    foreach ($file in 'index.html','js/main.js','js/net.js','js/story.js') {
+      $response = Invoke-WebRequest ($url + $file) -UseBasicParsing -TimeoutSec 2
+      if ((Get-FileHash -InputStream $response.RawContentStream).Hash -ne (Get-FileHash -LiteralPath (Join-Path $root $file)).Hash) { return $false }
+    }
+    return $true
+  } catch { return $false }
 }
-if (-not $port) {
-  Write-Host '錯誤：找不到可用的 TCP 連接埠（8080–8099）。' -ForegroundColor Red
-  exit 1
+if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains [int]$env:PORT) {
+  if (Test-GameReady) { Start-Process $url; exit 0 }
 }
-
-# shortcut: port probe and python bind are separate; a port taken in between requires a rerun.
-$server = Start-Process -FilePath $python.Source -ArgumentList @('-m', 'http.server', "$port", '--bind', '127.0.0.1') -WorkingDirectory $Root -PassThru -WindowStyle Hidden
+$server = Start-Process $node -ArgumentList 'server.js' -WorkingDirectory $root -PassThru -WindowStyle Hidden
 try {
-  $ready = $false
-  for ($i = 0; $i -lt 50 -and -not $server.HasExited; $i++) {
-    $client = $null
-    try {
-      $client = [System.Net.Sockets.TcpClient]::new()
-      $client.Connect('127.0.0.1', $port)
-      $ready = $true
-      break
-    } catch {
-      Start-Sleep -Milliseconds 100
-    } finally {
-      if ($client) { $client.Close() }
+  for ($i=0; $i -lt 40; $i++) {
+    Start-Sleep -Milliseconds 200
+    if ($server.HasExited) { throw "Cannot start game on $url (port busy or server error)" }
+    if ((Test-GameReady) -and !$server.HasExited) {
+      Write-Host "Game at $url - Ctrl+C to stop"
+      Start-Process $url
+      Wait-Process -Id $server.Id
+      exit 0
     }
   }
-  if (-not $ready) {
-    Write-Host '錯誤：本機伺服器啟動失敗，請確認 Python 可正常執行。' -ForegroundColor Red
-    exit 1
-  }
-
-  Write-Host ''
-  Write-Host 'GTA-SWARM VI 本機伺服器已啟動'
-  Write-Host ('網址：http://127.0.0.1:{0}/' -f $port) -ForegroundColor Cyan
-  Write-Host '停止：在此視窗按 Ctrl+C'
-  Write-Host ('目錄：{0}' -f $Root)
-  Write-Host ''
-
-  Start-Process ('http://127.0.0.1:{0}/' -f $port)
-  Wait-Process -Id $server.Id -ErrorAction SilentlyContinue
+  throw "Game failed readiness check at $url"
 } finally {
-  if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+  if (!$server.HasExited) { $server.Kill() }
 }
