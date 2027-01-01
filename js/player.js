@@ -3095,6 +3095,20 @@
     else a = mixA(K.fol, K.rest, smooth((u - 0.62) / 0.38));
     T.armRx = a[0]; T.armRz = a[1]; T.elbowR = a[2]; T.twist = a[3]; T.lean = a[4]; T.armLx = a[5]; T.armLz = a[6]; T.elbowL = a[7]; T.headX = a[8];
   }
+  function facingBankCounter(st) {
+    const id = G.state.interior, world = G.world;
+    if (!id || !world?.interiors?.some(it => it.id === id && it.kind === 'bank')) return false;
+    v1.copy(st.pos).y += 1;
+    v2.set(Math.sin(st.yaw), 0, Math.cos(st.yaw));
+    // Interior colliders are appended after the city. Only probe long, low fixtures.
+    for (let i = world.colliders.length - 1; i >= 0; i--) {
+      const c = world.colliders[i];
+      if (!c.interior) break;
+      if (c.interior !== id || c.kind !== 'prop' || c.h > 1.6 || Math.max(c.maxX - c.minX, c.maxZ - c.minZ) < 3) continue;
+      if (rayBox(v1, v2, c, 1.9) >= 0) return true;
+    }
+    return false;
+  }
   function poseActive(ch, dt, speed, airborne, st, now) {
     var T = ch.T, W = WDEFS[wIndex], gunLike = W.kind === 'gun' || W.kind === 'launcher' || W.kind === 'flame';
     var run = clamp(speed / SPRINT, 0, 1);
@@ -3169,6 +3183,10 @@
         if (W.cls === 'sniper' || W.cls === 'rifle' || W.cls === 'rocket') T.twist = 0.2;
         if (!moving) { T.legLx = -0.12; T.legRx = 0.1; T.hipYaw = 0.1; }
       } else if (!airborne) {
+        if (W.cls === 'rifle' && !cover.on && facingBankCounter(st)) {
+          T.armRx = -0.15; T.elbowR = -2.36; T.armRz = -0.12;
+          return true;
+        }
         T.armRx = moving ? T.armRx * 0.4 - 0.45 : -0.55; T.elbowR = -0.6; T.armRz = -0.12;
         if (W.kind !== 'gun' || W.cls === 'rifle' || W.cls === 'shotgun' || W.cls === 'sniper') { T.armLx = -0.55; T.elbowL = -0.9; T.armLz = -0.25; }
       }
@@ -3537,7 +3555,7 @@
       }
 
       // animate
-      poseActive(act, dt, speed, airborne, st, now);
+      const counterGrip = poseActive(act, dt, speed, airborne, st, now);
       if (cover.amt > 0.01 && !airborne && !swimming && !trav) coverPose(act);
       applyPose(act, dt);
       if (swimming && !trav) {
@@ -3548,7 +3566,7 @@
       }
       placeRoot(act, st.pos.x, st.pos.y, st.pos.z, st.yaw);
       var showGun = !swimming && !trav && !(phoneOpen && !P.aiming);
-      var ikWant = showGun && (W.kind === 'gun' || W.kind === 'launcher' || W.kind === 'flame') && (P.aiming || shotRecent > 0) && !P.reloading && !P.dead;
+      var ikWant = showGun && (W.kind === 'gun' || W.kind === 'launcher' || W.kind === 'flame') && (counterGrip || P.aiming || shotRecent > 0) && !P.reloading && !P.dead;
 
       updateWeaponVis(showGun, dt, now);
       act.phone.visible = phoneOpen && !swimming && !trav && !P.aiming;
