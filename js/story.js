@@ -151,7 +151,8 @@
     if (i >= 0) arr.splice(i, 1);
   }
   const hasPed = p => !!(p && (S().peds || []).includes(p));
-  const mkPed = (x, z) => safe(() => G.ai?.spawnPed?.(x, z, false));
+  const mkPed = (x, z, storyRole, anchor, range) =>
+    safe(() => G.ai?.spawnPed?.(x, z, false, { storyRole, anchor, range }));
   const clearClerks = () => shops.forEach(s => {
     if (s.clerk?.alive) rmEnt('peds', s.clerk);
     s.clerk = null;
@@ -184,7 +185,7 @@
         if (now() - s.clerkDeadAt > 20 && now() > s.cooldownUntil - ROB_CD + 25) s.clerk = null;
       }
       if (!s.clerk && dd < 6400 && dd > 9) {
-        const p = mkPed(c.x, c.z);
+        const p = mkPed(c.x, c.z, 'clerk');
         if (p) {
           Object.assign(p, { role: 'clerk', shop: s.def?.id });
           Object.assign(s, { clerk: p, clerkDeadAt: 0 });
@@ -215,7 +216,7 @@
         x = cx + Math.sin(a) * 3;
         z = cz + Math.cos(a) * 3;
       }
-      const p = mkPed(x, z);
+      const p = mkPed(x, z, 'gang', {x: cx, z: cz}, r * 1.25);
       if (!p) continue;
       Object.assign(p, { role: 'gang', hp: 60, shootT: rand(1.5, 3), isGang: true });
       tintPed(p, 0x2a8a3a);
@@ -287,9 +288,9 @@
     for (const p of arr) if (p.alive) rmEnt('peds', p);
     arr.length = 0;
   };
-  function spawnCrew(x, z) {
+  function spawnCrew(x, z, anchor) {
     [0xd94f70, 0x3a6fd9].forEach((col, i) => {
-      const p = mkPed(x + (i ? 1.2 : -1.2), z + 1);
+      const p = mkPed(x + (i ? 1.2 : -1.2), z + 1, 'crew', anchor, 8);
       if (p) {
         p.role = 'crew';
         tintPed(p, col);
@@ -463,13 +464,14 @@
   const homeDoor = () => houseFor('lucia').door;
   const gotoStep = (label, r, pos, { foot, enter, fail } = {}) => ({
     label, type: 'goto', r, pos, enter, fail, info: distInfo,
-    check: ({ target }) => !target || ((!foot || onFoot()) && within(target, r))
+    check: ({ target, data }) => !data?.missingCrew && (!target || ((!foot || onFoot()) && within(target, r)))
   });
   const areaStep = (label, r, key, type, dx, dz, setup) => gotoStep(label, r, c => c.data[key], {
+    fail: c => c.data.missingCrew && '無法生成夥伴',
     enter({ data }) {
       const sp = spawnPt('player');
       data[key] = landIn(type, sp.x + (typeof dx === 'function' ? dx() : dx), sp.z + dz);
-      setup?.(data[key]);
+      data.missingCrew = setup?.(data[key]) === false && !!G.ai?.spawnPed;
     }
   });
   const vehStep = (label, enter, { any, exact, info } = {}) => ({
@@ -482,10 +484,12 @@
     enter: c => {
       say(lines);
       spawnGang(n, c.data[key].x, c.data[key].z, r);
+      c.data.missingEnemies = !!G.ai?.spawnPed && gangAlive() < n;
       c.data.started = now();
     },
     pos: () => gang.find(x => x.alive)?.pos || null,
-    check: c => now() - c.data.started > 1 && gangAlive() === 0,
+    fail: c => c.data.missingEnemies && '無法生成敵人',
+    check: c => !c.data.missingEnemies && now() - c.data.started > 1 && gangAlive() === 0,
     info: () => '剩 ' + gangAlive() + ' 人'
   });
   const escapeStep = (label, enter, o = {}) => ({
@@ -608,7 +612,7 @@
     mission('big_score', '大案子', 'lucia', 5000,
       [['Luna', '人馬在倉庫集合。傑斯開車，我負責講話。'], ['Jace', '妳總是在講話。'], ['Luna', '而且每次都有用。']],
       [['Jace', '我們辦到了。我們真的辦到了。'], ['Luna', '別大聲說出來。永遠別。']], [
-        areaStep('到倉庫與夥伴會合', 8, 'ware', 'industrial', 90, -140, q => spawnCrew(q.x + 3, q.z + 3)),
+        areaStep('到倉庫與夥伴會合', 8, 'ware', 'industrial', 90, -140, q => { spawnCrew(q.x + 3, q.z + 3, q); return crew.length === 2; }),
         {
           label: '切換到另一位角色（按 C）', type: 'switch', pos: () => null, check: c => c.data.switched,
           enter: c => {
@@ -1728,8 +1732,9 @@
     var o = { kind: 'job', stage: 'pickup', pick: pick, dest: null, ped: null, limit: 0, left: 0, base: 0, offFoot: 0, pickT: 120,
       cleanup: function () { if (o.ped && o.ped.alive) removePed(o.ped); o.ped = null; } };
     if (id === 'taxi' || id === 'ambulance') {
-      var ped = mkPed(pick.x + 2.5, pick.z + 2.5);
-      if (ped) { ped.role = 'fare'; o.ped = ped; }
+      var ped = mkPed(pick.x + 2.5, pick.z + 2.5, 'fare', pick, 4);
+      if (!ped) { feed('無法生成接送對象'); return false; }
+      ped.role = 'fare'; o.ped = ped;
     }
     beginAct(def, o);
     actBanner(def.title, id === 'delivery' ? '前往取件點拿包裹' : id === 'ambulance' ? '前往現場接送傷患' : '前往接乘客', '#ffd23c');
@@ -1740,7 +1745,7 @@
     if (o.stage === 'pickup') {
       o.pickT -= dt; a.timer = o.pickT; a.timerMode = 'left';
       setBeam('act', o.pick, 0xffd23c, 1); setActObj(o.pick.x, o.pick.z, '接' + who);
-      if (o.ped) { if (!o.ped.alive) { endAct(false, who + '出事了'); return; } pinPed(o.ped, o.pick.x + 2.5, o.pick.z + 2.5, pp.x, pp.z); }
+      if (o.ped) { if (!o.ped.alive) { endAct(false, who + '出事了'); return; } pinPed(o.ped, o.ped.pos.x, o.ped.pos.z, pp.x, pp.z); }
       a.text = '前往' + (id === 'delivery' ? '取件點' : '接' + who + '的地點'); a.progress = '';
       var dd = d2(pp.x, pp.z, o.pick.x, o.pick.z), slow = !v || Math.abs(v.speed || 0) < 9;
       if (o.pickT <= 0) { endAct(false, '來不及趕到'); return; }
@@ -1782,7 +1787,7 @@
       if (!c) c = { x: pp.x + 80, z: pp.z };
       o = { kind: 'fight', center: c, total: 0, left: 150, cleanup: function () { clearGang(); } };
       beginAct(def, o); spawnGang(6, c.x, c.z, 6); o.total = gang.length;
-      if (!o.total) { endAct(false, '無法生成目標'); return false; }
+      if (o.total < 6) { endAct(false, '無法生成目標'); return false; }
       actBanner(def.title, '擊倒街頭歹徒 ×' + o.total, '#ff5a5a');
     } else {
       o = { kind: 'fight', center: { x: pp.x, z: pp.z }, wave: 0, waves: [4, 6, 8], pause: 2.5, total: 0, cleanup: function () { clearGang(); } };
@@ -1810,7 +1815,7 @@
           if (o.wave > 0) { addMoney(400); feed('第 ' + o.wave + ' 波完成 +$400'); }
           var n = o.waves[o.wave]; o.wave++; o.pause = 3.5; clearGang();
           spawnGang(n, o.center.x, o.center.z, 24); o.total = gang.length;
-          if (!o.total) { endAct(false, '無法生成敵人'); return; }
+          if (o.total < n) { endAct(false, '無法生成敵人'); return; }
           actBanner('第 ' + o.wave + ' 波', '敵人 ×' + o.total, '#ff5a5a');
         }
       } else { a.text = '擊倒所有敵人'; a.progress = '第 ' + o.wave + '/' + o.waves.length + ' 波 · 剩餘 ' + alive; o.pause = 3.5; }
@@ -2042,7 +2047,7 @@
   function runSteps(o, dt) {
     var s = o.steps[o.si]; if (!s) return 'done';
     var a = o.pub, pp = pPos();
-    if (!o.started[o.si]) { o.started[o.si] = true; if (s.onStart) s.onStart(o); if (s.banner) actBanner(s.banner[0], s.banner[1], '#ffd23c'); }
+    if (!o.started[o.si]) { o.started[o.si] = true; if (s.onStart) s.onStart(o); if (ACT !== o) return; if (s.banner) actBanner(s.banner[0], s.banner[1], '#ffd23c'); }
     if (s.x != null) { setBeam('act', s, s.color || 0xffd23c, 1); setActObj(s.x, s.z, s.label); } else { setBeam('act', null); setActObj(null); }
     a.text = s.text || s.label || ''; a.progress = (o.si + 1) + '/' + o.steps.length;
     var done = false;
@@ -2136,7 +2141,7 @@
     o.steps = [
       { label: '與線人接頭', x: a1.x, z: a1.z, r: 6, hold: 4, foot: true, text: '假裝交易，取得信任（別惹到警察）' },
       { label: '潛入幫派據點', x: a2.x, z: a2.z, r: 8, key: true, text: '偷拍幫派交易',
-        onStart: function () { spawnGang(3, a2.x, a2.z, 10); }, onDone: function () { emit('photoRequest', { reason: 'evidence' }); clearGang(); addRep(5, '臥底'); } },
+        onStart: function () { spawnGang(3, a2.x, a2.z, 10); if (gangAlive() < 3) endAct(false, '無法生成敵人'); }, onDone: function () { emit('photoRequest', { reason: 'evidence' }); clearGang(); addRep(5, '臥底'); } },
       { label: '把證據交給警方', x: a3.x, z: a3.z, r: 6, hold: 3, foot: true, text: '把證據交給接應的警探' }
     ];
     actBanner(def.title, '別被識破：通緝 2 星以上任務失敗', '#4fa3ff'); return true;
@@ -2224,7 +2229,7 @@
       if (o.fighter && !o.fighter.alive) { if (o.round >= o.rounds) { endAct(true, '三連勝！', 1800); addRep(2, '拳擊'); return; } addMoney(150); feed('第 ' + o.round + ' 回合獲勝 +$150'); removePed(o.fighter); o.fighter = null; o.pause = 3; }
       o.pause -= dt; a.text = '下一位對手準備中…'; a.progress = '第 ' + o.round + '/' + o.rounds + ' 回合';
       if (o.pause <= 0) {
-        var ang = rand(0, 6.283), x = pp.x + Math.sin(ang) * 6, z = pp.z + Math.cos(ang) * 6, p = mkPed(x, z);
+        var ang = rand(0, 6.283), x = pp.x + Math.sin(ang) * 6, z = pp.z + Math.cos(ang) * 6, p = mkPed(x, z, 'boxer', pp, 8);
         if (!p) { endAct(false, '無法生成對手'); return; }
         p.role = 'boxer'; p.hp = 55 + o.round * 15; o.round++; o.fighter = p; o.cd = 1; tintPed(p, 0xd23b2a);
         (function (ped) { var orig = ped.takeHit; ped.takeHit = function (dmg, src) { var w0 = wanted(); orig.call(ped, dmg, src); setWanted(w0); if (ped.alive) { ped.state = 'walk'; ped.fleeT = 0; ped.panic = false; } }; })(p);
@@ -2245,7 +2250,7 @@
   V8ACT.bodyguard = { start: function (def) {
     var pp = pPos(), a1 = sidewalkNear(60, 110, pp), a2 = a1 && sidewalkNear(60, 110, a1), a3 = a2 && sidewalkNear(60, 110, a2);
     if (!a3) return false;
-    var vip = mkPed(pp.x + 2, pp.z + 2); if (!vip) { feed('找不到 VIP'); return false; }
+    var vip = mkPed(pp.x + 2, pp.z + 2, 'vip', pp, 5); if (!vip) { feed('找不到 VIP'); return false; }
     vip.role = 'vip'; vip.hp = 120;
     v8Act(def, 'vip', { vip: vip, wps: [a1, a2, a3], wi: 0, ambush: false, farT: 0, upd: updVip, limit: 360, left: 360, vx: pp.x + 2, vz: pp.z + 2,
       cleanup: function () { if (vip && vip.alive) removePed(vip); clearGang(); } });
@@ -2264,7 +2269,7 @@
       if (d < 3) {
         o.wi++;
         if (o.wi >= o.wps.length) { endAct(true, 'VIP 平安抵達', 1600 + Math.round(vip.hp) * 2); addRep(4, '護送'); return; }
-        if (o.wi === 2 && !o.ambush) { o.ambush = true; spawnGang(3, o.vx, o.vz, 16); actBanner('埋伏！', '幫派分子出現了', '#ff5a5a'); }
+        if (o.wi === 2 && !o.ambush) { o.ambush = true; spawnGang(3, o.vx, o.vz, 16); if (gangAlive() < 3) { endAct(false, '無法生成敵人'); return; } actBanner('埋伏！', '幫派分子出現了', '#ff5a5a'); }
         return;
       }
       var sp = 1.9 * dt; o.vx += dx / d * sp; o.vz += dz / d * sp; vip.yaw = Math.atan2(dx, dz);

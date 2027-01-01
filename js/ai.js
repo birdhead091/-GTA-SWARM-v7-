@@ -130,7 +130,7 @@
   }
   // world.js draws 80 m slabs with 6 m perimeter paving. Its audio surfaceAt
   // and randomSidewalkPoint fallback are not guarantees of walkable pavement.
-  // Keep centre-safe strips in small cells, including the named local shoulders.
+  // Keep centre-safe strips in small cells, excluding unpaved shoulder centre lines.
   let walkWorld, walkCells;
   const FOOT = 0.46;
   function walkKey(x, z) { return (x >> 5) * 64 + (z >> 5); }
@@ -164,12 +164,6 @@
     strip(260, 360, 310, 368);
     strip(300, -368, w.shoreX, -360);
     strip(-345, -425, 300, -411);
-    // Clip local sidewalk centre lines before the square road end caps.
-    for (const s of w.sidewalkSegs || []) {
-      if (s.z0 === 398.6 || s.z0 === 411.4) strip(-295, s.z0 - 1, 245, s.z0 + 1);
-      if (s.z0 === -397.6) strip(-244, s.z0 - 1, 244, s.z0 + 1);
-      if (s.x0 === -405.2) strip(s.x0 - 1, s.z0, s.x0 + 1, s.z1);
-    }
   }
   function walksAt(x, z) {
     if (!Game.world || !Game.world.blocks) return null;
@@ -189,20 +183,17 @@
     return found;
   }
   function clearFoot(x, z) {
-    // The canal cuts both a city slab and the port quay. Other water
-    // boundaries lie outside the inset strips (except the swamp ponds).
+    // flatW drops whole 2 m cells by their centres. The quay starts at
+    // -345, so its cut extends one metre beyond both canal boundaries.
     if (!inWorld(x, z) || Game.world.collide(x, z, FOOT) || isWater(x, z)) return false;
-    if (x < -360 || (z < -290 && x > -114 && x < -86)) {
-      for (const dx of [-FOOT, FOOT]) for (const dz of [-FOOT, FOOT])
-        if (isWater(x + dx, z + dz)) return false;
-    }
+    if (z < -291 + FOOT && x > -113 - FOOT && x < -87 + FOOT) return false;
     return true;
   }
   function walkable(x, z) { return !!walkAt(x, z) && clearFoot(x, z); }
   function findSpawnPoint(minD, maxD) {
     const pp = ppos();
     for (let i = 0; i < 32; i++) {
-      const a = Math.random() * Math.PI * 2, d = rand(minD, maxD);
+      const a = Math.random() * Math.PI * 2, d = i < 12 ? rand(minD, maxD) : maxD;
       const px = pp.x + Math.sin(a) * d, pz = pp.z + Math.cos(a) * d;
       const list = walksAt(px, pz);
       if (!list) continue;
@@ -1414,40 +1405,56 @@
     initSocial(p); p.homeX = x; p.homeZ = z; p.swimmer = false; p.amphib = false; p.swimming = false; p.comFight = false; p.pt = 0; p.fidT = undefined;
     if (kind === 'swim' && zone === 'beach' && x >= 310 && z > -358 && z < 440 && Math.random() < 0.4) { p.swimmer = true; p.amphib = true; p.speed = rand(0.9, 1.3); }
     p.radius = 0.4; p.walkStrip = null; p.walkDir = Math.random() < 0.5 ? -1 : 1;
-    p.detour = 0;
+    p.detour = 0; p.crossing = null;
     pickWanderTarget(p);
+  }
+
+  // Scripted encounters can take place off the street (including on piers).
+  // Preserve the requested formation first. Search locally, within the
+  // interaction radius, when a wall, another actor or water blocks a slot.
+  function storySpot(x, z, opts) {
+    const w = Game.world, { anchor, range } = opts;
+    if (opts.storyRole === 'clerk')
+      return w.shops.some(s => s.counter && s.counter.x === x && s.counter.z === z) ? {x,z} : null;
+    if (!anchor || !Number.isFinite(range)) return null;
+    function free(px, pz) {
+      return dist2(px, pz, anchor.x, anchor.z) < range * range &&
+        inWorld(px, pz) && !w.collide(px, pz, FOOT) && !isWater(px, pz) &&
+        !isWater(px - FOOT, pz) && !isWater(px + FOOT, pz) &&
+        !isWater(px, pz - FOOT) && !isWater(px, pz + FOOT) &&
+        !S.peds.some(p => p && p.pos && dist2(px, pz, p.pos.x, p.pos.z) < 0.81);
+    }
+    if (free(x, z)) return {x, z};
+    const a = Math.atan2(z - anchor.z, x - anchor.x);
+    for (const r of [1, 2, 3, 5, 8, 12, 18, 24, 30]) {
+      for (let i = 0; i < 16; i++) {
+        const angle = a + Math.PI + i * Math.PI / 8;
+        const px = x + Math.cos(angle) * r, pz = z + Math.sin(angle) * r;
+        if (free(px, pz)) return {x: px, z: pz};
+      }
+    }
+    return null;
   }
 
   function spawnPed(x, z, beach, opts) {
     const w = Game.world;
-    if (!w || !w.blocks || walkable(x, z)) return makePed(x, z, beach, opts);
-    // story.js assigns the role synchronously after spawn. Clerks must
-    // coincide with their counter; other requests use nearby clear paving.
-    if (beach === false && !opts && w.shops && w.shops.some(s => s.counter && s.counter.x === x && s.counter.z === z))
-      return makePed(x, z, beach, opts);
-    const mission = beach === false && !opts;
-    let best = null, limit = mission ? 64 * 64 : 24 * 24;
-    function consider(px, pz) {
-      const d = dist2(x, z, px, pz);
-      if (d < limit && clearFoot(px, pz) &&
-          !S.peds.some(p => p && p.pos && dist2(px, pz, p.pos.x, p.pos.z) < 0.64)) {
-        best = {x: px, z: pz}; limit = d;
-      }
+    if (!w || !w.blocks) return makePed(x, z, beach, opts);
+    if (opts && ['clerk', 'crew', 'gang', 'boxer', 'vip', 'fare'].includes(opts.storyRole)) {
+      const spot = storySpot(x, z, opts);
+      if (!spot) return null;
+      const p = makePed(spot.x, spot.z, beach, opts);
+      p.role = opts.storyRole;
+      return p;
     }
-    const reach = mission ? 2 : 1;
-    for (let i = -reach; i <= reach; i++) for (let j = -reach; j <= reach; j++) {
+    if (walkable(x, z)) return makePed(x, z, beach, opts);
+    let best = null, limit = 24 * 24;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
       const list = walksAt(x + i * 32, z + j * 32);
       if (!list) continue;
       for (const s of list) {
         const px = clamp(x, s.x0, s.x1), pz = clamp(z, s.z0, s.z1);
-        consider(px, pz);
-        if (mission) {
-          // A bin or another crew member may occupy the nearest curb.
-          for (const offset of [-2, 2]) {
-            if (s.vertical) consider((s.x0 + s.x1) / 2, clamp(pz + offset, s.z0, s.z1));
-            else consider(clamp(px + offset, s.x0, s.x1), (s.z0 + s.z1) / 2);
-          }
-        }
+        const d = dist2(x, z, px, pz);
+        if (d < limit && clearFoot(px, pz)) { best = {x: px, z: pz}; limit = d; }
       }
     }
     return best && makePed(best.x, best.z, beach, opts);
@@ -1575,7 +1582,20 @@
             break;
           }
         }
-        if (!ok) { p.walkDir *= -1; break; }
+        // In a narrow recess the available exit may point directly back
+        // or be too short for the usual lookahead. Probe a small fan.
+        if (!ok) {
+          for (let k = 0; k < 16; k++) {
+            const a = Math.atan2(-dz, -dx) + (k & 1 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
+            vx = Math.cos(a); vz = Math.sin(a);
+            if (!canStep(p, x + vx * step, z + vz * step)) continue;
+            p.detourX = vx; p.detourZ = vz; p.detour = 0.9 - step;
+            ok = true;
+            break;
+          }
+          p.walkDir *= -1;
+          if (!ok) break;
+        }
       }
       p.pos.x += vx * step; p.pos.z += vz * step;
       left -= step; moved += step;
@@ -1820,7 +1840,11 @@
       if (p.state === 'walk' && p.filmT <= 0 && p.mode !== 'vendor') filmCheck(p, 0.25);
     }
     var st = p.state;
-    if (st === 'flee') updateFlee(p, dt);
+    if (p.crossing) {
+      if (p.comp && ((p.comp.t -= dt) <= 0 || plr().alive === false)) endCompanion(p, false);
+      crossStreet(p, dt);
+    }
+    else if (st === 'flee') updateFlee(p, dt);
     else if (st === 'fight') updateFight(p, dt);
     else if (st === 'hostile') updateHostile(p, dt);
     else if (st === 'cower') updateCower(p, dt);
@@ -3504,12 +3528,74 @@
     p.comp = null; p.persist = false; p.comFight = false; p.mode = 'normal'; p.baseMode = 'normal'; p.state = 'walk'; pickWanderTarget(p);
     if (thanks && p.alive) { startReact(p, 'wave', 2); feed(p.name + '：「今天謝謝你，下次再見！」'); }
   }
+  // Only an accepted invitation can start a crossing. Validate a short
+  // curb-to-curb route once, including its approach, before leaving paving.
+  function planCrossing(p, pp) {
+    const x = p.pos.x, z = p.pos.z;
+    for (const acrossX of [true, false]) {
+      const u = acrossX ? x : z, v = acrossX ? z : x;
+      const target = acrossX ? pp.x : pp.z;
+      const road = acrossX && u > 275 ? 300 : Math.floor(u / 100) * 100 + 50;
+      const dir = Math.sign(road - u), gap = Math.abs(road - u);
+      if (gap < 10 + FOOT || gap > 16 || (target - road) * dir < 10 ||
+          road < -350 || road > (acrossX ? 300 : 350)) continue;
+      const junction = !acrossX && v > 275 ? 300 : Math.floor(v / 100) * 100 + 50;
+      const stripe = junction + Math.sign(v - junction) * 13;
+      const end = road + dir * 12;
+      const lanes = Math.abs(stripe - v) <= 10 ? [stripe, v, v + 1, v - 1] : [v, v + 1, v - 1];
+      for (const lane of lanes) {
+        const ax = acrossX ? u : lane, az = acrossX ? lane : u;
+        const bx = acrossX ? end : lane, bz = acrossX ? lane : end;
+        if (!walkable(ax, az) || !walkable(bx, bz)) continue;
+        let safe = true;
+        for (let i = 1, n = Math.ceil(Math.abs(v - lane) / 0.3); i < n; i++) {
+          if (!walkable(x + (ax - x) * i / n, z + (az - z) * i / n)) { safe = false; break; }
+        }
+        if (!safe) continue;
+        for (let d = 0; d < gap + 12; d += 0.3) {
+          if (!clearFoot(ax + (acrossX ? dir * d : 0), az + (acrossX ? 0 : dir * d))) { safe = false; break; }
+        }
+        if (safe) return {ax, az, bx, bz, approach: true};
+      }
+    }
+    return null;
+  }
+  function crossStreet(p, dt) {
+    const c = p.crossing;
+    if (c.approach && !p.comp) { p.crossing = null; pickWanderTarget(p); return; }
+    const tx = c.approach ? c.ax : c.bx, tz = c.approach ? c.az : c.bz;
+    const dx = tx - p.pos.x, dz = tz - p.pos.z, d = Math.hypot(dx, dz);
+    const step = Math.min(d, dt * 5.6);
+    if (d > 0) {
+      p.pos.x += dx * step / d; p.pos.z += dz * step / d;
+      p.yaw += wrap(Math.atan2(dx, dz) - p.yaw) * Math.min(1, dt * 9);
+    }
+    p.curSpeed = step / Math.max(dt, 0.001);
+    if (step < d) return;
+    if (c.approach) {
+      // A passing car may have arrived during the approach. Wait on the curb.
+      if (S.vehicles.some(v => v && !v.dead && v.pos &&
+          Math.abs(v.pos.x - (c.ax + c.bx) / 2) < 16 && Math.abs(v.pos.z - (c.az + c.bz) / 2) < 16)) {
+        p.crossing = null; p.comp.probe = 0.5;
+      } else c.approach = false;
+    } else {
+      p.crossing = null; p.detour = 0;
+      pickWanderTarget(p);
+    }
+  }
   function updateCompanion(p, dt) {
     var c = p.comp, pp = ppos(), pl = plr(), i, q;
     c.t -= dt;
     if (c.t <= 0 || pl.alive === false) { endCompanion(p, pl.alive !== false); return false; }
     var dxp = pp.x - p.pos.x, dzp = pp.z - p.pos.z, dp = Math.sqrt(dxp * dxp + dzp * dzp);
     if (dp > 60) { endCompanion(p, false); return false; }
+    if (c.invited && !p.swimmer && (c.probe -= dt) <= 0) {
+      c.probe = 0.35;
+      if (dp >= 20 && (p.crossing = planCrossing(p, pp))) {
+        crossStreet(p, dt);
+        return true;
+      }
+    }
     var en = null, bd = 16 * 16;
     for (i = 0; i < S.peds.length; i++) {
       q = S.peds[i];
@@ -3531,6 +3617,12 @@
       return true;
     }
     var fx = Math.sin(pl.yaw || 0), fz = Math.cos(pl.yaw || 0), tx = pp.x - fx * 1.7 + fz * 1.0, tz = pp.z - fz * 1.7 - fx * 1.0;
+    // Wait at the curb if the player is between pavements. Pulling toward
+    // an unreachable point otherwise triggers alternating detours.
+    if (c.invited && !p.swimmer && !walkAt(tx, tz)) {
+      const s = walkAt(p.pos.x, p.pos.z);
+      if (s) { tx = clamp(tx, s.x0, s.x1); tz = clamp(tz, s.z0, s.z1); }
+    }
     var dx = tx - p.pos.x, dz = tz - p.pos.z, dd = Math.sqrt(dx * dx + dz * dz);
     if (dd > 0.5) moveHuman(p, dt, dx, dz, clamp(dd * 2.2, 1.0, pl.vehicle ? 6 : 5.6), 9);
     else { p.curSpeed = 0; p.yaw += wrap((pl.yaw || 0) - p.yaw) * Math.min(1, dt * 3); }
@@ -3639,7 +3731,7 @@
         if (!willing) { ok = false; startReact(p, 'shrug', 1.8); msg = lineFrom(p, pick(['我還有事要忙，下次吧。', '不了，謝謝。'])); mood(-1); break; }
         for (var ci = 0; ci < S.peds.length; ci++) if (S.peds[ci] && S.peds[ci].comp) endCompanion(S.peds[ci], false);
         if (p.seat) standUp(p);
-        p.comp = { t: 90 }; p.persist = true; p.mode = 'normal'; p.state = 'walk'; p.filmT = 0; p.partner = null; p.isFollower = false; p.atkCool = 0.4;
+        p.comp = { t: 90, invited: true, probe: 0 }; p.persist = true; p.mode = 'normal'; p.state = 'walk'; p.filmT = 0; p.partner = null; p.isFollower = false; p.atkCool = 0.4;
         mood(6); p.like += 2; startReact(p, 'cheer', 1.8); msg = lineFrom(p, pick(['好啊，我陪你走一段！', '有伴也不錯，走吧！'])) + '（同行 90 秒）'; repChange(2, 'follow'); break;
       }
       case 'dismiss': { endCompanion(p, true); msg = lineFrom(p, '好，那我先走囉。'); break; }

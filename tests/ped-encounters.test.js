@@ -1,0 +1,143 @@
+﻿'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), vm = require('node:vm');
+global.window = global;
+global.THREE = require('../lib/three.min.js');
+Object.defineProperty(global,'localStorage',{value:{}, configurable:true});
+const original = Math.random;
+let seed = 527193;
+Math.random = () => ((seed = (Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+require('../js/core.js');
+require('../js/world.js');
+require('../js/char-rig.js');
+function instrument(name, marker, hook) {
+  const path = require.resolve('../js/'+name+'.js');
+  const source = fs.readFileSync(path,'utf8');
+  assert.ok(source.includes(marker));
+  vm.runInThisContext(source.replace(marker,hook+marker),{filename:path});
+}
+instrument('ai','Game.modules.ai =', 'Game.sim={updatePed,removePed};');
+const {state:S, world:w, sim, ai} = Game;
+Game.scene=new THREE.Scene();
+Game.camera=new THREE.PerspectiveCamera();
+Game.settings={quality:'high',shadows:true};
+Game.input={keys:{}};
+const pp=new THREE.Vector3();
+S.player={alive:true,hp:100,pos:pp,yaw:0,wanted:0,rep:0};
+S.running=true;
+Game.modules.ai.init(Game);
+instrument('story','G.modules.story =',`G.probe={MISSIONS,syncWorldPlaces,updateClerks,
+  get shops(){return shops},startActivity,updateActivity,abortActivity,get act(){return ACT},
+  clearGang,clearCrew:()=>clearPeds(crew)};`);
+const t=Game.probe;
+Game.player={weapon:{id:'fists'}};
+t.syncWorldPlaces();
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+function clear() {
+  t.abortActivity();
+  t.clearGang();
+  t.clearCrew();
+  for (const p of S.peds.slice()) sim.removePed(p);
+}
+for (const s of t.shops) {
+  pp.set(s.counter.x+5,0,s.counter.z);
+  t.updateClerks(.05);
+  assert.equal(dist(s.clerk.pos,s.counter),0);
+}
+assert.equal(t.shops.length,12);
+clear();
+
+function missionSteps(failure) {
+  for (const m of t.MISSIONS) for (const [i,step] of m.steps.entries()) {
+    const fight=step.type==='kill';
+    if (!fight && !(m.id==='big_score' && step.r===8 && step.type==='goto' && step.label.includes('倉庫與'))) continue;
+    seed=231;
+    const c={data:{}};
+    if (fight) m.steps[i-1].enter(c);
+    step.enter(c);
+    const target=c.data.shack || c.data.ware || c.data.beach;
+    pp.set(target.x,0,target.z);
+    c.target=target;
+    S.time=(S.time||0)+2;
+    if (failure) {
+      assert.ok(step.fail(c));
+      assert.equal(step.check(c),false);
+    } else if (fight) {
+      assert.equal(S.peds.length,m.id==='swamp_deal'?5:7);
+      assert.equal(step.check(c),false);
+      for (const p of S.peds) p.alive=false;
+      assert.ok(step.check(c));
+    } else {
+      assert.equal(S.peds.length,2);
+      for (const p of S.peds) assert.ok(dist(p.pos,target)<8);
+      assert.ok(step.check(c));
+    }
+    clear();
+  }
+}
+missionSteps(false);
+const sites=[[420,-60],[400,-60],[-415,360],[-410,430],[-405,425],[-410,-395],
+  [-405,-260],[-410,270],[-380,430],[50,50],[375,200],[375,0],[360,400],
+  [375,435],[-405,250],[310,-355],[285,0],[347,240]];
+for (const [x,z] of sites) {
+  assert.ok(!w.isWater(x,z) && !w.collide(x,z,.4));
+  for (const id of ['arena','boxing','bodyguard','taxi','ambulance','vigilante','undercover']) {
+    seed=98231;
+    pp.set(x,0,z);
+    S.player.vehicle=['taxi','ambulance','vigilante'].includes(id)?{speed:0,type:'sedan'}:null;
+    assert.ok(t.startActivity(id),id);
+    const o=t.act;
+    if (id==='taxi'||id==='ambulance') {
+      assert.ok(dist(o.ped.pos,o.pick)<4);
+      t.updateActivity(.03);
+      assert.ok(dist(o.ped.pos,o.pick)<4);
+      pp.set(o.pick.x,0,o.pick.z);
+    }
+    if (id==='undercover') o.steps[1].onStart(o);
+    for (let i=0;i<34 && t.act;i++) t.updateActivity(.1);
+    assert.equal(t.act,o,id+' at '+x+','+z);
+    if (id==='arena') assert.equal(o.total,4);
+    if (id==='vigilante') assert.equal(o.total,6);
+    if (id==='bodyguard') assert.ok(o.vip.alive);
+    if (id==='boxing') assert.ok(o.fighter.alive);
+    if (id==='undercover') assert.equal(S.peds.filter(p=>p.role==='gang').length,3);
+    if (o.pick) assert.equal(o.stage,'drop');
+    clear();
+  }
+}
+const spawn=ai.spawnPed;
+ai.spawnPed=()=>null;
+missionSteps(true);
+S.player.vehicle={speed:0,type:'sedan'};
+for (const id of ['taxi','ambulance','vigilante']) assert.equal(t.startActivity(id),false);
+ai.spawnPed=spawn;
+S.player.vehicle=null;
+clear();
+
+// End a second invitation mid-crossing. Finish the validated route, then
+// enforce the same pavement limits as ordinary pedestrians.
+for (const dismiss of [false,true]) {
+  pp.set(37,0,1);
+  const p=ai.spawnPed(37,0,'city',{kind:'casual'});
+  p.pers='friendly'; p.mood=80;
+  assert.ok(ai.interact(p.id,'follow').ok);
+  let crossed=false;
+  for (let i=0;i<750;i++) {
+    pp.x=Math.min(68,37+i*.08);
+    const prev=p.pos.clone();
+    sim.updatePed(p,.04,true);
+    assert.ok(dist(prev,p.pos)<=.241);
+    assert.ok(!w.collide(p.pos.x,p.pos.z,p.radius));
+    if (!crossed && p.pos.x>48 && p.pos.x<52) {
+      crossed=true;
+      if (dismiss) p.comp.t=.01;
+    }
+    if (crossed && !p.crossing && dismiss) assert.ok(p.pos.x>=60.4);
+  }
+  assert.ok(crossed);
+  if (dismiss) assert.equal(p.comp,null);
+  else assert.ok(dist(p.pos,pp)<4);
+  clear();
+}
+Math.random=original;
+console.log('PASS: 18 activity sites, mission anchors, missing actors and invited crossings');

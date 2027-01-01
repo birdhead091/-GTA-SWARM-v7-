@@ -53,9 +53,8 @@ function paved(x,z,r) {
   if (x-r>=310 && x+r<=326 && z-r>=-360 && z+r<=445) return true;
   if (x-r>=260 && x+r<=310 && z-r>=360 && z+r<=368) return true;
   if (x-r>=300 && x+r<=380 && z-r>=-368 && z+r<=-360) return true;
-  if (x-r>=-345 && x+r<=300 && z-r>=-425 && z+r<=-411) return true;
-  return w.sidewalkSegs.some(s => (s.x0===-405.2 || Math.abs(s.z0)>390) &&
-    x>=s.x0-1+r && x<=s.x1+1-r && z>=s.z0-1+r && z<=s.z1+1-r);
+  if (x-r>=-345 && x+r<=300 && z-r>=-425 && z+r<=-411) return x+r<=-113 || x-r>=-87;
+  return false;
 }
 
 let birthRoad=0, samples=0, births=0, road=0, bad=0, teleports=0, active=0, eligible=0, swimmers=0;
@@ -122,7 +121,7 @@ assert.ok(!onRoad(ped.pos.x,ped.pos.z,ped.radius));
 sim.clear();
 for (const {counter} of w.shops) {
   if (!counter) continue;
-  const clerk=Game.ai.spawnPed(counter.x,counter.z,false);
+  const clerk=Game.ai.spawnPed(counter.x,counter.z,false,{storyRole:'clerk'});
   clerk.role='clerk';
   sim.updatePed(clerk,0.2,true);
   assert.equal(clerk.pos.x,counter.x);
@@ -140,8 +139,13 @@ for (let i=0;i<180;i++) {
   assert.ok(!onRoad(walker.pos.x,walker.pos.z,0.4));
 }
 sim.clear();
-const trapped=Game.ai.spawnPed(-405.2,0,'swamp',{kind:'casual'});
-trapped.walkDir=1; trapped.tx=-405.2; trapped.tz=30; trapped.idle=0;
+for (const [x,z] of [[-405.2,0],[-209.7,411.9],[20.1,-398.1],[-87.5,-397.6]]) {
+  const p=Game.ai.spawnPed(x,z,false);
+  if (p) assert.ok(paved(p.pos.x,p.pos.z,p.radius));
+}
+sim.clear();
+const trapped=Game.ai.spawnPed(314,0,'beach',{kind:'casual'});
+trapped.walkDir=1; trapped.tx=314; trapped.tz=30; trapped.idle=0;
 w.collide=(x,z,r)=>z+r>=3 ? {nx:0,nz:-1,pen:1} : collide(x,z,r);
 let furthest=0;
 for (let i=0;i<200;i++) {
@@ -151,6 +155,28 @@ for (let i=0;i<200;i++) {
 }
 assert.ok(furthest < -5,'must turn back when the entire path is blocked');
 w.collide=collide;
+sim.clear();
+// Recorded narrow gap between furniture and the inner edge of the paving.
+const stuck=Game.ai.spawnPed(20.541,-34.837,'city',{kind:'casual'});
+const start=stuck.pos.clone();
+stuck.idle=0;
+stuck.tx=21; stuck.tz=-37;
+let escaped=false;
+for (let i=0;i<300;i++) {
+  sim.updatePed(stuck,1/30,true);
+  if (stuck.pos.distanceTo(start)>0.5) escaped=true;
+  assert.ok(!w.collide(stuck.pos.x,stuck.pos.z,stuck.radius));
+}
+assert.ok(escaped);
+sim.clear();
+const follower=Game.ai.spawnPed(37,0,'city',{kind:'casual'});
+const partner=Game.ai.spawnPed(63,0,'city',{kind:'casual'});
+follower.mode='couple'; follower.isFollower=true; follower.partner=partner;
+for (let i=0;i<200;i++) {
+  if (i===100) sim.scare(follower,34,0,5,true);
+  sim.updatePed(follower,.12,true);
+  assert.ok(follower.pos.x<40 && !onRoad(follower.pos.x,follower.pos.z,.4));
+}
 sim.clear();
 Game.settings.quality='low';
 S.player.pos.set(0,0,0);
