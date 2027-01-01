@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const THREE = require('../lib/three.min.js');
 
-test('new game resets both inventories and ammo but retains permanent attachments', () => {
+function fixture() {
   const saves = new Map([['gta_swarm_quality', 'mid'], ['unrelated', 'keep']]);
   function boot() {
     const ctx = vm.createContext({
@@ -27,8 +27,109 @@ test('new game resets both inventories and ammo but retains permanent attachment
     G.state.player = { pos: new THREE.Vector3(), hp: 100, alive: true, money: 2000, yaw: 0 };
     G.modules.player.init(G);
     G.modules.story.init(G);
-    return { G, P: G.player, leave: ctx.leave };
+    return { G, P: G.player, leave: ctx.leave, storage: ctx.localStorage };
   }
+  return { saves, boot };
+}
+
+test('late tab cannot undo a reset or erase newer attachments', () => {
+  const { boot } = fixture();
+  const stale = boot(), a = boot();
+  a.P.giveWeapon('rifle');
+  a.P.giveAttachment('rifle', 'mag');
+  a.leave();
+  stale.P.addAmmo('pistol', 1);
+  stale.leave();
+  assert(boot().P.hasAttachment('rifle', 'mag'));
+  const old = boot();
+  boot().G.story.reset();
+  old.P.addAmmo('pistol', 2);
+  old.leave();
+  assert(!boot().P.hasArmsProgress());
+});
+
+test('ammo purchase charges once even on immediate exit', () => {
+  const { boot } = fixture();
+  const a = boot();
+  assert(a.G.story.save(true));
+  assert(a.G.story.v8.refillAmmo(200));
+  a.leave();
+  const b = boot();
+  assert.equal(b.G.state.player.money, 1800);
+  assert.equal(b.P.ammo.reserve, a.P.ammo.reserve);
+});
+
+test('a shot counts as progress and keeps its magazine across reloads', () => {
+  const { boot } = fixture();
+  const { G, P, leave } = boot();
+  G.input = { keys: {} };
+  G.world = { colliders: [], size: 600 };
+  G.state.running = true;
+  G.emit('start');
+  for (let i = 0; i <= 30; i++) {
+    G.state.time = i / 60;
+    G.input.mouseDown = i === 30;
+    G.modules.player.update(1/60, G);
+  }
+  assert.equal(P.ammo.clip, 11);
+  leave();
+  const next = boot();
+  assert.equal(next.P.ammo.clip, 11);
+  assert(next.P.hasArmsProgress());
+});
+
+test('legacy story without outfits does not unlock street', () => {
+  const { saves, boot } = fixture();
+  saves.set('gtaswarm.save', JSON.stringify({ v: 1, money: 4321 }));
+  const { G, P } = boot();
+  G.emit('start');
+  assert.equal(G.state.player.money, 4321);
+  for (const id of ['lucia', 'jason']) assert.deepEqual([...P.ownedOutfits(id)], ['casual']);
+});
+
+test('failed storage write preserves the previous campaign and gear', () => {
+  const { saves, boot } = fixture();
+  const a = boot();
+  a.P.giveWeapon('rifle');
+  a.leave();
+  a.G.story.save(true);
+  const before = new Map(saves);
+  a.storage.setItem = () => { throw Error('quota'); };
+  assert.equal(a.G.story.reset(), false);
+  assert.deepEqual(saves, before);
+  assert(a.P.selectWeapon('rifle'));
+});
+
+test('failed campaign removal leaves the loaded equipment alone', () => {
+  const a = fixture().boot();
+  a.P.giveWeapon('rifle');
+  assert(a.G.story.save(true));
+  a.storage.removeItem = () => { throw Error('blocked'); };
+  assert.equal(a.G.story.reset(), false);
+  assert(a.P.selectWeapon('rifle'));
+});
+
+test('failed purchase write does not charge or refill', () => {
+  const a = fixture().boot();
+  assert(a.G.story.save(true));
+  const reserve = a.P.ammo.reserve;
+  a.storage.setItem = () => { throw Error('quota'); };
+  assert.equal(a.G.story.v8.refillAmmo(200), false);
+  assert.equal(a.G.state.player.money, 2000);
+  assert.equal(a.P.ammo.reserve, reserve);
+});
+
+test('stale campaign cannot buy or reset after another tab saved', () => {
+  const { boot } = fixture();
+  const a = boot(), b = boot();
+  assert(b.G.story.save(true));
+  assert.equal(a.G.story.v8.spend(500, 'weapon'), false);
+  assert.equal(a.G.story.reset(), false);
+  assert.equal(a.G.state.player.money, 2000);
+});
+
+test('new game resets both inventories and ammo but retains permanent attachments', () => {
+  const { saves, boot } = fixture();
   const first = boot(), p = first.P;
   const inventory = player => JSON.stringify(player.weaponList().map(w => [w.id, w.owned, w.clip, w.reserve]));
   const initial = inventory(p);
