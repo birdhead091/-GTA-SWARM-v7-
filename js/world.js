@@ -3683,9 +3683,15 @@
     lampLights(night, rain);
     S.poolMat.opacity = night * 0.4 * (1 + rain * 0.4);
     S.starMat.opacity = clamp((night - 0.35) / 0.65, 0, 1) * (1 - rain);
+    // Skip fully transparent, non-depth-writing passes without overriding quality visibility.
+    S.poolMat.visible = S.poolMat.opacity > 0;
+    S.starMat.visible = S.starMat.opacity > 0;
     S.moon.visible = false;
     if (S.signMat) { var sl = 0.72 + 0.28 * clamp(night + dusk * 1.4, 0, 1); S.signMat.color.setRGB(sl, sl, sl); }
-    if (S.glowLampMat) S.glowLampMat.uniforms.opacity.value = clamp(night + dusk * 0.5 + rain * 0.2 * (1 - day), 0, 1) * 0.9;
+    if (S.glowLampMat) {
+      S.glowLampMat.uniforms.opacity.value = clamp(night + dusk * 0.5 + rain * 0.2 * (1 - day), 0, 1) * 0.9;
+      S.glowLampMat.visible = S.glowLampMat.uniforms.opacity.value > 0;
+    }
     // wetness
     var wet = 1 - rain * 0.28;
     S.baseMat.color.setRGB(wet, wet, wet + rain * 0.03);
@@ -3722,6 +3728,8 @@
       S.rayMat.opacity = (0.1 + 0.34 * clamp(1 - e * 1.6, 0, 1)) * sgl; S.rayMat.color.copy(cSunCol);
       var mv = clamp((-e - 0.02) * 6, 0, 1) * (1 - rain * 0.85);
       S.moonDiscMat.opacity = mv; S.moonHaloMat.opacity = 0.45 * mv;
+      S.moonDiscMat.visible = S.moonHaloMat.visible = mv > 0;
+      S.sunHaloMat.visible = S.rayMat.visible = sgl > 0;
     }
     if (S.neonMat) { var nl = 0.55 + 0.75 * clamp(night + dusk * 1.2, 0, 1); S.neonMat.color.setRGB(nl, nl, nl); }
     if (S.swimMat) S.swimMat.emissive.setHex(0x062a36).lerp(cTmp.setHex(0x1aa8d0), night * 0.8);
