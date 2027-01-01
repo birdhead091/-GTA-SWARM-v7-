@@ -1764,6 +1764,7 @@
   }
   function openPhone() {
     if (PH.open) return;
+    releaseFlightUp();
     Object.assign(PH, { open: true, unlocked: false, lockT: 0.8 });
     S().phoneOpen = true;
     el.phLock.classList.remove('up');
@@ -3958,6 +3959,10 @@
     started = true;
     showHUD();
   }
+  function releaseFlightUp() {
+    if (G.input?.keys) G.input.keys.ArrowUp = false;
+  }
+
   function init(game) {
     if (inited) {
       // Reattach the live panels if the host replaced or cleared the UI root.
@@ -3980,6 +3985,8 @@
     // safety net in case update() is not ticking before start
     setTimeout(function () { if (!loadDone) setLoaded(); }, 2300);
 
+    G.on?.('vehicleExited', releaseFlightUp);
+    G.on?.('vehicleEntered', releaseFlightUp);
     // capture phase: phone / start-menu keys run before main.js (Esc must not pause while the phone is open)
     window.addEventListener('keydown', e => {
       var s = S();
@@ -4001,6 +4008,11 @@
       }
       if (e.code === 'ArrowUp') {
         e.preventDefault();
+        const v = s.player?.vehicle;
+        // Let main.js maintain the held key. A repeat must never restart input after a reset.
+        if (!PH.open && v?.driver === 'player' && !v.dead && canOpenPhone() &&
+            (G.vehicle?.isPlane?.(v.type) || G.vehicle?.isHeli?.(v.type)) &&
+            (!e.repeat || G.input?.keys?.ArrowUp)) return;
         if (PH.open && PH.view === 'home' && PH.sel >= 3) {
           PH.sel -= 3;
           phSel();
