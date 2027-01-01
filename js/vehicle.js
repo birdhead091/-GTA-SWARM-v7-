@@ -971,49 +971,176 @@
     return T;
   }
   function templateJet(type) {
-    var s = SPECS[type], i, sg, low = isLow(), wr = s.wr, tw = 0.2;
-    var bodyP = [], trimP = [], lampP = [], glassP = [], GL = [0.12, 0.16, 0.22];
-    bodyP.push(ellP(0.98, 0.86, 4.8, 0, 1.7, -0.4, { tone: function (x, y) { return y < 1.2 ? 4 : 0; } }));
-    bodyP.push(ellP(0.62, 0.56, 2.5, 0, 1.62, 4.3, { tone: 0 }));
-    bodyP.push(ellP(0.2, 0.2, 0.7, 0, 1.6, 6.5, { tone: 1 }));
-    for (sg = -1; sg <= 1; sg += 2) {
-      bodyP.push(boxPart(0.82, 0.78, 2.7, sg * 1.02, 1.4, 1.5, { tone: 0 }));                         // intakes
-      bodyP.push(boxPart(0.7, 0.62, 0.12, sg * 1.02, 1.4, 2.86, { tone: 1 }));
-      bodyP.push({ g: new THREE.BoxGeometry(5.4, 0.13, 3.3), m: mat4(sg * 3.3, 1.45, -1.3, 0, sg * 0.55, 0), tone: function (x, y, z) { return Math.abs(x) > 4.7 ? 3 : 0; } }); // swept wing
-      bodyP.push({ g: new THREE.BoxGeometry(2.6, 0.15, 4.4), m: mat4(sg * 1.7, 1.45, -1.0, 0, 0, 0), tone: 0 });                              // wing root
-      bodyP.push({ g: new THREE.BoxGeometry(3.0, 0.1, 1.7), m: mat4(sg * 2.2, 1.5, -4.5, 0, sg * 0.45, 0), tone: 0 });                         // tail plane
-      bodyP.push({ g: new THREE.BoxGeometry(0.1, 2.1, 2.2), m: mat4(sg * 0.95, 2.75, -4.1, 0, 0, -sg * 0.22), tone: 0 });                      // canted fin
-      bodyP.push(boxPart(0.1, 0.5, 0.7, sg * 1.02, 3.55, -4.9, { tone: 3 }));
+    const s = SPECS[type], wr = s.wr, low = isLow(), sides = low ? 12 : 24;
+    const body = [], trim = [], lamps = [], glass = [];
+    const graphite = [.15, .18, .21], steel = [.56, .59, .61], shadow = [.045, .052, .064];
+    // Stitch successive closed sections. A zero-radius section closes a tip
+    // without emitting collapsed triangles. All surfaces join the usual batches.
+    function skin(parts, rings, paint, reverse = false, seams = []) {
+      const vertices = [], lines = [];
+      function triangle(dest, a, b, c) {
+        if (a === b || b === c || a === c) return;
+        if (reverse) dest.push(...a, ...c, ...b);
+        else dest.push(...a, ...b, ...c);
+      }
+      for (let i = 1; i < rings.length; i++) {
+        const a = rings[i - 1], b = rings[i];
+        for (let j = 0; j < a.length; j++) {
+          const dest = seams.includes(j) && i < rings.length - 1 ? lines : vertices;
+          const k = (j + 1) % a.length;
+          triangle(dest, a[j], a[k], b[k]);
+          triangle(dest, a[j], b[k], b[j]);
+        }
+      }
+      if (lines.length) {
+        const line = new THREE.BufferGeometry();
+        line.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+        body.push({ g: line, tone: 4 });
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+      parts.push(parts === body ? { g, tone: paint } : { g, col: paint });
     }
-    glassP.push({ g: (function () { var g = new THREE.SphereGeometry(1, low ? 8 : 14, low ? 6 : 10); g.scale(0.5, 0.48, 1.7); return g; })(), m: mat4(0, 2.3, 2.0), col: GL });
-    trimP.push(boxPart(0.9, 0.12, 1.4, 0, 2.05, 1.0, { col: DARK }));
-    trimP.push(boxPart(0.5, 0.36, 0.5, 0, 2.15, 1.5, { col: INT })); // seat head
-    for (sg = -1; sg <= 1; sg += 2) {
-      var ex = new THREE.CylinderGeometry(0.48, 0.56, 1.4, low ? 8 : 12); ex.rotateX(PI / 2);
-      trimP.push({ g: ex, m: mat4(sg * 0.5, 1.6, -5.2), col: [0.12, 0.12, 0.14] });
-      var exi = new THREE.CylinderGeometry(0.36, 0.4, 0.1, low ? 8 : 12); exi.rotateX(PI / 2);
-      trimP.push({ g: exi, m: mat4(sg * 0.5, 1.6, -5.9), col: [0.9, 0.35, 0.1] });
-      // under-wing pylons + missiles
-      trimP.push(boxPart(0.12, 0.3, 1.2, sg * 3.0, 1.25, -0.8, { col: GREY }));
-      var ms = new THREE.CylinderGeometry(0.12, 0.12, 2.6, 8); ms.rotateX(PI / 2);
-      trimP.push({ g: ms, m: mat4(sg * 3.0, 1.0, -0.6), col: [0.82, 0.82, 0.8] });
-      var mt = new THREE.ConeGeometry(0.12, 0.45, 8); mt.rotateX(PI / 2);
-      trimP.push({ g: mt, m: mat4(sg * 3.0, 1.0, 0.95), col: [0.75, 0.1, 0.1] });
+    // Station format: longitudinal position, centre height, half-width,
+    // half-height, lateral offset and optional inlet rake.
+    function loft(parts, stations, paint, n = sides) {
+      skin(parts, stations.map(([z, y, w, h, x = 0, rake = 0]) => {
+        if (!w) return Array(n).fill([x, y, z]);
+        return Array.from({ length: n }, (_, j) => {
+          const a = 2 * PI * j / n;
+          return [x + w * cos(a), y + h * sin(a), z + rake * sin(a)];
+        });
+      }), paint);
     }
-    var slots = [{ x: 0, y: wr, z: 3.4, front: true }, { x: 1.55, y: wr, z: -0.9, front: false }, { x: -1.55, y: wr, z: -0.9, front: false }];
-    gearLeg(trimP, 0, 1.2, 3.3, 0, wr + 0.1, 3.4);
-    for (sg = -1; sg <= 1; sg += 2) gearLeg(trimP, sg * 0.9, 1.2, -0.8, sg * 1.55, wr + 0.1, -0.9);
-    lampP.push(boxPart(0.2, 0.12, 0.06, 0.3, 1.0, 3.3, { name: 'hl' }));
-    lampP.push(boxPart(0.2, 0.12, 0.06, -0.3, 1.0, 3.3, { name: 'hr' }));
-    lampP.push(boxPart(0.22, 0.22, 0.06, 0.5, 1.6, -5.93, { name: 'tl' }));
-    lampP.push(boxPart(0.22, 0.22, 0.06, -0.5, 1.6, -5.93, { name: 'tr' }));
-    lampP.push(boxPart(0.1, 0.08, 0.14, 5.5, 1.5, -2.6, { name: 'nl' }));
-    lampP.push(boxPart(0.1, 0.08, 0.14, -5.5, 1.5, -2.6, { name: 'nr' }));
-    lampP.push(boxPart(0.1, 0.1, 0.1, 0, 2.6, -3.2, { name: 'nw' }));
-    var T = { spec: s, prof: { spokes: 3 }, hoodPivot: null, belt: 1.0, roofY: 2.5, cabZ: 0, hx: 0.5, jet: true };
-    finishAir(T, bodyP, trimP, lampP, glassP, slots, wr, tw,
-      [[0.3, 1.0, 3.4, 0], [-0.3, 1.0, 3.4, 0], [0.5, 1.6, -5.95, 1], [-0.5, 1.6, -5.95, 1], [5.5, 1.5, -2.6, 6], [-5.5, 1.5, -2.6, 7], [0, 2.6, -3.2, 8]],
-      [[0.3, 1.0, 3.4], [-0.3, 1.0, 3.4]]);
+    loft(body, [
+      [-5.49, 1.62, 0], [-5.23, 1.62, .42, .25], [-4.45, 1.66, .79, .45],
+      [-3.3, 1.68, 1.04, .6], [-1.8, 1.69, 1.16, .73], [-.35, 1.7, 1.09, .8],
+      [.55, 1.68, .91, .79], [1.45, 1.64, .73, .68], [2.6, 1.61, .67, .59],
+      [3.55, 1.59, .59, .5], [4.36, 1.56, .49, .415], [4.4, 1.56, .485, .41],
+      [5.18, 1.52, .34, .295], [5.84, 1.47, .18, .155], [6.17, 1.45, .074, .07], [6.3, 1.45, 0]
+    ], (x, y, z) => z > 4.36 && z < 4.4 ? 1 : z > 4.4 ? 4 : 0);
+
+    // A single shell with a recessed sill and two bows around the glazing.
+    const canopy = [[.05, 2.25, 0], [.56, 2.24, .34, .32], [1.12, 2.22, .48, .55],
+      [1.25, 2.21, .5, .585], [1.31, 2.21, .505, .59], [1.85, 2.18, .535, .66],
+      [2.38, 2.15, .5, .63], [2.72, 2.12, .46, .56], [2.79, 2.12, .45, .54],
+      [3.15, 2.09, .36, .39], [3.6, 2.03, .2, .18], [3.92, 1.99, 0]];
+    loft(glass, canopy, (x, y) => y > 2.5 ? [.41, .64, .77] : [.12, .29, .38]);
+    for (const i of [3, 7]) loft(trim, canopy.slice(i, i + 2).map(([z, y, w, h]) => [z, y, w + .012, h + .012]), graphite);
+    trim.push(boxPart(.55, .24, .31, 0, 2.4, 1.61, {col: graphite}),
+      boxPart(.34, .19, .24, 0, 2.6, 1.66, {col: INT}),
+      boxPart(.49, .22, .34, 0, 2.29, 2.85, {col: graphite}));
+
+    // Each span station specifies distance, height, leading/trailing
+    // edges and thickness. Fold the same airfoil upright for the fins.
+    function foil(side, stations, fin = false) {
+      // The narrow strips starting at profile indices 4 and 8 form the hinge lines.
+      const profile = low ? [[0, 0], [.22, 1], [.77, .46], [1, 0], [.4, -.67]] :
+        [[0, 0], [.045, .58], [.22, 1], [.42, .93], [.76, .48], [.768, .46], [.96, .12],
+          [1, 0], [.768, -.32], [.76, -.324], [.35, -.65], [.09, -.5]];
+      const rings = stations.map(([x, y, lead, trail, h]) => profile.map(([u, v]) => {
+        const z = lerp(lead, trail, u);
+        return fin ? [side * (x + h * v), y, z] : [side * x, y + h * v, z];
+      }));
+      const last = stations[stations.length-1];
+      const cap = [side * last[0], last[1], (last[2] + last[3])/2];
+      rings.push(Array(profile.length).fill(cap));
+      skin(body, rings, (x, y, z) => {
+        if (fin) return y > 3.68 ? 4 : y > 3.54 ? 10 : y > 3.47 ? 2 : 0;
+        return abs(x) > 5.16 ? 4 : abs(x) > 5.03 ? 10 : 0;
+      }, fin ? side < 0 : side > 0, low ? [] : [4, 8]);
+    }
+    function strut(a, b, r, col) {
+      const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b);
+      const axis = end.clone().sub(start);
+      const g = new THREE.CylinderGeometry(r, r, axis.length(), low ? 6 : 10);
+      g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(up, axis.normalize())));
+      trim.push({g, m: mat4(...start.lerp(end, .5).toArray()), col});
+    }
+
+    const slots = [{x: 0, y: wr, z: 3.4, front: true}];
+    strut([0, 1.21, 3.16], [0, .78, 3.38], .086, steel);
+    for (const d of [1, -1]) {
+      foil(d, [[.39, 1.68, 2.24, -4.3, .49], [.69, 1.65, 1.84, -4.04, .415], [1.2, 1.61, 1.71, -3.78, .37],
+        [1.65, 1.62, 1.5, -3.13, .245], [2.5, 1.6, .54, -2.97, .177],
+        [4.2, 1.56, -1.2, -2.95, .107], [5.03, 1.53, -1.98, -3.03, .07],
+        [5.16, 1.53, -2.1, -3.04, .062], [5.5, 1.52, -2.4, -3.06, .047]]);
+      foil(d, [[.62, 1.57, -2.92, -5.34, .17], [1.25, 1.56, -3.35, -5.41, .126],
+        [3.21, 1.4, -4.9, -5.72, .056], [3.34, 1.39, -5.06, -5.68, .04]]);
+      foil(d, [[.92, 1.73, -1.89, -5.07, .17], [1.04, 2.22, -2.67, -5.1, .122],
+        [1.39, 3.47, -4.01, -5.28, .067], [1.41, 3.54, -4.08, -5.29, .063],
+        [1.45, 3.68, -4.22, -5.3, .058], [1.53, 3.96, -4.52, -5.31, .041]], true);
+
+      const x = d * .66, mouth = [2.48, 1.43, .434, .4, d * 1.16, .21];
+      loft(body, [[-5.12, 1.59, .601, .601, x], [-4.67, 1.59, .644, .638, d * .68],
+        [-3.36, 1.57, .706, .71, d * .76], [-1.7, 1.54, .72, .734, d * .83],
+        [.25, 1.49, .632, .651, d * .94], [1.52, 1.43, .553, .535, d * 1.084],
+        [2.39, 1.43, .495, .467, d * 1.16, .21], [2.5, 1.43, .48, .451, d * 1.16, .21], mouth], 0);
+      loft(trim, [mouth, [2.36, 1.43, .411, .39, d * 1.16, .21],
+        [2.02, 1.44, .341, .32, d * 1.15], [2.02, 1.44, 0, 0, d * 1.15]], (a, b, z) => z>2.39?graphite: shadow);
+
+      // Alternating titanium petals sweep into the dark inner liner.
+      const petals = sides;
+      loft(trim, [[-5.65, 1.59, 0, 0, x], [-5.48, 1.59, .115, .115, x], [-5.42, 1.59, .35, .35, x],
+        [-5.8, 1.59, .375, .375, x], [-5.83, 1.59, .399, .399, x], [-6.09, 1.59, .412, .412, x], [-6.09, 1.59, .464, .464, x],
+        [-5.57, 1.59, .585, .585, x], [-5.5, 1.59, .594, .594, x],
+        [-5.23, 1.59, .602, .602, x], [-5.12, 1.59, .601, .601, x]], (a, b, z) => {
+        const r = Math.hypot(a-x, b-1.59);
+        if (z < -5.8 && z > -5.83) return steel;
+        if (r < .42) return r < .3 ? shadow : [.27, .24, .23];
+        if (z > -5.23 || z < -5.5 && z > -5.57) return steel;
+        const odd = Math.floor(Math.atan2(b-1.59, a-x)*petals/(2 * PI)) & 1;
+        return odd ? [.37, .37, .38] : [.48, .46, .43];
+      }, petals);
+      for (let i=1;i<canopy.length-2;i++) {
+        const [z, y, w] = canopy[i], [z1, y1, w1] = canopy[i + 1];
+        trim.push(beamPart(d * w, y, z, d * w1, y1, z1, .047, {col: graphite}));
+      }
+      if (!low) {
+        // Seat rails, harness and instrument coaming beneath the glass.
+        trim.push(beamPart(d * .207, 2.28, 1.72, d * .207, 2.59, 1.61, .052, {col: steel}),
+          beamPart(d * .117, 2.52, 1.81, d * .18, 2.32, 1.84, .045, {col: [.74, .52, .22]}),
+          beamPart(d * .31, 2.23, 2.66, d * .21, 2.45, 2.85, .06, {col: graphite}));
+        // Flush spine vents aft of the cockpit.
+        for (let i = 0; i < 4; i++) {
+          const z = -.73 - .125 * i;
+          trim.push({ g: new THREE.BoxGeometry(.25, .022, .048),
+            m: mat4(d * .4, 2.435 + (z + .73)*.052, z, -.05, 0, -d * .26), col: graphite });
+        }
+      }
+      // Slender wing stores and rails follow the new swept planform.
+      trim.push(boxPart(.105, .36, 1.18, d * 3, 1.32, -1.25, {col: GREY}));
+      loft(trim, [[-2.64, 1.08, 0, 0, d * 3], [-2.64, 1.08, .114, .114, d * 3],
+        [-.24, 1.08, .114, .114, d * 3], [.04, 1.08, .077, .077, d * 3], [.24, 1.08, 0, 0, d * 3]],
+        (a, b, z) => z>-.24?graphite: [.75, .77, .76], low?6: 10);
+      if (!low) {
+        for (const sign of [-1, 1]) {
+          const root = d * 3;
+          const edge = root + sign * .27;
+          const a = [root, 1.08, -2.03], b = [root, 1.08, -2.59];
+          const c = [edge, 1.08, -2.62], e = [edge, 1.08, -2.45];
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(
+            [...a, ...b, ...c, ...a, ...c, ...e, ...a, ...c, ...b, ...a, ...e, ...c], 3));
+          trim.push({g, col: steel});
+        }
+      }
+      slots.push({x: d * 1.55, y: wr, z: -.9, front: false});
+      strut([0, .36, 3.4], [d * .137, .36, 3.4], .057, steel);
+      strut([d * .137, .36, 3.4], [d * .137, .79, 3.38], .036, steel);
+      strut([d * .137, .78, 3.38], [0, .82, 3.36], .042, steel);
+      strut([d * .96, 1.17, -.63], [d * 1.31, .63, -.84], .102, steel);
+      strut([d * 1.28, .72, -.81], [d * 1.4, .36, -.9], .061, GREY);
+      strut([d * 1.4, .36, -.9], [d * 1.55, .36, -.9], .072, steel);
+      strut([d * 1.32, .6, -.84], [d * 1.27, 1.36, -1.62], .043, steel);
+    }
+    const glow = [[.076, .89, 3.38, 0], [-.076, .89, 3.38, 0], [1.53, 3.91, -5.29, 1], [-1.53, 3.91, -5.29, 1],
+      [5.49, 1.53, -2.58, 6], [-5.49, 1.53, -2.58, 7], [0, 2.28, -3.28, 8]];
+    const lampNames = ['hl', 'hr', 'tl', 'tr', 'nl', 'nr', 'nw'];
+    glow.forEach(([x, y, z], i) => lamps.push(boxPart(.094, .08, .09, x, y, z,
+      { name: lampNames[i] })));
+    const T = { spec: s, prof: {spokes: 3}, hoodPivot: null, belt: 1, roofY: 2.5, cabZ: 0, hx: .5, jet: true };
+    finishAir(T, body, trim, lamps, glass, slots, wr, .2, glow, [[.13, .89, 3.4], [-.13, .89, 3.4]]);
     return T;
   }
 
@@ -1410,6 +1537,7 @@
 
   // Metalness, roughness, base environment intensity.
   const finishes = {
+    jet: [.32, .46, .84],
     sports: [.52, .2, 1.25], convertible: [.52, .2, 1.25], sedan: [.44, .24, 1.15], muscle: [.44, .24, 1.15],
     suv: [.3, .3, 1.05], boat: [.06, .28, 1.1], motorbike: [.4, .26, 1.1]
   };
@@ -1429,7 +1557,7 @@
       color: 0xffffff, vertexColors: true, metalness, roughness, envMap: currentEnvMap(),
       envMapIntensity: envBase, side: THREE.DoubleSide
     });
-    if (bodyMat.isMeshPhysicalMaterial) { bodyMat.clearcoat = .65; bodyMat.clearcoatRoughness = .05; }
+    if (bodyMat.isMeshPhysicalMaterial) { bodyMat.clearcoat = s.jet ? .24 : .65; bodyMat.clearcoatRoughness = s.jet ? .28 : .05; }
     const info = {
       group, bodyG, spec: s, tpl, bodyMat, envBase, bodySg: tpl.body.sg, wheels: [], pivots: [], casters: [],
       lampKey: -1, shadow: null, lod: -1, hoodGone: false,
@@ -1476,8 +1604,8 @@
     info.cone = mesh(tpl.cone, M.cone, bodyG, false);
     info.cone.visible = info.cone.frustumCulled = false;
     for (const slot of tpl.wheels) {
-      const node = pivot(s.bike ? bodyG : group, slot.x, slot.y, slot.z);
-      const wheel = mesh(tpl.wheelGeo, M.trim, node, false);
+      const node = pivot(s.bike || s.jet ? bodyG : group, slot.x, slot.y, slot.z);
+      const wheel = mesh(tpl.wheelGeo, M.trim, node, !!s.jet);
       if (slot.x < 0) wheel.rotation.y = PI;
       info.wheels.push(wheel);
       const rec = { pivot: node, mesh: wheel, front: slot.front, gone: false, extra: null };
@@ -3241,6 +3369,7 @@
         disposeVehicle(vis);
       }
     };
+    if (s.jet) setLod(vis, 0);
     if (info.rider) info.rider.visible = true;
     refreshEnvIntensity();
     if (!M.night && Game.scene?.environment) clearEnv(info.bodyMat);
