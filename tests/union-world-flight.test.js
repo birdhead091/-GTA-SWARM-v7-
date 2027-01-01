@@ -87,6 +87,32 @@ heli.dispose();
 heli.update(.1, { rotorSpeed: 1 });
 close(rotorG.rotation.y, 34 * .275);
 
+const jet = state.vehicles.find(v => v.type === 'jet' && v.seeded);
+const heading = jet.yaw;
+for (const sign of [1, -1]) {
+  jet.yaw = sign * Math.PI / 2;
+  state.player.pos.copy(jet.pos);
+  assert.equal(a.tryEnter(), jet);
+  const x = jet.pos.x + sign * 3.4, z = jet.pos.z - sign * 2.8;
+  assert.equal(a.exit(), jet);
+  close(state.player.pos.x, x);
+  close(state.player.pos.z, z);
+  close(state.player.pos.y, w.groundHeight(x, z));
+  assert.equal(a.tryEnter(), jet);
+  const block = a.spawn('sedan', x, z, 0);
+  assert.equal(a.exit(), jet);
+  close(state.player.pos.z, jet.pos.z + sign * 2.8);
+  assert.equal(a.tryEnter(), jet);
+  state.vehicles.splice(state.vehicles.indexOf(block), 1);
+  const collide = w.collide;
+  w.collide = () => true;
+  assert.equal(a.exit(), null);
+  assert.equal(state.player.vehicle, jet);
+  w.collide = collide;
+  assert.equal(a.exit(), jet);
+}
+jet.yaw = heading;
+
 for (const type of ['helicopter', 'plane', 'jet']) {
   const v = state.vehicles.find(v => v.type === type && v.seeded);
   assert(v, type);

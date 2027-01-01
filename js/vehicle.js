@@ -2028,18 +2028,29 @@
     if (!force && v.spec.heli && (v.pos.y - (v.gY || 0) > 1.6 || abs(v.speed) > 5 || v.roof)) { emit('vehicleExitDenied', { vehicle: v, reason: v.roof ? 'roof' : 'airborne' }); return null; }
     if (!force && v.spec.air && (v.pos.y - (v.gY || 0) > 0.8 || abs(v.speed) > 4)) { emit('vehicleExitDenied', { vehicle: v, reason: abs(v.speed) > 4 && v.pos.y - (v.gY || 0) <= 0.8 ? 'fast' : 'airborne' }); emit('killFeed', { text: '飛機必須停在地面且速度低於 4 才能下車（空白鍵剎車）' }); return null; }
     const left = cos(v.yaw), forward = sin(v.yaw), side = v.width / 2 + 1, end = v.length / 2 + 1.2;
+    // The jet's low swept wings and missiles occupy both normal side exits.
+    const jet = v.spec.jet && !force;
     let x = v.pos.x + left * side, z = v.pos.z - forward * side;
     // Try a nearby dock first, then allow swimming at the regular exit offsets.
     search: for (let r = v.spec.boat && HAS_WATER ? 0 : 3; r <= 3; r++) {
       for (let i = 0; i < 4; i++) {
         const d = ((i < 2 ? side : end) + (r % 3) * 1.5) * (i === 0 || i === 3 ? 1 : -1);
-        const px = v.pos.x + (i < 2 ? left : forward) * d;
-        const pz = v.pos.z + (i < 2 ? -forward : left) * d;
+        const ahead = jet && i < 2 ? 3.4 : 0;
+        const px = v.pos.x + (i < 2 ? left : forward) * d + forward * ahead;
+        const pz = v.pos.z + (i < 2 ? -forward : left) * d + left * ahead;
         if ((r < 3 && waterAt(px, pz)) || worldCollide(px, pz, .5)) continue;
+        if (jet && (waterAt(px, pz) || abs(groundAt(px, pz) - v.pos.y) > .8 ||
+          Game.state.vehicles.some(other => {
+            if (other === v || other.sunk || abs(other.pos.y - v.pos.y) > 2) return false;
+            const dx = px - other.pos.x, dz = pz - other.pos.z, c = cos(other.yaw), s = sin(other.yaw);
+            return abs(dx * c - dz * s) < (other.spec.span || other.width) / 2 + .5 &&
+              abs(dx * s + dz * c) < other.length / 2 + .5;
+          }))) continue;
         x = px;
         z = pz;
         break search;
       }
+      if (jet) { emit('vehicleExitDenied', { vehicle: v, reason: 'blocked' }); return null; }
     }
     if (player.pos) player.pos.set(x, HAS_WATER && waterAt(x, z) ? WL : groundAt(x, z), z);
     if (player.pos && force && (v.spec.heli || v.spec.air)) player.pos.y = v.pos.y;
