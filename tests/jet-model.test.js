@@ -53,13 +53,51 @@ for (const quality of ['high', 'mid', 'low']) {
   assert.equal(bodyG.rotation.z, .52);
   assert.equal(info.shadow.visible, false);
   jet.setShadows(true);
-  for (const { pivot, mesh } of pivots) {
-    assert.equal(pivot.parent, bodyG);
+  for (const { pivot, mesh, hinge, leg } of pivots) {
+    assert(pivot.parent === hinge && hinge.parent === bodyG);
     assert.equal(mesh.castShadow, true);
-    assert.equal(pivot.position.y, spec.wr);
+    assert(Math.abs(pivot.position.y + hinge.position.y - spec.wr) < 1e-6);
+    assert(!hinge.visible && !leg.visible);
   }
+  assert.equal(trimGeo.drawRange.count, tpl.gearCut);
+  assert(tpl.gearCut > 0 && tpl.gearCut < tpl.trimCut);
+  assert.equal(other.info.trimGeo.drawRange.count, tpl.trimCut);
+  const { gear } = info;
+  function at(height, frames, gY = 100) {
+    jet.mesh.position.y = 100 + height;
+    for (let frame = 0; frame < frames; frame++) jet.update(1 / 60, { gY, speed: 70 });
+  }
+  for (let cycle = 0; cycle < 3; cycle++) {
+    at(9, 90);
+    assert.equal(gear.travel, 1);
+    for (let i = 0; i <= 90; i++) at(9 - i * .08, 1);
+    assert.equal(gear.travel, 0, 'fully extended before touchdown');
+    at(0, 10);
+    at(10, 90);
+    assert.equal(gear.travel, 0, 'stay extended in the hysteresis band');
+    at(15, 40);
+    assert(gear.travel > .4 && gear.travel < .6);
+    assert(pivots.every(w => w.leg.visible && w.hinge.visible));
+    assert(pivots[0].hinge.rotation.x > 0);
+    assert(pivots[1].hinge.rotation.z < 0 && pivots[2].hinge.rotation.z > 0);
+    at(30, 60);
+    assert.equal(gear.travel, 1);
+    assert(pivots.every(w => !w.hinge.visible));
+    assert.equal(trimGeo.drawRange.count, tpl.gearCut);
+  }
+  at(0, 1);
+  assert.equal(gear.travel, 0);
+  assert.equal(trimGeo.drawRange.count, tpl.trimCut);
+  assert(pivots.every(w => w.hinge.visible && !w.leg.visible));
+  jet.mesh.position.set(368, 40, 0);
+  for (let i = 0; i < 100; i++) jet.update(1 / 60, { speed: 75 });
+  assert.equal(gear.travel, 1, 'legacy pose uses terrain');
+  jet.mesh.position.y = 0;
+  jet.update(.016, { gY: NaN });
+  assert.equal(gear.travel, 0);
   let shared = 0, owned = 0;
   glass.geometry.addEventListener('dispose', () => shared++);
+  pivots[0].leg.geometry.addEventListener('dispose', () => shared++);
   bodyGeo.addEventListener('dispose', () => owned++);
   jet.dispose();
   jet.dispose();
@@ -70,5 +108,42 @@ for (const quality of ['high', 'mid', 'low']) {
 }
 assert(counts.low < counts.mid);
 assert.equal(counts.mid, counts.high);
-assert(local.info.pivots.every(w => w.pivot.parent === local.info.bodyG));
+assert(local.info.pivots.every(w => w.hinge.parent === local.info.bodyG));
+// Police AI drives the mesh directly without calling the network pose API.
+const patrol = vehicle.createVisual('jet');
+patrol.mesh.position.set(368, 90, 0);
+vehicle.update(1 / 60);
+assert.equal(patrol.info.gear.travel, 1);
+patrol.mesh.position.y = 0;
+vehicle.update(1 / 60);
+assert.equal(patrol.info.gear.travel, 0);
+patrol.dispose();
+// Far LOD must not restore the proxy wheels when crossing the distance cutoff.
+local.pos.set(368, 60, -115);
+local.speed = 65;
+local.vy = 0;
+local.pAng = 0;
+for (let i = 0; i < 95; i++) vehicle.update(1 / 60);
+assert.equal(local.info.lod, 1);
+assert.equal(local.info.gear.travel, 1);
+assert.equal(local.info.trimGeo.drawRange.count, local.info.tpl.gearCut);
+state.player.pos.copy(local.pos);
+vehicle.update(1 / 60);
+assert.equal(local.info.lod, 0);
+assert.equal(local.info.trimGeo.drawRange.count, local.info.tpl.gearCut);
+local.pos.set(368, 10, -120);
+local.speed = 45;
+local.vy = -6;
+local.pAng = -.14;
+local.yaw = 0;
+let extended = false;
+for (let i = 0; i < 200 && local.pos.y > 0; i++) {
+  state.player.pos.copy(local.pos);
+  vehicle.update(1 / 60);
+  if (local.pos.y > 1 && local.info.gear.travel === 0) extended = true;
+}
+assert(extended && !local.dead);
+assert.equal(local.pos.y, 0);
+assert.equal(local.info.gear.travel, 0);
+assert(local.info.bodyG.rotation.x <= 0);
 console.log('Jet geometry, pose, paint and resource ownership passed');

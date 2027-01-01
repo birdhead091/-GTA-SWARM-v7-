@@ -1050,16 +1050,17 @@
         return abs(x) > 5.16 ? 4 : abs(x) > 5.03 ? 10 : 0;
       }, fin ? side < 0 : side > 0, low ? [] : [4, 8]);
     }
-    function strut(a, b, r, col) {
+    const legs = [[], [], []];
+    function strut(index, a, b, r, col) {
       const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b);
       const axis = end.clone().sub(start);
       const g = new THREE.CylinderGeometry(r, r, axis.length(), low ? 6 : 10);
       g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(up, axis.normalize())));
-      trim.push({g, m: mat4(...start.lerp(end, .5).toArray()), col});
+      legs[index].push({g, m: mat4(...start.lerp(end, .5).toArray()), col});
     }
 
-    const slots = [{x: 0, y: wr, z: 3.4, front: true}];
-    strut([0, 1.21, 3.16], [0, .78, 3.38], .086, steel);
+    const slots = [{x: 0, y: wr, z: 3.4, front: true, hinge: [0, 1.21, 3.16]}];
+    strut(0, [0, 1.21, 3.16], [0, .78, 3.38], .086, steel);
     for (const d of [1, -1]) {
       foil(d, [[.39, 1.68, 2.24, -4.3, .49], [.69, 1.65, 1.84, -4.04, .415], [1.2, 1.61, 1.71, -3.78, .37],
         [1.65, 1.62, 1.5, -3.13, .245], [2.5, 1.6, .54, -2.97, .177],
@@ -1125,22 +1126,32 @@
           trim.push({g, col: steel});
         }
       }
-      slots.push({x: d * 1.55, y: wr, z: -.9, front: false});
-      strut([0, .36, 3.4], [d * .137, .36, 3.4], .057, steel);
-      strut([d * .137, .36, 3.4], [d * .137, .79, 3.38], .036, steel);
-      strut([d * .137, .78, 3.38], [0, .82, 3.36], .042, steel);
-      strut([d * .96, 1.17, -.63], [d * 1.31, .63, -.84], .102, steel);
-      strut([d * 1.28, .72, -.81], [d * 1.4, .36, -.9], .061, GREY);
-      strut([d * 1.4, .36, -.9], [d * 1.55, .36, -.9], .072, steel);
-      strut([d * 1.32, .6, -.84], [d * 1.27, 1.36, -1.62], .043, steel);
+      const main = slots.length, hinge = [d * 1.3, 1.22, -.63];
+      slots.push({x: d * 1.55, y: wr, z: -.9, front: false, hinge});
+      strut(0, [0, .36, 3.4], [d * .137, .36, 3.4], .057, steel);
+      strut(0, [d * .137, .36, 3.4], [d * .137, .79, 3.38], .036, steel);
+      strut(0, [d * .137, .78, 3.38], [0, .82, 3.36], .042, steel);
+      strut(main, hinge, [d * 1.31, .63, -.84], .102, steel);
+      strut(main, [d * 1.28, .72, -.81], [d * 1.4, .36, -.9], .061, GREY);
+      strut(main, [d * 1.4, .36, -.9], [d * 1.55, .36, -.9], .072, steel);
+      strut(main, [d * 1.32, .6, -.84], [d * 1.25, 1.22, -1.62], .043, steel);
     }
-    const glow = [[.076, .89, 3.38, 0], [-.076, .89, 3.38, 0], [1.53, 3.91, -5.29, 1], [-1.53, 3.91, -5.29, 1],
+    // Keep the landing lights on the nose skin, clear of the moving fork.
+    const glow = [[.19, 1.115, 3.38, 0], [-.19, 1.115, 3.38, 0], [1.53, 3.91, -5.29, 1], [-1.53, 3.91, -5.29, 1],
       [5.49, 1.53, -2.58, 6], [-5.49, 1.53, -2.58, 7], [0, 2.28, -3.28, 8]];
     const lampNames = ['hl', 'hr', 'tl', 'tr', 'nl', 'nr', 'nw'];
     glow.forEach(([x, y, z], i) => lamps.push(boxPart(.094, .08, .09, x, y, z,
       { name: lampNames[i] })));
     const T = { spec: s, prof: {spokes: 3}, hoodPivot: null, belt: 1, roofY: 2.5, cabZ: 0, hx: .5, jet: true };
-    finishAir(T, body, trim, lamps, glass, slots, wr, .2, glow, [[.13, .89, 3.4], [-.13, .89, 3.4]]);
+    // Static trim, deployed legs, then distant wheel proxies. Only show the
+    // separate shared leg meshes while the hinges are actually in transit.
+    legs.forEach((parts, i) => {
+      slots[i].leg = mergeParts(parts).geo;
+      trim.push(...parts);
+    });
+    legs[0][0].name = 'noseLeg';
+    finishAir(T, body, trim, lamps, glass, slots, wr, .2, glow, [[.19, 1.115, 3.4], [-.19, 1.115, 3.4]]);
+    T.gearCut = T.trim.ranges.noseLeg[0];
     return T;
   }
 
@@ -1609,6 +1620,15 @@
       if (slot.x < 0) wheel.rotation.y = PI;
       info.wheels.push(wheel);
       const rec = { pivot: node, mesh: wheel, front: slot.front, gone: false, extra: null };
+      if (s.jet) {
+        const hinge = rec.hinge = pivot(bodyG, ...slot.hinge);
+        hinge.add(node);
+        node.position.sub(hinge.position);
+        rec.leg = mesh(slot.leg, M.trim, hinge);
+        rec.leg.position.copy(hinge.position).negate();
+        rec.leg.visible = false;
+        rec.fold = slot.front ? 1.72 : -Math.sign(slot.x) * 2.26;
+      }
       info.pivots.push(rec);
       if (slot.dual) {
         rec.extra = mesh(tpl.wheelGeo, M.trim, node, false);
@@ -1641,11 +1661,42 @@
       info.shadow.position.y = .03;
       info.shadow.renderOrder = 3;
     }
+    if (s.jet) info.gear = { travel: 0, retract: false, initialized: false };
     applyShadows(info);
     return info;
   }
   function applyShadows(info, on = shadowsOn()) {
     for (const obj of info.casters) obj.castShadow = on;
+  }
+  function poseJetGear(info) {
+    const t = info.gear.travel, folded = t === 1, moving = t > 0 && !folded;
+    const eased = t * t * (3 - 2 * t);
+    const { tpl, lod } = info;
+    info.trimGeo.setDrawRange(0, t > 0 ? tpl.gearCut : lod === 1 ? Infinity : tpl.trimCut);
+    for (const rec of info.pivots) {
+      rec.hinge.visible = moving || (!folded && lod !== 1);
+      rec.leg.visible = moving;
+      if (!rec.gone) rec.pivot.visible = true;
+      if (rec.front) rec.hinge.rotation.x = rec.fold * eased;
+      else rec.hinge.rotation.z = rec.fold * eased;
+    }
+  }
+  function updateJetGear(info, dt, altitude, vy) {
+    const gear = info.gear;
+    const height = Number.isFinite(altitude) ? altitude : 0;
+    // Allow a full extension stroke before impact even on a steep approach.
+    // Separate thresholds prevent chatter on low passes over uneven terrain.
+    const approach = max(6, 2 + 1.4 * max(0, -vy));
+    if (height <= approach) gear.retract = false;
+    else if (height >= 13 && height > approach + 4) gear.retract = true;
+    let next = gear.retract ? min(1, gear.travel + dt / 1.35) : max(0, gear.travel - dt / 1.05);
+    if (!gear.initialized && gear.retract) next = 1;
+    gear.initialized = true;
+    // A warp, packet gap or rising terrain can skip the approach entirely.
+    next = min(next, clamp((height - 1.5) / 4.5, 0, 1));
+    if (next === gear.travel) return;
+    gear.travel = next;
+    poseJetGear(info);
   }
   // LOD 0 = full detail; LOD 1 = hood + wheels folded into the body / trim draw ranges (saves ~5 draw calls per car)
   function setLod(v, lod) {
@@ -1654,8 +1705,9 @@
     info.lod = lod;
     info.body.geometry.setDrawRange(0, (info.hood && (lod === 0 || info.hoodGone)) ? T.bodyCut : Infinity);
     if (info.hoodPivot && !info.hoodGone) info.hoodPivot.visible = lod === 0;
-    info.trim.geometry.setDrawRange(0, lod === 0 ? T.trimCut : Infinity);
     info.lamps.visible = lod === 0; // far away the shared glow sprites carry the lights
+    if (info.gear) return poseJetGear(info);
+    info.trim.geometry.setDrawRange(0, lod === 0 ? T.trimCut : Infinity);
     for (var i = 0; i < info.pivots.length; i++) if (!info.pivots[i].gone) info.pivots[i].pivot.visible = lod === 0;
   }
 
@@ -2894,6 +2946,7 @@
     info.nearVis = near && m.visible;
     var lodD = isLow() ? 26 : 48;
     setLod(v, (!v.dead && d2 > lodD * lodD) ? 1 : 0);
+    if (s.jet && !v.dead) updateJetGear(info, dt, v.pos.y - v.gY, v.vy);
     syncBodyEnv(info);
     if (!near) {
       info.shadowWorld = null;
@@ -2983,7 +3036,9 @@
       bg.position.y = v.hv + zr * sin(th);
       bg.position.z = zr * (1 - cos(th));
     } else {
-      if (bg.rotation.x !== v.pitch) bg.rotation.x = v.pitch;
+      // The pitch spring can lag touchdown. Keep the nose wheel above the runway.
+      const pitch = s.jet ? min(v.pitch, max(0, aalt) / info.tpl.wheels[0].z) : v.pitch;
+      if (bg.rotation.x !== pitch) bg.rotation.x = pitch;
       if (bg.rotation.z !== v.roll) bg.rotation.z = v.roll;
       bg.position.y = v.hv - (!s.boat && v.hp / v.maxHp < 0.3 ? 0.04 : 0);
     }
@@ -3259,7 +3314,7 @@
         list.splice(i, 1);
       }
     }
-    for (let i = 0; i < remoteVisuals.length; i++) syncRemote(remoteVisuals[i]);
+    for (let i = 0; i < remoteVisuals.length; i++) syncRemote(remoteVisuals[i], dt);
     writeGlows(list);
     // keep player in sync with vehicle
     const player = st.player, pv = player?.vehicle;
@@ -3312,9 +3367,23 @@
     bindEvents(subscriptions, [['settingsChanged', onSettings], ['environmentReady', onEnvReady]]);
     if (Game.scene?.environment) onEnvReady();
   }
-  function syncRemote({ mesh, info }) {
+  function syncRemote({ mesh, info }, dt) {
     syncBodyEnv(info);
     updateContactShadow(info, mesh.position);
+    // Police aircraft move their mesh directly and never call vis.update.
+    if (dt && info.gear && !info.gear.poseDriven) remoteJetGear(info, dt);
+  }
+  function remoteJetGear(info, dt, pose) {
+    const { x, y, z } = info.group.position;
+    const gear = info.gear;
+    const ground = Number.isFinite(pose?.gY) ? pose.gY :
+      Game.wq.world()?.groundHeight?.(x, z);
+    // Smooth packet steps before estimating approach time. Ignore teleports.
+    const dy = y - gear.lastY;
+    const vy = dt > 0 && abs(dy) <= 120 * dt + 2 ? clamp(dy / dt, -120, 120) : 0;
+    gear.lastY = y;
+    gear.vy = lerp(gear.vy || 0, vy, min(1, dt * 6));
+    updateJetGear(info, dt, Number.isFinite(ground) ? y - ground : 0, gear.vy);
   }
 
   function spinRotor(info, dt, speed) {
@@ -3334,6 +3403,10 @@
         if (disposed) return;
         const speed = num(+pose?.speed), steer = num(+pose?.steer);
         if (!(dt > 0) || !Number.isFinite(dt)) dt = 0;
+        if (s.jet) {
+          info.gear.poseDriven = true;
+          remoteJetGear(info, dt, pose);
+        }
         elapsed += dt;
         rotation += speed * dt / s.wr;
         turnWheels(info, rotation, steer, speed);
