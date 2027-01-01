@@ -1201,6 +1201,9 @@
     mini: 'M0 -8L6 7L0 3L-6 7Z', full: 'M0 -12L9 10L0 5L-9 10Z',
     phone: 'M0 -9L7 8L0 4L-7 8Z', edge: 'M7 0L-5 6L-5 -6Z'
   };
+  // Story rebuilds blip objects every tick. Cache by fixed marker coordinates,
+  // excluding actors, objectives and proximity-only pickups.
+  const zoneLayout = { pins: [], labels: [] };
   function zoneLabels(c, ext, k) {
     const zones = G.world?.zones, named = zones?.length, scale = worldHalf() / 300;
     c.textAlign = 'center';
@@ -1209,15 +1212,64 @@
     c.strokeStyle = 'rgba(0,0,0,.6)';
     c.font = '900 ' + (named ? 20 : 18) + 'px "Microsoft JhengHei","PingFang TC","Noto Sans TC",Arial';
     c.fillStyle = named ? 'rgba(255,255,255,.92)' : 'rgba(255,255,255,.85)';
-    const placed = [];
-    for (const z of named ? zones : DIST) {
-      if (!z || (named && z.minX == null)) continue;
-      const x = ((named ? (z.minX + z.maxX) / 2 : z.x * scale) + ext) * k;
-      let y = ((named ? (z.minZ + z.maxZ) / 2 : z.z * scale) + ext) * k;
-      const label = zoneZh(z);
-      const halfWidth = c.measureText(label).width / 2 + 3;
-      while (placed.some(p => Math.abs(x - p.x) < halfWidth + p.halfWidth && Math.abs(y - p.y) < 25)) y -= 25;
-      placed.push({ x, y, halfWidth });
+    const { pins, labels } = zoneLayout;
+    const { width, height } = c.canvas;
+    let count = 0, dirty = zoneLayout.zones !== zones || zoneLayout.ext !== ext ||
+      zoneLayout.k !== k || zoneLayout.width !== width || zoneLayout.height !== height;
+    function pin(pos, radius) {
+      if (!pos || pos.x == null || pos.z == null) return;
+      const x = (pos.x + ext) * k, y = (pos.z + ext) * k;
+      const prev = pins[count];
+      if (!prev || prev.x !== x || prev.y !== y || prev.w !== radius) {
+        pins[count] = { x, y, w: radius, h: radius };
+        dirty = true;
+      }
+      count++;
+    }
+    const list = S().blips || empty;
+    if (!list.some(hasPlace)) {
+      for (const b of G.world?.shops || empty) pin(b?.door || b?.counter, 12);
+      for (const b of G.world?.safehouses || empty) pin(b?.door, 12);
+    }
+    for (const b of list) {
+      if (hasPlace(b) || b?.type === 'story') pin(b.x == null ? b.pos : b, b.type === 'story' ? 24 : 12);
+    }
+    if (dirty || pins.length !== count) {
+      pins.length = count;
+      labels.length = 0;
+      Object.assign(zoneLayout, { zones, ext, k, width, height });
+      const occupied = pins.slice();
+      for (const z of named ? zones : DIST) {
+        if (!z || (named && z.minX == null)) continue;
+        const label = zoneZh(z);
+        const w = c.measureText(label).width / 2 + 4, h = 15;
+        const cx = ((named ? (z.minX + z.maxX) / 2 : z.x * scale) + ext) * k;
+        const cy = ((named ? (z.minZ + z.maxZ) / 2 : z.z * scale) + ext) * k;
+        // The closest free rectangle touches either an obstacle or an anchor axis.
+        const xs = [Math.max(w, Math.min(width - w, cx))];
+        const ys = [Math.max(h, Math.min(height - h, cy))];
+        for (const p of occupied) {
+          xs.push(p.x - p.w - w, p.x + p.w + w);
+          ys.push(p.y - p.h - h, p.y + p.h + h);
+        }
+        const box = { label, w, h, x: xs[0], y: ys[0] };
+        let best = Infinity;
+        for (const x of xs) {
+          if (x < w || x > width - w || (x - cx) ** 2 >= best) continue;
+          for (const y of ys) {
+            const d = (x - cx) ** 2 + (y - cy) ** 2;
+            if (y < h || y > height - h || d >= best) continue;
+            if (occupied.some(p => Math.abs(x - p.x) < w + p.w - 1e-6 && Math.abs(y - p.y) < h + p.h - 1e-6)) continue;
+            best = d;
+            box.x = x;
+            box.y = y;
+          }
+        }
+        labels.push(box);
+        occupied.push(box);
+      }
+    }
+    for (const { label, x, y } of labels) {
       if (named) c.strokeText(label, x, y);
       c.fillText(label, x, y);
     }
