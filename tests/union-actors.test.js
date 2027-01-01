@@ -69,6 +69,43 @@ for (const w of P.weaponList()) {
 assert(P.giveAttachment('rifle','sight'));
 assert(P.hasAttachment('rifle','sight'));
 P.selectWeapon('rifle');
+// A low rifle crosses the teller desk before the player's capsule reaches it.
+// Check the actual mesh in world space, including recovery after aiming.
+function rifleTip() {
+  for (let i=0;i<30;i++) G.modules.player.update(1/60,G);
+  P.mesh.updateMatrixWorld(true);
+  let tip;
+  P.mesh.traverseVisible(o=>{
+    if (!o.isMesh || o.isSkinnedMesh) return;
+    o.geometry.computeBoundingBox();
+    const y=o.geometry.boundingBox.min.y;
+    if (y < -.8) tip=o.localToWorld(new T.Vector3(0,y,0));
+  });
+  assert.ok(tip);
+  return tip.y;
+}
+G.world.interiors=[{id:'testBank',kind:'bank'}];
+const desk={interior:'testBank',kind:'prop',minX:-4,maxX:4,minZ:.4,maxZ:1.12,h:1.45};
+for (const id of ['jason','lucia']) {
+  P.switchCharacter(id,{force:true,instant:true});
+  P.selectWeapon('rifle');
+  st.pos.set(0,0,0);
+  st.yaw=P.camYaw=0;
+  S.interior=desk.interior;
+  G.world.colliders.push(desk);
+  assert.ok(rifleTip()>desk.h);
+  assert.equal(P.aiming,false);
+  G.input.rightDown=true;
+  assert.ok(rifleTip()<1.8);
+  assert.equal(P.aiming,true);
+  G.input.rightDown=false;
+  assert.ok(rifleTip()>desk.h);
+  st.pos.z=-3;
+  assert.ok(rifleTip()<1.1);
+  G.world.colliders.pop();
+  S.interior=null;
+}
+st.pos.set(0,0,0);
 const ammo = P.ammoPools().rifle;
 G.emit('pickup',{kind:'ammo',amount:30});
 assert(P.ammoPools().rifle>ammo);
