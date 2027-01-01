@@ -1327,7 +1327,7 @@
       return;
     }
     const x = p.pos.x, z = p.pos.z, s = walkAt(x, z, p.walkStrip);
-    p.progressX = x; p.progressZ = z; p.progressT = 0;
+    if (!p.progressT) { p.progressX = x; p.progressZ = z; p.progressT = 0; }
     if (!s) return;
     p.walkStrip = s;
     const lo = s.vertical ? s.z0 : s.x0, hi = s.vertical ? s.z1 : s.x1;
@@ -1405,35 +1405,97 @@
     initSocial(p); p.homeX = x; p.homeZ = z; p.swimmer = false; p.amphib = false; p.swimming = false; p.comFight = false; p.pt = 0; p.fidT = undefined;
     if (kind === 'swim' && zone === 'beach' && x >= 310 && z > -358 && z < 440 && Math.random() < 0.4) { p.swimmer = true; p.amphib = true; p.speed = rand(0.9, 1.3); }
     p.radius = 0.4; p.walkStrip = null; p.walkDir = Math.random() < 0.5 ? -1 : 1;
-    p.detour = 0; p.crossing = null;
+    p.detour = 0; p.crossing = null; p.progressT = 0;
     pickWanderTarget(p);
   }
 
-  // Scripted encounters can take place off the street (including on piers).
-  // Preserve the requested formation first. Search locally, within the
-  // interaction radius, when a wall, another actor or water blocks a slot.
-  function storySpot(x, z, opts) {
-    const w = Game.world, { anchor, range } = opts;
-    if (opts.storyRole === 'clerk')
-      return w.shops.some(s => s.counter && s.counter.x === x && s.counter.z === z) ? {x,z} : null;
-    if (!anchor || !Number.isFinite(range)) return null;
-    function free(px, pz) {
-      return dist2(px, pz, anchor.x, anchor.z) < range * range &&
-        inWorld(px, pz) && !w.collide(px, pz, FOOT) && !isWater(px, pz) &&
-        !isWater(px - FOOT, pz) && !isWater(px + FOOT, pz) &&
-        !isWater(px, pz - FOOT) && !isWater(px, pz + FOOT) &&
-        !S.peds.some(p => p && p.pos && dist2(px, pz, p.pos.x, p.pos.z) < 0.81);
+  // Use the same finite rectangles as world.js flatW, including square
+  // local-road end caps. Placements are rare, unlike per-frame walking.
+  function safeFoot(x, z) {
+    const w = Game.world;
+    if (!w?.roadSurfaces) return true;
+    const overlaps = r => x + FOOT >= r.x0 && x - FOOT <= r.x1 &&
+      z + FOOT >= r.z0 && z - FOOT <= r.z1;
+    if (w.roadSurfaces.some(overlaps) || overlaps(w.airport.runway) || overlaps(w.airport.apron)) return false;
+    if (!clearFoot(x, z)) return false;
+    // The terrain renderer drops 2.5 m tiles by centre; a pier can still
+    // cover a removed tile. Test all tiles touched by the footprint.
+    for (const dx of [-FOOT, FOOT]) for (const dz of [-FOOT, FOOT]) {
+      const px = x + dx, pz = z + dz;
+      if (isWater(px, pz)) return false;
+      const cx = Math.floor(px / 2.5) * 2.5 + 1.25, cz = Math.floor(pz / 2.5) * 2.5 + 1.25;
+      if (isWater(cx, cz) && !walkAt(px, pz) &&
+          !w.decks.some(d => px >= d.x0 && px <= d.x1 && pz >= d.z0 && pz <= d.z1)) return false;
     }
-    if (free(x, z)) return {x, z};
-    const a = Math.atan2(z - anchor.z, x - anchor.x);
-    for (const r of [1, 2, 3, 5, 8, 12, 18, 24, 30]) {
-      for (let i = 0; i < 16; i++) {
-        const angle = a + Math.PI + i * Math.PI / 8;
-        const px = x + Math.cos(angle) * r, pz = z + Math.sin(angle) * r;
-        if (free(px, pz)) return {x: px, z: pz};
+    return true;
+  }
+
+  function encounterSpot(x, z, anchor, range, reserved = []) {
+    const w = Game.world;
+    if (!w?.roadSurfaces) return {x,z};
+    let ground = null;
+    function consider(px, pz) {
+      if (dist2(px, pz, anchor.x, anchor.z) >= range * range || !safeFoot(px, pz)) return null;
+      const near = q => dist2(px, pz, q.x, q.z) < 1;
+      if (reserved.some(near) || S.peds.some(p => p?.pos && near(p.pos)) ||
+          S.cops.some(p => p?.pos && near(p.pos))) return null;
+      if (walkAt(px, pz)) return {x: px, z: pz};
+      if (!ground) ground = {x: px, z: pz};
+      return null;
+    }
+    const exact = consider(x, z);
+    if (exact) return exact;
+    const preferPaving = !ground && range >= 20;
+    for (const r of [1.2, 2.5, 4, 6, 8, 11, 14, 17, 21, 26, 32, 40]) {
+      if (ground && r > (preferPaving ? 21 : 4)) return ground;
+      for (let i = 0; i < 24; i++) {
+        const a = i * Math.PI / 12;
+        const spot = consider(x + Math.sin(a) * r, z + Math.cos(a) * r);
+        if (spot) return spot;
       }
     }
-    return null;
+    return ground;
+  }
+
+  function encounterCenter(origin) {
+    return encounterSpot(origin.x, origin.z, origin, 36);
+  }
+
+  // The stop is inside the lane, the waiting point outside. Reject
+  // intersections by checking the pedestrian against every road rectangle.
+  function pickupPair(origin) {
+    const w = Game.world;
+    let best = null, limit = 90 * 90;
+    for (const r of w.roadSurfaces) {
+      const vertical = r.z1 - r.z0 > r.x1 - r.x0;
+      const u = vertical ? origin.z : origin.x;
+      const lo = vertical ? r.z0 : r.x0, hi = vertical ? r.z1 : r.x1;
+      for (const side of [-1, 1]) {
+        const edge = vertical ? (side < 0 ? r.x0 : r.x1) : (side < 0 ? r.z0 : r.z1);
+        const point = (a, b) => vertical ? {x: a, z: b} : {x: b, z: a};
+        for (let i = 0; i <= 64; i++) {
+          const along = clamp(u, lo + 4, hi - 4) + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 2;
+          if (along < lo + 4 || along > hi - 4) continue;
+          const stop = point(edge - side * 2.5, along);
+          const d = dist2(stop.x, stop.z, origin.x, origin.z);
+          if (d >= limit) continue;
+          const wait = point(edge + side * 1.25, along);
+          if (!walkable(wait.x, wait.z) || !safeFoot(wait.x, wait.z) ||
+              isWater(stop.x, stop.z) || w.collide(stop.x, stop.z, 1.5) ||
+              S.peds.some(p => p?.pos && dist2(wait.x, wait.z, p.pos.x, p.pos.z) < 1)) continue;
+          best = {stop, wait}; limit = d;
+        }
+      }
+    }
+    return best;
+  }
+
+  function storySpot(x, z, opts) {
+    if (opts.storyRole === 'clerk')
+      return Game.world.shops.some(s => s.counter?.x === x && s.counter.z === z) &&
+        safeFoot(x, z) ? {x,z} : null;
+    if (!opts.anchor || !Number.isFinite(opts.range)) return null;
+    return encounterSpot(x, z, opts.anchor, opts.range);
   }
 
   function spawnPed(x, z, beach, opts) {
@@ -1752,6 +1814,24 @@
     return true;
   }
 
+  // Probe along the strip first. A diagonal toward its centre can alternate
+  // indefinitely between furniture and the inner edge of a narrow gap.
+  function escapeRecess(p) {
+    const s = walkAt(p.pos.x, p.pos.z);
+    if (!s) return;
+    let best = 0;
+    for (const [dx, dz] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+      let d = 0;
+      while (d < 3 && canStep(p, p.pos.x + dx * (d + 0.2), p.pos.z + dz * (d + 0.2))) d += 0.2;
+      if (d > best) {
+        best = d; p.detourX = dx; p.detourZ = dz;
+        p.walkDir = (s.vertical ? dz : dx) || p.walkDir;
+      }
+    }
+    p.detour = best;
+    pickWanderTarget(p);
+  }
+
   function updateCalm(p, dt) {
     if (p.comp && updateCompanion(p, dt)) return;
     if (p.chatT > 0) { p.chatT -= dt; p.curSpeed = 0; if (p.mode !== 'sit') facePlayerSoft(p, dt); return; }
@@ -1790,12 +1870,12 @@
     if (p.idle > 0) { p.idle -= dt; p.curSpeed = 0; return; }
     var tdx = p.tx - p.pos.x, tdz = p.tz - p.pos.z;
     if (tdx * tdx + tdz * tdz < 1.6 * 1.6) { p.idle = p.mode === 'jog' ? rand(0, 0.4) : rand(0.3, 3); pickWanderTarget(p); }
-    else if (moveHuman(p, dt, tdx, tdz, p.speed, 8)) pickWanderTarget(p);
-    else if (!p.swimmer && (p.progressT += dt) >= 2) {
+    else {
+      if (moveHuman(p, dt, tdx, tdz, p.speed, 8)) pickWanderTarget(p);
+      if (p.swimmer || (p.progressT += dt) < 2) return;
       // A row of stalls may allow side steps without any forward progress.
       if (dist2(p.pos.x, p.pos.z, p.progressX, p.progressZ) < 1) {
-        p.walkDir *= -1; p.detour = 0;
-        pickWanderTarget(p);
+        escapeRecess(p);
       }
       p.progressX = p.pos.x; p.progressZ = p.pos.z; p.progressT = 0;
     }
@@ -2305,7 +2385,10 @@
     return true;
   }
 
-  function makeCop(x, z, swat) {
+  function makeCop(x, z, swat, minDistance = 0) {
+    const spot = encounterCenter({x,z});
+    if (!spot || (minDistance && dist2(spot.x, spot.z, ppos().x, ppos().z) < minDistance ** 2)) return null;
+    x = spot.x; z = spot.z;
     var look = genLook('city', swat ? 'swat' : 'cop');
     var hm = makeHuman(look, 1);
     var bs = swat ? 1.06 : 1;
@@ -2937,7 +3020,7 @@
         }
         if (!q) q = pointNearPlayer(45, 75);
         var swat = w >= 4 && Math.random() < (w >= 5 ? 0.7 : 0.4);
-        var nc = makeCop(q.x, q.z, swat); searchPoint(nc);
+        var nc = makeCop(q.x, q.z, swat, seen ? 35 : 50); if (nc) searchPoint(nc);
       }
     }
   }
@@ -3560,6 +3643,22 @@
     }
     return null;
   }
+  function crossingTraffic(c) {
+    const dx = c.bx - c.ax, dz = c.bz - c.az, duration = Math.hypot(dx, dz) / 5.6;
+    for (const v of S.vehicles) {
+      if (!v || v.dead || !v.pos) continue;
+      const x = v.pos.x - c.ax, z = v.pos.z - c.az;
+      const speed = v.speed || 0;
+      const moving = v.vel && (v.vel.x || v.vel.z);
+      const vx = (moving ? v.vel.x : Math.sin(v.yaw || 0) * speed) - dx / duration;
+      const vz = (moving ? v.vel.z : Math.cos(v.yaw || 0) * speed) - dz / duration;
+      // Closest approach under constant relative velocity until the far curb.
+      const t = clamp(-(x * vx + z * vz) / (vx * vx + vz * vz || 1), 0, duration);
+      const margin = 3.5 + Math.min(4, Math.abs(speed) * 0.24);
+      if ((x + vx * t) ** 2 + (z + vz * t) ** 2 < margin * margin) return true;
+    }
+    return false;
+  }
   function crossStreet(p, dt) {
     const c = p.crossing;
     if (c.approach && !p.comp) { p.crossing = null; pickWanderTarget(p); return; }
@@ -3574,10 +3673,11 @@
     if (step < d) return;
     if (c.approach) {
       // A passing car may have arrived during the approach. Wait on the curb.
-      if (S.vehicles.some(v => v && !v.dead && v.pos &&
-          Math.abs(v.pos.x - (c.ax + c.bx) / 2) < 16 && Math.abs(v.pos.z - (c.az + c.bz) / 2) < 16)) {
-        p.crossing = null; p.comp.probe = 0.5;
-      } else c.approach = false;
+      if (c.wait > 0) { c.wait -= dt; return; }
+      if (dist2(ppos().x, ppos().z, c.ax, c.az) < dist2(ppos().x, ppos().z, c.bx, c.bz)) {
+        p.crossing = null;
+      } else if (crossingTraffic(c)) c.wait = 0.16;
+      else c.approach = false;
     } else {
       p.crossing = null; p.detour = 0;
       pickWanderTarget(p);
@@ -4200,6 +4300,7 @@
     reportCrime: crime,
     dropCash: dropCash,
     spawnPed,                 // (x, z, beach|zoneType, {kind, look, persist})
+    encounterCenter, encounterSpot, pickupPair, safeFoot,
     spawnCop: makeCop,
     spawnHeli: spawnHeli,
     spawnJet: spawnJet,

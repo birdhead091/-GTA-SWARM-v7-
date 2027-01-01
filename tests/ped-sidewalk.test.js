@@ -178,6 +178,26 @@ for (let i=0;i<200;i++) {
   assert.ok(follower.pos.x<40 && !onRoad(follower.pos.x,follower.pos.z,.4));
 }
 sim.clear();
+// A moving animation can still be trapped. Measure net range before panic.
+let rng=44177;
+Math.random=()=>((rng=(Math.imul(rng,1664525)+1013904223)>>>0)/4294967296);
+const gap=Game.ai.spawnPed(234.83935398197727,72.50623800870592,'city',{kind:'casual'});
+// Third actor from the recorded sequence, independent of pooled looks.
+Object.assign(gap,{mode:'normal',speed:1.932900183624588,idle:0.12398656643927097,
+  walkDir:-1,tx:237,tz:61.46});
+const initial=gap.pos.clone();
+S.player.pos.copy(initial);
+let range=0;
+for (let i=0;i<2700;i++) {
+  const previous=gap.pos.clone();
+  sim.updatePed(gap,.05,true);
+  assert.ok(gap.pos.distanceTo(previous)<=.301);
+  assert.ok(!onRoad(gap.pos.x,gap.pos.z,gap.radius) && !w.collide(gap.pos.x,gap.pos.z,gap.radius));
+  assert.ok(S.peds.includes(gap));
+  range=Math.max(range,gap.pos.distanceTo(initial));
+}
+assert.ok(range>5,'must actually leave the 1 m oscillation pocket');
+sim.clear();
 Game.settings.quality='low';
 S.player.pos.set(0,0,0);
 for (let i=0;i<80;i++) sim.tick(0.2);

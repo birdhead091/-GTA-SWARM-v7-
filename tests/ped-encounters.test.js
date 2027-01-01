@@ -33,6 +33,29 @@ const t=Game.probe;
 Game.player={weapon:{id:'fists'}};
 t.syncWorldPlaces();
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+const roadRects=[...w.roadSurfaces,w.airport.runway,w.airport.apron];
+function checkBirth(p) {
+  const {x,z}=p.pos, r=p.radius;
+  assert.ok(!w.collide(x,z,r) && !w.isWater(x,z));
+  for (const q of roadRects) {
+    assert.ok(x+r<q.x0 || x-r>q.x1 || z+r<q.z0 || z-r>q.z1,
+      (p.role || 'officer')+' overlaps road at '+x+','+z);
+  }
+  assert.equal(p.mesh.position.x,x);
+  assert.equal(p.mesh.position.z,z);
+}
+const spawnActor=ai.spawnPed;
+ai.spawnPed=(...args)=>{
+  const p=spawnActor(...args);
+  if (p) checkBirth(p);
+  return p;
+};
+for (const [x,z] of [[50,50],[39.9,0],[-398,0],[368,-60],[352,-70],[0,405]]) {
+  const cop=ai.spawnCop(x,z,false);
+  assert.ok(cop);
+  checkBirth(cop);
+}
+ai.clearCops();
 function clear() {
   t.abortActivity();
   t.clearGang();
@@ -71,6 +94,9 @@ function missionSteps(failure) {
       assert.equal(S.peds.length,2);
       for (const p of S.peds) assert.ok(dist(p.pos,target)<8);
       assert.ok(step.check(c));
+      for (const p of S.peds) checkBirth(p);
+      for (const q of roadRects)
+        assert.ok(target.x<q.x0 || target.x>q.x1 || target.z<q.z0 || target.z>q.z1);
     }
     clear();
   }
@@ -91,12 +117,35 @@ for (const [x,z] of sites) {
       assert.ok(dist(o.ped.pos,o.pick)<4);
       t.updateActivity(.03);
       assert.ok(dist(o.ped.pos,o.pick)<4);
-      pp.set(o.pick.x,0,o.pick.z);
+      checkBirth(o.ped);
+      assert.equal(dist(S.objective.pos,o.pick),0);
+      const vehicle=S.player.vehicle;
+      S.player.vehicle=null;
+      t.updateActivity(.03);
+      assert.equal(dist(S.objective.pos,o.ped.pos),0);
+      pp.set(o.ped.pos.x+4.1,0,o.ped.pos.z);
+      t.updateActivity(.03);
+      assert.equal(o.stage,'pickup');
+      if (id==='taxi') {
+        S.player.vehicle=vehicle;
+        pp.set(o.pick.x+8.1,0,o.pick.z);
+        t.updateActivity(.03);
+        assert.equal(o.stage,'pickup');
+        pp.set(o.pick.x+7.9,0,o.pick.z);
+      } else pp.set(o.ped.pos.x+3.9,0,o.ped.pos.z);
     }
     if (id==='undercover') o.steps[1].onStart(o);
     for (let i=0;i<34 && t.act;i++) t.updateActivity(.1);
     assert.equal(t.act,o,id+' at '+x+','+z);
-    if (id==='arena') assert.equal(o.total,4);
+    if (id==='arena') {
+      assert.equal(o.total,4);
+      for (const n of [6,8]) {
+        for (const p of S.peds) if (p.role==='gang' && p.alive) p.takeHit(500,'player');
+        for (let i=0;i<40;i++) t.updateActivity(.1);
+        assert.equal(o.total,n);
+        assert.equal(S.peds.filter(p=>p.role==='gang' && p.alive).length,n);
+      }
+    }
     if (id==='vigilante') assert.equal(o.total,6);
     if (id==='bodyguard') assert.ok(o.vip.alive);
     if (id==='boxing') assert.ok(o.fighter.alive);
@@ -137,6 +186,27 @@ for (const dismiss of [false,true]) {
   assert.ok(crossed);
   if (dismiss) assert.equal(p.comp,null);
   else assert.ok(dist(p.pos,pp)<4);
+  clear();
+}
+// Reproduce the moving-car case with real vehicle collision handling.
+instrument('vehicle','Game.modules.vehicle =','Game.hitTest=runOverPeds;');
+for (const direction of [-1,1,0]) {
+  S.vehicles=[];
+  pp.set(37,0,1);
+  const p=ai.spawnPed(37,0,'city',{kind:'casual'});
+  p.pers='friendly'; p.mood=80;
+  assert.ok(ai.interact(p.id,'follow').ok);
+  pp.set(64,0,1);
+  const v=direction && Game.vehicle.spawn('sedan',50,30,direction<0?Math.PI:0);
+  if (v) v.speed=13;
+  for (let i=0;i<180;i++) {
+    S.time+=.04;
+    sim.updatePed(p,.04,true);
+    if (v) { v.pos.z+=direction*.52; Game.hitTest(v); }
+    assert.ok(p.alive);
+    if (i===25) assert.ok(direction<0 ? p.pos.x<39.6 : p.pos.x>40);
+  }
+  assert.ok(p.pos.x>60.4);
   clear();
 }
 Math.random=original;

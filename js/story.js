@@ -153,6 +153,7 @@
   const hasPed = p => !!(p && (S().peds || []).includes(p));
   const mkPed = (x, z, storyRole, anchor, range) =>
     safe(() => G.ai?.spawnPed?.(x, z, false, { storyRole, anchor, range }));
+  const encounterCenter = origin => G.ai?.encounterCenter ? G.ai.encounterCenter(origin) : origin;
   const clearClerks = () => shops.forEach(s => {
     if (s.clerk?.alive) rmEnt('peds', s.clerk);
     s.clerk = null;
@@ -160,8 +161,8 @@
   function facePlayer(p, cx, cz) {
     Object.assign(p, { state: 'walk', fleeT: 0, panic: false, mode: 'chat', idle: 1e9, cx, cz });
   }
-  function pinPed(p, x, z, fx, fz) {
-    Object.assign(p.pos, { x, z });
+  function pinPed(p, fx, fz) {
+    const {x, z} = p.pos;
     facePlayer(p, fx, fz);
     if (p.look) p.look.phone = false;
     p.mesh?.position.set(x, 0, z);
@@ -195,7 +196,7 @@
       const yaw = c.yaw || 0, handsUp = s.handsT > 0;
       const fx = handsUp ? pp.x : c.x + Math.sin(yaw) * 3;
       const fz = handsUp ? pp.z : c.z + Math.cos(yaw) * 3;
-      pinPed(s.clerk, c.x, c.z, fx, fz);
+      pinPed(s.clerk, fx, fz);
       if (!handsUp) continue;
       s.handsT -= dt;
       const arms = s.clerk.mesh?.userData;
@@ -209,15 +210,24 @@
   const gang = [], crew = [];
   let tracer = null, tracerT = 0;
   function spawnGang(n, cx, cz, r) {
+    const anchor = encounterCenter({x: cx, z: cz});
+    if (!anchor) return;
+    const spots = [], range = r * 1.25;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * 6.283 + rand(-0.3, 0.3), rr = r * rand(0.7, 1.2);
-      let x = cx + Math.sin(a) * rr, z = cz + Math.cos(a) * rr;
+      let x = anchor.x + Math.sin(a) * rr, z = anchor.z + Math.cos(a) * rr;
       if (isWater(x, z)) {
-        x = cx + Math.sin(a) * 3;
-        z = cz + Math.cos(a) * 3;
+        x = anchor.x + Math.sin(a) * 3;
+        z = anchor.z + Math.cos(a) * 3;
       }
-      const p = mkPed(x, z, 'gang', {x: cx, z: cz}, r * 1.25);
-      if (!p) continue;
+      const spot = G.ai?.encounterSpot?.(x, z, anchor, range, spots);
+      if (!spot) return;
+      spots.push(spot);
+    }
+    const start = gang.length;
+    for (const spot of spots) {
+      const p = mkPed(spot.x, spot.z, 'gang', anchor, range);
+      if (!p) { clearPeds(gang.splice(start)); return; }
       Object.assign(p, { role: 'gang', hp: 60, shootT: rand(1.5, 3), isGang: true });
       tintPed(p, 0x2a8a3a);
       const orig = p.takeHit;
@@ -280,7 +290,7 @@
     }
     for (let i = crew.length - 1; i >= 0; i--) {
       if (!hasPed(crew[i]) || !crew[i].alive) crew.splice(i, 1);
-      else pinPed(crew[i], crew[i].pos.x, crew[i].pos.z, pp.x, pp.z);
+      else pinPed(crew[i], pp.x, pp.z);
     }
   }
   const gangAlive = () => gang.reduce((n, g) => n + (g.alive && hasPed(g) ? 1 : 0), 0);
@@ -288,16 +298,23 @@
     for (const p of arr) if (p.alive) rmEnt('peds', p);
     arr.length = 0;
   };
-  function spawnCrew(x, z, anchor) {
+  function spawnCrew(anchor) {
+    const safe = encounterCenter(anchor);
+    if (!safe) return false;
+    anchor.x = safe.x; anchor.z = safe.z;
+    const x = anchor.x + 3, z = anchor.z + 3;
     [0xd94f70, 0x3a6fd9].forEach((col, i) => {
       const p = mkPed(x + (i ? 1.2 : -1.2), z + 1, 'crew', anchor, 8);
       if (p) {
         p.role = 'crew';
         tintPed(p, col);
-        pinPed(p, p.pos.x, p.pos.z, x, z);
+        pinPed(p, x, z);
         crew.push(p);
       }
     });
+    if (crew.length === 2) return true;
+    clearPeds(crew);
+    return false;
   }
   function spawnVeh(type, { x, z }, yaw = 0) {
     if (!G.vehicle?.spawn) return null;
@@ -612,7 +629,7 @@
     mission('big_score', '大案子', 'lucia', 5000,
       [['Luna', '人馬在倉庫集合。傑斯開車，我負責講話。'], ['Jace', '妳總是在講話。'], ['Luna', '而且每次都有用。']],
       [['Jace', '我們辦到了。我們真的辦到了。'], ['Luna', '別大聲說出來。永遠別。']], [
-        areaStep('到倉庫與夥伴會合', 8, 'ware', 'industrial', 90, -140, q => { spawnCrew(q.x + 3, q.z + 3, q); return crew.length === 2; }),
+        areaStep('到倉庫與夥伴會合', 8, 'ware', 'industrial', 90, -140, spawnCrew),
         {
           label: '切換到另一位角色（按 C）', type: 'switch', pos: () => null, check: c => c.data.switched,
           enter: c => {
@@ -1732,7 +1749,14 @@
     var o = { kind: 'job', stage: 'pickup', pick: pick, dest: null, ped: null, limit: 0, left: 0, base: 0, offFoot: 0, pickT: 120,
       cleanup: function () { if (o.ped && o.ped.alive) removePed(o.ped); o.ped = null; } };
     if (id === 'taxi' || id === 'ambulance') {
-      var ped = mkPed(pick.x + 2.5, pick.z + 2.5, 'fare', pick, 4);
+      let pair = G.ai?.pickupPair?.(pick);
+      for (let i = 0; !pair && i < 5; i++) {
+        const next = findRoadAt(110, 230, from);
+        if (next) pair = G.ai?.pickupPair?.(next);
+      }
+      if (!pair) { feed('找不到安全接客點'); return false; }
+      o.pick = pair.stop;
+      var ped = mkPed(pair.wait.x, pair.wait.z, 'fare', pair.wait, 1);
       if (!ped) { feed('無法生成接送對象'); return false; }
       ped.role = 'fare'; o.ped = ped;
     }
@@ -1744,10 +1768,11 @@
     var o = ACT, a = o.pub, id = o.id, pp = pPos(), v = P().vehicle, who = id === 'delivery' ? '包裹' : id === 'ambulance' ? '傷患' : '乘客';
     if (o.stage === 'pickup') {
       o.pickT -= dt; a.timer = o.pickT; a.timerMode = 'left';
-      setBeam('act', o.pick, 0xffd23c, 1); setActObj(o.pick.x, o.pick.z, '接' + who);
-      if (o.ped) { if (!o.ped.alive) { endAct(false, who + '出事了'); return; } pinPed(o.ped, o.ped.pos.x, o.ped.pos.z, pp.x, pp.z); }
+      const target = !v && o.ped ? o.ped.pos : o.pick;
+      setBeam('act', target, 0xffd23c, 1); setActObj(target.x, target.z, '接' + who);
+      if (o.ped) { if (!o.ped.alive) { endAct(false, who + '出事了'); return; } pinPed(o.ped, pp.x, pp.z); }
       a.text = '前往' + (id === 'delivery' ? '取件點' : '接' + who + '的地點'); a.progress = '';
-      var dd = d2(pp.x, pp.z, o.pick.x, o.pick.z), slow = !v || Math.abs(v.speed || 0) < 9;
+      var dd = d2(pp.x, pp.z, target.x, target.z), slow = !v || Math.abs(v.speed || 0) < 9;
       if (o.pickT <= 0) { endAct(false, '來不及趕到'); return; }
       if (dd < (v ? 8 * 8 : 4 * 4) && slow) {
         if (o.ped) { removePed(o.ped); o.ped = null; }
@@ -1790,8 +1815,11 @@
       if (o.total < 6) { endAct(false, '無法生成目標'); return false; }
       actBanner(def.title, '擊倒街頭歹徒 ×' + o.total, '#ff5a5a');
     } else {
-      o = { kind: 'fight', center: { x: pp.x, z: pp.z }, wave: 0, waves: [4, 6, 8], pause: 2.5, total: 0, cleanup: function () { clearGang(); } };
+      const center = encounterCenter(pp);
+      if (!center) return false;
+      o = { kind: 'fight', center: center, wave: 0, waves: [4, 6, 8], pause: 2.5, total: 0, cleanup: function () { clearGang(); } };
       beginAct(def, o);
+      setActObj(center.x, center.z, '競技場');
       actBanner(def.title, '撐過 3 波敵人', '#ff5a5a');
     }
     return true;
@@ -1799,7 +1827,9 @@
   function updateFight(dt) {
     var o = ACT, a = o.pub, id = o.id, pp = pPos(), alive = gangAlive(), i, best = null, bd = Infinity;
     for (i = 0; i < gang.length; i++) if (gang[i].alive && hasPed(gang[i])) { var dd = d2(pp.x, pp.z, gang[i].pos.x, gang[i].pos.z); if (dd < bd) { bd = dd; best = gang[i]; } }
-    if (best) { setBeam('act', best.pos, 0xff4040, 0.8); setActObj(best.pos.x, best.pos.z, '目標'); } else { setBeam('act', null); setActObj(null); }
+    if (best) { setBeam('act', best.pos, 0xff4040, 0.8); setActObj(best.pos.x, best.pos.z, '目標'); }
+    else if (id === 'arena') { setBeam('act', o.center, 0xffd23c, 1); setActObj(o.center.x, o.center.z, '競技場'); }
+    else { setBeam('act', null); setActObj(null); }
     if (id === 'vigilante') {
       o.left -= dt; a.timer = o.left; a.timerMode = 'left';
       var down = o.total - alive; a.progress = '擊倒 ' + down + '/' + o.total; a.text = '擊倒所有街頭歹徒';
@@ -2229,7 +2259,9 @@
       if (o.fighter && !o.fighter.alive) { if (o.round >= o.rounds) { endAct(true, '三連勝！', 1800); addRep(2, '拳擊'); return; } addMoney(150); feed('第 ' + o.round + ' 回合獲勝 +$150'); removePed(o.fighter); o.fighter = null; o.pause = 3; }
       o.pause -= dt; a.text = '下一位對手準備中…'; a.progress = '第 ' + o.round + '/' + o.rounds + ' 回合';
       if (o.pause <= 0) {
-        var ang = rand(0, 6.283), x = pp.x + Math.sin(ang) * 6, z = pp.z + Math.cos(ang) * 6, p = mkPed(x, z, 'boxer', pp, 8);
+        const center = encounterCenter(pp);
+        const ang = rand(0, 6.283);
+        const p = center && mkPed(center.x + Math.sin(ang) * 6, center.z + Math.cos(ang) * 6, 'boxer', center, 8);
         if (!p) { endAct(false, '無法生成對手'); return; }
         p.role = 'boxer'; p.hp = 55 + o.round * 15; o.round++; o.fighter = p; o.cd = 1; tintPed(p, 0xd23b2a);
         (function (ped) { var orig = ped.takeHit; ped.takeHit = function (dmg, src) { var w0 = wanted(); orig.call(ped, dmg, src); setWanted(w0); if (ped.alive) { ped.state = 'walk'; ped.fleeT = 0; ped.panic = false; } }; })(p);
@@ -2250,9 +2282,12 @@
   V8ACT.bodyguard = { start: function (def) {
     var pp = pPos(), a1 = sidewalkNear(60, 110, pp), a2 = a1 && sidewalkNear(60, 110, a1), a3 = a2 && sidewalkNear(60, 110, a2);
     if (!a3) return false;
-    var vip = mkPed(pp.x + 2, pp.z + 2, 'vip', pp, 5); if (!vip) { feed('找不到 VIP'); return false; }
+    const wps = [a1,a2,a3].map(encounterCenter);
+    if (wps.some(q => !q)) return false;
+    const start = encounterCenter(pp);
+    var vip = start && mkPed(start.x + 2, start.z + 2, 'vip', start, 5); if (!vip) { feed('找不到 VIP'); return false; }
     vip.role = 'vip'; vip.hp = 120;
-    v8Act(def, 'vip', { vip: vip, wps: [a1, a2, a3], wi: 0, ambush: false, farT: 0, upd: updVip, limit: 360, left: 360, vx: pp.x + 2, vz: pp.z + 2,
+    v8Act(def, 'vip', { vip: vip, wps, wi: 0, ambush: false, farT: 0, upd: updVip, limit: 360, left: 360, vx: vip.pos.x, vz: vip.pos.z,
       cleanup: function () { if (vip && vip.alive) removePed(vip); clearGang(); } });
     actBanner(def.title, 'VIP 會自己走，請貼身保護', '#ffd23c'); return true;
   } };
@@ -2263,20 +2298,22 @@
     var w = o.wps[o.wi], dxp = pp.x - o.vx, dzp = pp.z - o.vz, dpl = Math.sqrt(dxp * dxp + dzp * dzp);
     var alive = gangAlive();
     if (dpl > 70) { o.farT += dt; if (o.farT > 15) { endAct(false, '你離 VIP 太遠'); return; } } else o.farT = 0;
-    var wait = dpl > 18 || alive > 0;
+    const canWait = !G.ai?.safeFoot || G.ai.safeFoot(o.vx, o.vz);
+    var wait = canWait && (dpl > 18 || alive > 0);
     if (!wait) {
       var dx = w.x - o.vx, dz = w.z - o.vz, d = Math.sqrt(dx * dx + dz * dz);
-      if (d < 3) {
+      if (d < 3 && canWait) {
         o.wi++;
         if (o.wi >= o.wps.length) { endAct(true, 'VIP 平安抵達', 1600 + Math.round(vip.hp) * 2); addRep(4, '護送'); return; }
         if (o.wi === 2 && !o.ambush) { o.ambush = true; spawnGang(3, o.vx, o.vz, 16); if (gangAlive() < 3) { endAct(false, '無法生成敵人'); return; } actBanner('埋伏！', '幫派分子出現了', '#ff5a5a'); }
         return;
       }
-      var sp = 1.9 * dt; o.vx += dx / d * sp; o.vz += dz / d * sp; vip.yaw = Math.atan2(dx, dz);
+      var sp = Math.min(d, 1.9 * dt); o.vx += dx / d * sp; o.vz += dz / d * sp; vip.yaw = Math.atan2(dx, dz);
     }
     vip.pos.x = o.vx; vip.pos.z = o.vz; vip.state = 'walk'; vip.fleeT = 0; vip.panic = false; vip.mode = 'chat'; vip.idle = 1e9;
     if (vip.mesh) { vip.mesh.position.set(o.vx, gh(o.vx, o.vz), o.vz); vip.mesh.rotation.y = vip.yaw || 0; }
-    setBeam('act', w, 0xffd23c, 1); setActObj(w.x, w.z, 'VIP 目的地');
+    const target = dpl > 18 ? vip.pos : w;
+    setBeam('act', target, 0xffd23c, 1); setActObj(target.x, target.z, dpl > 18 ? 'VIP' : 'VIP 目的地');
     a.text = alive > 0 ? '擊倒埋伏的歹徒' : (dpl > 18 ? '靠近 VIP 他才會走' : '跟著 VIP 前進'); a.progress = '路段 ' + (o.wi + 1) + '/' + o.wps.length + '  VIP 生命 ' + Math.round(vip.hp);
   }
 
@@ -2595,7 +2632,7 @@
       tries++;
       var a = rand(0, 6.283), r = rand(7, 14), x = d.x + Math.sin(a) * r, z = d.z + Math.cos(a) * r;
       if (w && ((w.collide && w.collide(x, z, 0.6)) || (w.isWater && w.isWater(x, z)))) continue;
-      try { ai.spawnCop(x, z, wanted() >= 3 && rand(0, 1) < 0.25); k++; } catch (e) { break; }
+      try { if (ai.spawnCop(x, z, wanted() >= 3 && rand(0, 1) < 0.25)) k++; } catch (e) { break; }
     }
     if (k) feed('警察包圍了銀行！');
   }
