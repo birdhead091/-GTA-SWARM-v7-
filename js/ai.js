@@ -128,15 +128,91 @@
     var a2 = Math.random() * Math.PI * 2, d3 = rand(minD, maxD);
     return { x: pp.x + Math.sin(a2) * d3, z: pp.z + Math.cos(a2) * d3 };
   }
+  // world.js draws 80 m slabs with 6 m perimeter paving. Its audio surfaceAt
+  // and randomSidewalkPoint fallback are not guarantees of walkable pavement.
+  // Keep centre-safe strips in small cells, including the named local shoulders.
+  let walkWorld, walkCells;
+  const FOOT = 0.46;
+  function walkKey(x, z) { return (x >> 5) * 64 + (z >> 5); }
+  function buildWalks(w) {
+    walkWorld = w;
+    walkCells = new Map();
+    function strip(x0, z0, x1, z1) {
+      const s = { x0: x0 + FOOT, z0: z0 + FOOT, x1: x1 - FOOT, z1: z1 - FOOT,
+        vertical: z1 - z0 > x1 - x0 };
+      for (let i = x0 >> 5; i <= x1 >> 5; i++) for (let j = z0 >> 5; j <= z1 >> 5; j++) {
+        const key = i * 64 + j;
+        if (!walkCells.has(key)) walkCells.set(key, []);
+        walkCells.get(key).push(s);
+      }
+    }
+    for (const {cx: x, cz: z, park} of w.blocks) {
+      if (park) {
+        strip(x - 40, z - 2.5, x + 40, z + 2.5);
+        strip(x - 2.5, z - 40, x + 2.5, z + 40);
+        continue;
+      }
+      for (const d of [-37, 37]) {
+        strip(x + d - 3, z - 40, x + d + 3, z + 40);
+        strip(x - 40, z + d - 3, x + 40, z + d + 3);
+      }
+    }
+    // Hotel frontage is interrupted by every east-west road.
+    for (let z = -300; z <= 300; z += 100) strip(284, z - 40, 290, z + 40);
+    strip(310, -360, 318, 445);
+    strip(318, -360, 326, 445);
+    strip(260, 360, 310, 368);
+    strip(300, -368, w.shoreX, -360);
+    strip(-345, -425, 300, -411);
+    // Clip local sidewalk centre lines before the square road end caps.
+    for (const s of w.sidewalkSegs || []) {
+      if (s.z0 === 398.6 || s.z0 === 411.4) strip(-295, s.z0 - 1, 245, s.z0 + 1);
+      if (s.z0 === -397.6) strip(-244, s.z0 - 1, 244, s.z0 + 1);
+      if (s.x0 === -405.2) strip(s.x0 - 1, s.z0, s.x0 + 1, s.z1);
+    }
+  }
+  function walksAt(x, z) {
+    if (!Game.world || !Game.world.blocks) return null;
+    if (walkWorld !== Game.world) buildWalks(Game.world);
+    return walkCells.get(walkKey(Math.floor(x), Math.floor(z)));
+  }
+  function insideWalk(s, x, z) {
+    return x >= s.x0 && x <= s.x1 && z >= s.z0 && z <= s.z1;
+  }
+  function walkAt(x, z, previous) {
+    const list = walksAt(x, z);
+    let found = null;
+    if (list) for (const s of list) if (insideWalk(s, x, z)) {
+      if (s !== previous) return s;
+      found = s;
+    }
+    return found;
+  }
+  function clearFoot(x, z) {
+    // The canal cuts both a city slab and the port quay. Other water
+    // boundaries lie outside the inset strips (except the swamp ponds).
+    if (!inWorld(x, z) || Game.world.collide(x, z, FOOT) || isWater(x, z)) return false;
+    if (x < -360 || (z < -290 && x > -114 && x < -86)) {
+      for (const dx of [-FOOT, FOOT]) for (const dz of [-FOOT, FOOT])
+        if (isWater(x + dx, z + dz)) return false;
+    }
+    return true;
+  }
+  function walkable(x, z) { return !!walkAt(x, z) && clearFoot(x, z); }
   function findSpawnPoint(minD, maxD) {
-    var pp = ppos(), i, p, x, z;
-    for (i = 0; i < 12; i++) {
-      if (i < 5) { p = sidewalkPoint(); if (!p) { i = 4; continue; } x = p.x; z = p.z; }
-      else { var a = Math.random() * 6.283, d = rand(minD, maxD); x = pp.x + Math.sin(a) * d; z = pp.z + Math.cos(a) * d; }
-      var d2 = dist2(x, z, pp.x, pp.z);
-      if (d2 < minD * minD || d2 > maxD * maxD) continue;
-      if (!inWorld(x, z) || isWater(x, z) || blocked(x, z, 0.6)) continue;
-      return { x: x, z: z, zone: zoneType(x, z) };
+    const pp = ppos();
+    for (let i = 0; i < 32; i++) {
+      const a = Math.random() * Math.PI * 2, d = rand(minD, maxD);
+      const px = pp.x + Math.sin(a) * d, pz = pp.z + Math.cos(a) * d;
+      const list = walksAt(px, pz);
+      if (!list) continue;
+      const s = pick(list);
+      const x = s.vertical ? rand(s.x0, s.x1) : clamp(px, s.x0, s.x1);
+      const z = s.vertical ? clamp(pz, s.z0, s.z1) : rand(s.z0, s.z1);
+      const dd = dist2(x, z, pp.x, pp.z);
+      if (dd < minD * minD || dd > maxD * maxD || !clearFoot(x, z)) continue;
+      if (S.peds.some(p => p && p.pos && dist2(x, z, p.pos.x, p.pos.z) < 1)) continue;
+      return { x, z, zone: zoneType(x, z) };
     }
     return null;
   }
@@ -1255,28 +1331,22 @@
   var vendors = [], benchOcc = [], benchCache = null, benchSrcLen = -1;
 
   function pickWanderTarget(p) {
-    if (p.swimmer && Math.random() < 0.8 && swimTarget(p)) return;
-    var i, t = null, local = p.mode === 'jog' || p.zone === 'beach' || p.zone === 'swamp' || p.zone === 'marina';
-    if (!local) {
-      for (i = 0; i < 8; i++) {
-        var s = sidewalkPoint();
-        if (!s) break;
-        var d2 = dist2(s.x, s.z, p.pos.x, p.pos.z);
-        if (d2 > 8 * 8 && d2 < 60 * 60 && !isWater(s.x, s.z)) { t = s; break; }
-      }
-    }
-    if (!t) {
-      var mn = p.mode === 'jog' ? 20 : 8, mx = p.mode === 'jog' ? 45 : 30;
-      for (i = 0; i < 6; i++) {
-        var a = Math.random() * 6.283, d = rand(mn, mx);
-        var x = p.pos.x + Math.sin(a) * d, z = p.pos.z + Math.cos(a) * d;
-        if (inWorld(x, z) && !isWater(x, z) && !blocked(x, z, 0.4)) { p.tx = x; p.tz = z; return; }
-      }
-      var b = p.yaw + Math.PI + rand(-0.8, 0.8);
-      p.tx = p.pos.x + Math.sin(b) * 10; p.tz = p.pos.z + Math.cos(b) * 10;
+    if (p.swimmer) {
+      if (!swimTarget(p)) { p.tx = p.homeX; p.tz = p.homeZ; }
       return;
     }
-    p.tx = t.x; p.tz = t.z;
+    const x = p.pos.x, z = p.pos.z, s = walkAt(x, z, p.walkStrip);
+    p.progressX = x; p.progressZ = z; p.progressT = 0;
+    if (!s) return;
+    p.walkStrip = s;
+    const lo = s.vertical ? s.z0 : s.x0, hi = s.vertical ? s.z1 : s.x1;
+    const u = s.vertical ? z : x;
+    if (u < lo + 4) p.walkDir = 1;
+    else if (u > hi - 4) p.walkDir = -1;
+    const end = p.walkDir > 0 ? hi - 1 : lo + 1;
+    const along = u + clamp(end - u, -32, 32);
+    p.tx = s.vertical ? (s.x0 + s.x1) / 2 : along;
+    p.tz = s.vertical ? along : (s.z0 + s.z1) / 2;
   }
 
   function killEntity(o, source, isCop) {
@@ -1342,8 +1412,45 @@
     var m = p.mesh; m.rotation.set(0, p.yaw, 0); placeHuman(p); m.visible = true;
     var B = p.rig; B.root.position.y = 0; B.root.rotation.x = 0;
     initSocial(p); p.homeX = x; p.homeZ = z; p.swimmer = false; p.amphib = false; p.swimming = false; p.comFight = false; p.pt = 0; p.fidT = undefined;
-    if (kind === 'swim' && zone === 'beach' && Math.random() < 0.4) { p.swimmer = true; p.amphib = true; p.speed = rand(0.9, 1.3); }
+    if (kind === 'swim' && zone === 'beach' && x >= 310 && z > -358 && z < 440 && Math.random() < 0.4) { p.swimmer = true; p.amphib = true; p.speed = rand(0.9, 1.3); }
+    p.radius = 0.4; p.walkStrip = null; p.walkDir = Math.random() < 0.5 ? -1 : 1;
+    p.detour = 0;
     pickWanderTarget(p);
+  }
+
+  function spawnPed(x, z, beach, opts) {
+    const w = Game.world;
+    if (!w || !w.blocks || walkable(x, z)) return makePed(x, z, beach, opts);
+    // story.js assigns the role synchronously after spawn. Clerks must
+    // coincide with their counter; other requests use nearby clear paving.
+    if (beach === false && !opts && w.shops && w.shops.some(s => s.counter && s.counter.x === x && s.counter.z === z))
+      return makePed(x, z, beach, opts);
+    const mission = beach === false && !opts;
+    let best = null, limit = mission ? 64 * 64 : 24 * 24;
+    function consider(px, pz) {
+      const d = dist2(x, z, px, pz);
+      if (d < limit && clearFoot(px, pz) &&
+          !S.peds.some(p => p && p.pos && dist2(px, pz, p.pos.x, p.pos.z) < 0.64)) {
+        best = {x: px, z: pz}; limit = d;
+      }
+    }
+    const reach = mission ? 2 : 1;
+    for (let i = -reach; i <= reach; i++) for (let j = -reach; j <= reach; j++) {
+      const list = walksAt(x + i * 32, z + j * 32);
+      if (!list) continue;
+      for (const s of list) {
+        const px = clamp(x, s.x0, s.x1), pz = clamp(z, s.z0, s.z1);
+        consider(px, pz);
+        if (mission) {
+          // A bin or another crew member may occupy the nearest curb.
+          for (const offset of [-2, 2]) {
+            if (s.vertical) consider((s.x0 + s.x1) / 2, clamp(pz + offset, s.z0, s.z1));
+            else consider(clamp(px + offset, s.x0, s.x1), (s.z0 + s.z1) / 2);
+          }
+        }
+      }
+    }
+    return best && makePed(best.x, best.z, beach, opts);
   }
 
   function makePed(x, z, beach, opts) {
@@ -1389,8 +1496,6 @@
     p.seat = null;
   }
   function standUp(p) {
-    var s = p.seat;
-    if (s) { p.pos.x += Math.sin(p.yaw) * 0.8; p.pos.z += Math.cos(p.yaw) * 0.8; }
     freeSeat(p); p.seatY = 0;
     p.mode = p.baseMode === 'phone' ? 'phone' : 'normal'; p.idle = 0; pickWanderTarget(p);
   }
@@ -1435,10 +1540,58 @@
     }
   }
 
+  function canStep(p, x, z) {
+    if (p.swimmer) {
+      // Only the beach and the adjacent ocean. Keep clear of the airfield.
+      return x >= 310 + FOOT && z >= -360 + FOOT && inWorld(x, z) &&
+        !(x >= 347 - FOOT && x <= 376 + FOOT && z >= -122 - FOOT && z <= 66 + FOOT) &&
+        !Game.world.collide(x, z, FOOT);
+    }
+    return ((p.walkStrip && insideWalk(p.walkStrip, x, z)) || walkAt(x, z)) && clearFoot(x, z);
+  }
+  // Sweep even batched distant updates. The extra 6 cm of clearance covers
+  // the chord between consecutive 32 cm probes against collider corners.
+  function walkStep(p, dt, dx, dz, speed, turnRate) {
+    let left = Math.min(12, speed * dt), moved = 0;
+    const startX = p.pos.x, startZ = p.pos.z;
+    while (left > 0) {
+      const step = Math.min(left, 0.32), x = p.pos.x, z = p.pos.z;
+      let vx = dx, vz = dz;
+      if (p.detour > 0) { vx = p.detourX; vz = p.detourZ; p.detour -= step; }
+      if (!canStep(p, x + vx * step, z + vz * step)) {
+        p.detour = 0;
+        // Keep the chosen side for a short distance to clear poles and bins.
+        const side = p.walkDir;
+        let ok = false;
+        for (let j = 0; j < 6; j++) {
+          const sign = (j & 1) ? -side : side;
+          const f = j < 2 ? 0.6 : j < 4 ? 0 : -0.6;
+          const g = (f ? 0.8 : 1) * sign;
+          vx = dx * f - dz * g; vz = dz * f + dx * g;
+          if (canStep(p, x + vx * step, z + vz * step) &&
+              canStep(p, x + vx * 0.65, z + vz * 0.65)) {
+            p.detourX = vx; p.detourZ = vz; p.detour = 0.65 - step;
+            ok = true;
+            break;
+          }
+        }
+        if (!ok) { p.walkDir *= -1; break; }
+      }
+      p.pos.x += vx * step; p.pos.z += vz * step;
+      left -= step; moved += step;
+    }
+    if (moved) p.yaw += wrap(Math.atan2(p.pos.x - startX, p.pos.z - startZ) - p.yaw) *
+      Math.min(1, dt * (turnRate || 10));
+    p.curSpeed = moved / Math.max(dt, 0.001);
+    return left > 0;
+  }
+
   function moveHuman(o, dt, dx, dz, speed, turnRate) {
     var l = Math.sqrt(dx * dx + dz * dz);
     if (l > 0.001) {
       dx /= l; dz /= l;
+      if (o._aiPed && !o.inInterior && !o.role && Game.world && Game.world.blocks)
+        return walkStep(o, dt, dx, dz, speed, turnRate);
       o.yaw += wrap(Math.atan2(dx, dz) - o.yaw) * Math.min(1, dt * (turnRate || 10));
       var ox = o.pos.x, oz = o.pos.z;
       o.pos.x += dx * speed * dt; o.pos.z += dz * speed * dt;
@@ -1542,9 +1695,7 @@
     if (d > 14) moveHuman(p, dt, dx, dz, 4.5, 12);
     else if (d < 6) moveHuman(p, dt, -dx, -dz, 3, 12);
     else {
-      p.curSpeed = 0.6;
-      p.pos.x += (dz / d) * p.strafe * 1.8 * dt; p.pos.z -= (dx / d) * p.strafe * 1.8 * dt;
-      if (collide(p.pos, p.radius)) p.strafe = -p.strafe;
+      if (moveHuman(p, dt, dz * p.strafe, -dx * p.strafe, 1.8, 12)) p.strafe = -p.strafe;
     }
     p.yaw += wrap(Math.atan2(dx, dz) - p.yaw) * Math.min(1, dt * 10);
     p.cool -= dt;
@@ -1620,6 +1771,14 @@
     var tdx = p.tx - p.pos.x, tdz = p.tz - p.pos.z;
     if (tdx * tdx + tdz * tdz < 1.6 * 1.6) { p.idle = p.mode === 'jog' ? rand(0, 0.4) : rand(0.3, 3); pickWanderTarget(p); }
     else if (moveHuman(p, dt, tdx, tdz, p.speed, 8)) pickWanderTarget(p);
+    else if (!p.swimmer && (p.progressT += dt) >= 2) {
+      // A row of stalls may allow side steps without any forward progress.
+      if (dist2(p.pos.x, p.pos.z, p.progressX, p.progressZ) < 1) {
+        p.walkDir *= -1; p.detour = 0;
+        pickWanderTarget(p);
+      }
+      p.progressX = p.pos.x; p.progressZ = p.pos.z; p.progressT = 0;
+    }
   }
 
   // peds owned by story.js (p.role) only get cosmetic updates
@@ -1691,14 +1850,26 @@
   // groups / special spawns
   function spawnGroup(q, zone, gang) {
     var n = gang ? (Math.random() < 0.5 ? 3 : 4) : (Math.random() < 0.6 ? 2 : 3), base = Math.random() * 6.283;
+    const spots = [];
     for (var i = 0; i < n; i++) {
       var a = base + i / n * 6.283;
-      var p = makePed(q.x + Math.sin(a) * 0.9, q.z + Math.cos(a) * 0.9, zone, gang ? { kind: 'gang' } : null);
+      const x = q.x + Math.sin(a) * 0.9, z = q.z + Math.cos(a) * 0.9;
+      if (walkable(x, z)) spots.push({x, z, a});
+    }
+    if (spots.length < 2) {
+      if (walkable(q.x, q.z)) makePed(q.x, q.z, zone, gang ? { kind: 'gang' } : null);
+      return;
+    }
+    for (const {x, z, a} of spots) {
+      var p = makePed(x, z, zone, gang ? { kind: 'gang' } : null);
       p.mode = 'chat'; p.baseMode = 'normal'; p.cx = q.x; p.cz = q.z; p.idle = 1e9; p.yaw = a + Math.PI;
     }
   }
   function spawnCouple(q, zone) {
-    var a = makePed(q.x, q.z, zone), b = makePed(q.x + 0.7, q.z, zone);
+    var a = makePed(q.x, q.z, zone);
+    const offset = walkable(q.x + 0.9, q.z) ? 0.9 : -0.9;
+    if (!walkable(q.x + offset, q.z)) return;
+    var b = makePed(q.x + offset, q.z, zone);
     if (a.mode === 'jog') { a.mode = a.baseMode = 'normal'; a.speed = rand(1.2, 1.6); }
     a.speed = Math.min(a.speed, 1.6); a.partner = b; b.partner = a; b.isFollower = true; b.mode = b.baseMode = 'couple';
     b.yaw = a.yaw;
@@ -1711,7 +1882,7 @@
     for (var i = 0; i < src.length; i++) {
       var b = src[i];
       if (!b || (b.k && b.k !== 'bench') || typeof b.x !== 'number') continue;
-      var fy = typeof b.yaw === 'number' ? b.yaw : Math.atan2(-(b.bx || 0), -(b.bz || 1));
+      var fy = typeof b.yaw === 'number' ? b.yaw : Math.atan2(-b.bx, -b.bz);
       benchCache.push({ x: b.x, z: b.z, yaw: fy, h: b.h || 0.47 });
     }
     return benchCache;
@@ -1734,8 +1905,10 @@
     }
     if (pickI < 0) return false;
     var b = bl[pickI], fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
-    var p = makePed(b.x + fx * 0.05, b.z + fz * 0.05, zoneType(b.x, b.z));
-    p.pos.set(b.x + fx * 0.05, groundY(b.x, b.z), b.z + fz * 0.05);
+    // The bench itself is a collider. Keep the feet on its clear side.
+    const x = b.x + fx * 0.9, z = b.z + fz * 0.9;
+    if (!walkable(x, z)) return false;
+    var p = makePed(x, z, zoneType(x, z));
     p.yaw = b.yaw; p.mode = 'sit'; p.seatY = b.h; p.sitT = rand(20, 70); p.seat = { idx: pickI }; benchOcc[pickI] = p;
     p.radius = 0.35;
     return true;
@@ -1792,13 +1965,16 @@
       if (doShadow) { var cs = sh && d2 < 28 * 28; if (p.mesh.castShadow !== cs) p.mesh.castShadow = cs; }
       if (((frame + p.id) & 3) === 0) { var wl = wantedLod(d2); if (wl !== p.mesh.userData.lod) setLod(p, wl); var vis = d2 < 140 * 140; if (p.mesh.visible !== vis && !p.cartHide) p.mesh.visible = vis; }
       if (p.role) { if (!p.alive && p.deadT > 30) removePed(p); continue; }
+      if ((d2 > PED_DESPAWN * PED_DESPAWN && !p.persist) || (!p.alive && p.deadT > 30)) {
+        removePed(p);
+        continue;
+      }
       if (p.alive) {
         alive++;
         if (p.filmT > 0) films++;
         if (p.gang) gangs++;
         if (d2 > 45 * 45 && d2 > cullD && !p.persist) { cullD = d2; cull = p; }
       }
-      if ((d2 > PED_DESPAWN * PED_DESPAWN && !p.persist) || (!p.alive && p.deadT > 30)) removePed(p);
     }
     activeFilmers = films;
     if (alive > target + 3 && cull) removePed(cull);
@@ -3384,8 +3560,8 @@
   // swimmers
   function swimTarget(p) {
     for (var i = 0; i < 14; i++) {
-      var a = Math.random() * 6.283, d = rand(6, 22), x = p.homeX + Math.sin(a) * d, z = p.homeZ + Math.cos(a) * d;
-      if (isWater(x, z) && inWorld(x, z)) { p.tx = x; p.tz = z; return true; }
+      var x = Game.world.shoreX + rand(2, 12), z = p.homeZ + rand(-22, 22);
+      if (isWater(x, z) && inWorld(x, z) && z > -359) { p.tx = x; p.tz = z; return true; }
     }
     return false;
   }
@@ -3605,6 +3781,11 @@
       if (!isFinite(o.pos.x) || !isFinite(o.pos.z)) { if (o._aiPed) removePed(o); continue; }
       if (o.isAnimal || !o._aiPed) continue;
       var dd = dist2(o.pos.x, o.pos.z, pp.x, pp.z);
+      if (o.role || o.seat) continue;
+      if (Game.world && Game.world.blocks) {
+        if (dd < 1.4 * 1.4) { o.idle = 0; pickWanderTarget(o); }
+        continue;
+      }
       if (dd < 1.4 * 1.4) { var a = Math.atan2(o.pos.x - pp.x, o.pos.z - pp.z) || Math.random() * 6.28; o.pos.x = pp.x + Math.sin(a) * 2.2; o.pos.z = pp.z + Math.cos(a) * 2.2; }
       collide(o.pos, o.radius || 0.4);
       if (o.mesh) o.mesh.position.set(o.pos.x, o.mesh.position.y, o.pos.z);
@@ -3926,7 +4107,7 @@
     vendors: vendors,
     reportCrime: crime,
     dropCash: dropCash,
-    spawnPed: makePed,                 // (x, z, beach|zoneType, {kind, look, persist})
+    spawnPed,                 // (x, z, beach|zoneType, {kind, look, persist})
     spawnCop: makeCop,
     spawnHeli: spawnHeli,
     spawnJet: spawnJet,
