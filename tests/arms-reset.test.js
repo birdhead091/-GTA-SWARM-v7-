@@ -123,6 +123,15 @@ test('failed purchase write does not charge or refill', () => {
   assert.equal(a.G.state.player.money, 2000);
 });
 
+test('a rejected grant is refunded with or without the equipment transaction helper', () => {
+  const { G, P } = fixture().boot();
+  for (const helper of [P.tryEquipment, undefined]) {
+    P.tryEquipment = helper;
+    assert.equal(G.story.v8.spend(500, 'weapon', () => false), false);
+    assert.equal(G.state.player.money, 2000);
+  }
+});
+
 test('stale campaign cannot buy or reset after another tab saved', () => {
   const { boot } = fixture();
   const a = boot(), b = boot();

@@ -1879,7 +1879,7 @@
     if ((P().money || 0) < n) { feed('金額不足（需要 $' + n + '）'); return false; }
     addMoney(-n);
     if (grant) {
-      const ok = G.player?.tryEquipment ? G.player.tryEquipment(grant, () => save(true)) : safe(grant) != null;
+      const ok = G.player?.tryEquipment ? G.player.tryEquipment(grant, () => save(true)) : safe(() => grant() !== false);
       if (!ok) { addMoney(n); feed('購買失敗，請重新載入或檢查儲存空間'); return false; }
     }
     if (label) emit('shopPurchase', { item: label, cost: n });
